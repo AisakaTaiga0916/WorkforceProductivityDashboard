@@ -46,6 +46,7 @@ import {
   type ItProjectPhase,
 } from "@/modules/tasks/it-project-subkpis";
 import { ProjectTimelineKanban } from "@/components/task-board/ProjectTimelineKanban";
+import { SubTaskChecklist } from "@/components/task-board/SubTaskChecklist";
 import { kpiHasDistinctMainTask, kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
 import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
 import {
@@ -3882,6 +3883,20 @@ export function AgentKpiKanbanFlow({
         {pillarOnlyMode && !recurring && canManageSubTasks
           ? renderTaskLevelDailyPenaltyField(r)
           : null}
+        {!pillarOnlyMode || s.id !== PILLAR_ONLY_VIRTUAL_SUBKPI_ID ? (
+          <SubTaskChecklist
+            taskId={r.id}
+            subtaskId={s.id}
+            items={s.checklist}
+            canToggle={subEditable}
+            canManage={canManageSubTasks}
+            busy={busyId === r.id}
+            tz={tz}
+            onChanged={() => load()}
+            subtaskAlreadyComplete={Boolean(s.done)}
+            onRequestMarkSubtaskComplete={() => void toggleSubKpi(r.id, s.id, true)}
+          />
+        ) : null}
       </div>
     );
   }
@@ -4171,6 +4186,21 @@ export function AgentKpiKanbanFlow({
             </div>
           );
         })()}
+
+        <SubTaskChecklist
+          taskId={r.id}
+          subtaskId={s.id}
+          items={s.checklist}
+          canToggle={subEditable}
+          canManage={showAdminTaskManagement}
+          busy={busyId === r.id}
+          tz={tz}
+          onChanged={() => load()}
+          subtaskAlreadyComplete={projectProgress === 100}
+          onRequestMarkSubtaskComplete={() =>
+            void patchSubKpiProjectMeta(r.id, s.id, { projectStatus: "Done" })
+          }
+        />
       </div>
     );
   }
@@ -4699,7 +4729,7 @@ export function AgentKpiKanbanFlow({
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 px-3 py-6 backdrop-blur-sm"
+        className="fixed inset-0 z-[300] flex items-stretch justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:px-3 sm:py-6"
         onClick={(e) => {
           // Only the dimmed backdrop closes the modal — not bubbled clicks from the panel.
           if (e.target !== e.currentTarget) return;
@@ -4713,7 +4743,10 @@ export function AgentKpiKanbanFlow({
         aria-label={`${taskLabel(activeTask)} full task details`}
       >
         <div
-          className="max-h-[calc(100dvh-3rem)] w-full max-w-4xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 sm:p-5"
+          className={cn(
+            "h-full max-h-[100dvh] w-full overflow-y-auto border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 sm:h-auto sm:max-h-[calc(100dvh-3rem)] sm:rounded-2xl sm:p-5",
+            itProject ? "max-w-6xl xl:max-w-7xl" : "max-w-5xl",
+          )}
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >

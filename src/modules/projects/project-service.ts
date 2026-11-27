@@ -1,9 +1,22 @@
-import type { Prisma } from "@prisma/client/primary";
+import { Prisma } from "@prisma/client/primary";
 import { prisma } from "@/modules/platform/db/prisma";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
 import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
-import { isProjectStatusValue, type ProjectStatusValue } from "@/modules/projects/project-status";
+import {
+  isProjectStatusValue,
+  PROJECT_STATUS_LABELS,
+  type ProjectStatusValue,
+} from "@/modules/projects/project-status";
+import {
+  addProjectItemChecklistStep,
+  readProjectItemChecklist,
+  removeProjectItemChecklistStep,
+  reorderProjectItemChecklist,
+  setProjectItemChecklistRemarks,
+  toggleProjectItemChecklistStep,
+} from "@/modules/projects/project-item-checklist";
+import type { SubTaskChecklistItem } from "@/modules/tasks/subtask-checklist-model";
 
 export type ProjectViewer = {
   role: string;
@@ -52,6 +65,17 @@ export type ProjectItemDto = {
   dueDate: string | null;
   assignedAgentId: string | null;
   assignedAgentName: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  checklist: SubTaskChecklistItem[];
+};
+
+export type ProjectActivityDto = {
+  id: string;
+  author: string;
+  summary: string;
+  detail: string | null;
+  createdAt: string;
 };
 
 export type ProjectPhaseDto = {
@@ -131,9 +155,58 @@ function mapProjectRow(row: ProjectRow, companyNames: Map<string, string>): Proj
         dueDate: toYmd(item.dueDate),
         assignedAgentId: item.assignedAgentId,
         assignedAgentName: item.assignedAgent?.name ?? null,
+        startedAt: item.startedAt?.toISOString() ?? null,
+        endedAt: item.endedAt?.toISOString() ?? null,
+        checklist: readProjectItemChecklist(item.checklist),
       })),
     })),
   };
+}
+
+async function recordProjectActivity(
+  projectId: string,
+  author: string,
+  summary: string,
+  detail?: string | null,
+) {
+  try {
+    await prisma.projectActivity.create({
+      data: {
+        projectId,
+        author: author.slice(0, 120) || "User",
+        summary: summary.slice(0, 200),
+        detail: detail?.trim() ? detail.trim().slice(0, 1000) : null,
+      },
+    });
+  } catch (error) {
+    // Never fail the primary mutation if audit logging is unavailable
+    // (e.g. stale Prisma client before a process restart).
+    console.warn("[projects] activity log failed", error);
+  }
+}
+
+export async function listProjectActivitiesForViewer(
+  viewer: ProjectViewer,
+  projectId: string,
+  take = 40,
+): Promise<ProjectActivityDto[] | null> {
+  const project = await prisma.project.findFirst({
+    where: { AND: [projectWhereForViewer(viewer), { id: projectId }] },
+    select: { id: true },
+  });
+  if (!project) return null;
+  const rows = await prisma.projectActivity.findMany({
+    where: { projectId },
+    orderBy: { createdAt: "desc" },
+    take: Math.min(Math.max(take, 1), 100),
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    author: row.author,
+    summary: row.summary,
+    detail: row.detail,
+    createdAt: row.createdAt.toISOString(),
+  }));
 }
 
 async function loadCompanyNames(): Promise<Map<string, string>> {
@@ -203,6 +276,7 @@ export async function createProject(
   if (activePhaseId) {
     await prisma.project.update({ where: { id: project.id }, data: { activePhaseId } });
   }
+  await recordProjectActivity(project.id, createdBy, "Project created", input.title);
   const dto = await getProjectDtoForViewer(viewer, project.id);
   if (!dto) throw new Error("Project created but not readable by viewer");
   return dto;
@@ -270,6 +344,25 @@ export async function applyProjectAction(
   viewer: ProjectViewer,
   projectId: string,
   body: Record<string, unknown>,
+  authorLabel = "User",
+): Promise<ActionResult> {
+  try {
+    return await applyProjectActionInner(viewer, projectId, body, authorLabel);
+  } catch (error) {
+    console.error("[projects] applyProjectAction failed", error);
+    const message =
+      error instanceof Error && error.message.trim()
+        ? error.message.split("\n")[0]!.slice(0, 240)
+        : "Update failed";
+    return { status: 500, body: { error: message } };
+  }
+}
+
+async function applyProjectActionInner(
+  viewer: ProjectViewer,
+  projectId: string,
+  body: Record<string, unknown>,
+  authorLabel: string,
 ): Promise<ActionResult> {
   const action = body.action;
   const project = await prisma.project.findFirst({
@@ -278,16 +371,43 @@ export async function applyProjectAction(
   });
   if (!project) return ERROR_NOT_FOUND;
 
+  let activitySummary: string | null = null;
+  let activityDetail: string | null = null;
+
   switch (action) {
     case "setStatus": {
       if (!isProjectStatusValue(body.status)) return ERROR_BAD_REQUEST("Invalid status");
       await prisma.project.update({ where: { id: projectId }, data: { status: body.status } });
+      activitySummary = "Project status updated";
+      activityDetail = PROJECT_STATUS_LABELS[body.status];
       break;
     }
     case "setDueDate": {
       const parsed = parseYmdDate(body.dueDate);
       if (!parsed.ok) return ERROR_BAD_REQUEST("Invalid due date");
       await prisma.project.update({ where: { id: projectId }, data: { dueDate: parsed.value } });
+      activitySummary = "Project target date updated";
+      activityDetail = parsed.value ? parsed.value.toISOString().slice(0, 10) : "Cleared";
+      break;
+    }
+    case "setLeadAgent": {
+      const rawId =
+        body.assignedAgentId === null || body.assignedAgentId === ""
+          ? null
+          : trimmedString(body.assignedAgentId, 64);
+      if (body.assignedAgentId !== null && body.assignedAgentId !== "" && !rawId) {
+        return ERROR_BAD_REQUEST("Invalid lead assignee");
+      }
+      if (rawId) {
+        const agent = await prisma.agent.findUnique({ where: { id: rawId }, select: { id: true, name: true } });
+        if (!agent) return ERROR_BAD_REQUEST("Assignee not found");
+        await prisma.project.update({ where: { id: projectId }, data: { leadAgentId: agent.id } });
+        activitySummary = "Project lead assigned";
+        activityDetail = agent.name;
+      } else {
+        await prisma.project.update({ where: { id: projectId }, data: { leadAgentId: null } });
+        activitySummary = "Project lead cleared";
+      }
       break;
     }
     case "addPhase": {
@@ -300,6 +420,8 @@ export async function applyProjectAction(
       await prisma.projectPhase.create({
         data: { projectId, name, sortOrder: (last._max.sortOrder ?? -1) + 1 },
       });
+      activitySummary = "Phase added";
+      activityDetail = name;
       break;
     }
     case "renamePhase": {
@@ -311,6 +433,8 @@ export async function applyProjectAction(
         data: { name },
       });
       if (updated.count === 0) return ERROR_BAD_REQUEST("Unknown phase");
+      activitySummary = "Phase renamed";
+      activityDetail = name;
       break;
     }
     case "removePhase": {
@@ -318,6 +442,10 @@ export async function applyProjectAction(
       if (!phaseId) return ERROR_BAD_REQUEST("Unknown phase");
       const phaseCount = await prisma.projectPhase.count({ where: { projectId } });
       if (phaseCount <= 1) return ERROR_BAD_REQUEST("A project needs at least one phase");
+      const existing = await prisma.projectPhase.findFirst({
+        where: { id: phaseId, projectId },
+        select: { name: true },
+      });
       const deleted = await prisma.projectPhase.deleteMany({ where: { id: phaseId, projectId } });
       if (deleted.count === 0) return ERROR_BAD_REQUEST("Unknown phase");
       if (project.activePhaseId === phaseId) {
@@ -331,6 +459,8 @@ export async function applyProjectAction(
           data: { activePhaseId: nextPhase?.id ?? null },
         });
       }
+      activitySummary = "Phase removed";
+      activityDetail = existing?.name ?? phaseId;
       break;
     }
     case "setPhaseDueDate": {
@@ -343,6 +473,42 @@ export async function applyProjectAction(
         data: { dueDate: parsed.value },
       });
       if (updated.count === 0) return ERROR_BAD_REQUEST("Unknown phase");
+      activitySummary = "Phase due date updated";
+      activityDetail = parsed.value ? parsed.value.toISOString().slice(0, 10) : "Cleared";
+      break;
+    }
+    case "setPhaseAssignee": {
+      const phaseId = trimmedString(body.phaseId, 64);
+      if (!phaseId) return ERROR_BAD_REQUEST("Unknown phase");
+      const rawId =
+        body.assignedAgentId === null || body.assignedAgentId === ""
+          ? null
+          : trimmedString(body.assignedAgentId, 64);
+      if (body.assignedAgentId !== null && body.assignedAgentId !== "" && !rawId) {
+        return ERROR_BAD_REQUEST("Invalid assignee");
+      }
+      const phase = await prisma.projectPhase.findFirst({
+        where: { id: phaseId, projectId },
+        select: { id: true, name: true },
+      });
+      if (!phase) return ERROR_BAD_REQUEST("Unknown phase");
+      if (rawId) {
+        const agent = await prisma.agent.findUnique({ where: { id: rawId }, select: { id: true, name: true } });
+        if (!agent) return ERROR_BAD_REQUEST("Assignee not found");
+        await prisma.projectPhase.update({
+          where: { id: phase.id },
+          data: { assignedAgentId: agent.id },
+        });
+        activitySummary = "Phase assignee updated";
+        activityDetail = `${phase.name} → ${agent.name}`;
+      } else {
+        await prisma.projectPhase.update({
+          where: { id: phase.id },
+          data: { assignedAgentId: null },
+        });
+        activitySummary = "Phase assignee cleared";
+        activityDetail = phase.name;
+      }
       break;
     }
     case "addItem": {
@@ -351,7 +517,7 @@ export async function applyProjectAction(
       if (!phaseId || !title) return ERROR_BAD_REQUEST("Item title is required");
       const phase = await prisma.projectPhase.findFirst({
         where: { id: phaseId, projectId },
-        select: { id: true },
+        select: { id: true, name: true },
       });
       if (!phase) return ERROR_BAD_REQUEST("Unknown phase");
       const parsed = parseYmdDate(body.dueDate);
@@ -368,44 +534,243 @@ export async function applyProjectAction(
           sortOrder: (last._max.sortOrder ?? -1) + 1,
         },
       });
+      activitySummary = "Item added";
+      activityDetail = `${phase.name}: ${title}`;
       break;
     }
     case "renameItem":
     case "setItemStatus":
     case "setItemDueDate":
+    case "setItemAssignee":
     case "removeItem": {
       const itemId = trimmedString(body.itemId, 64);
       if (!itemId) return ERROR_BAD_REQUEST("Unknown item");
       const item = await prisma.projectItem.findFirst({
         where: { id: itemId, phase: { projectId } },
-        select: { id: true },
+        select: { id: true, title: true },
       });
       if (!item) return ERROR_BAD_REQUEST("Unknown item");
 
       if (action === "removeItem") {
         await prisma.projectItem.delete({ where: { id: itemId } });
+        activitySummary = "Item removed";
+        activityDetail = item.title;
         break;
       }
       if (action === "renameItem") {
         const title = trimmedString(body.title, 200);
         if (!title) return ERROR_BAD_REQUEST("Item title is required");
         await prisma.projectItem.update({ where: { id: itemId }, data: { title } });
+        activitySummary = "Item renamed";
+        activityDetail = `${item.title} → ${title}`;
         break;
       }
       if (action === "setItemStatus") {
         if (!isProjectStatusValue(body.status)) return ERROR_BAD_REQUEST("Invalid status");
         await prisma.projectItem.update({ where: { id: itemId }, data: { status: body.status } });
+        activitySummary = "Item status updated";
+        activityDetail = `${item.title}: ${PROJECT_STATUS_LABELS[body.status]}`;
         break;
       }
-      const parsed = parseYmdDate(body.dueDate);
-      if (!parsed.ok) return ERROR_BAD_REQUEST("Invalid due date");
-      await prisma.projectItem.update({ where: { id: itemId }, data: { dueDate: parsed.value } });
+      if (action === "setItemDueDate") {
+        const parsed = parseYmdDate(body.dueDate);
+        if (!parsed.ok) return ERROR_BAD_REQUEST("Invalid due date");
+        await prisma.projectItem.update({ where: { id: itemId }, data: { dueDate: parsed.value } });
+        activitySummary = "Item due date updated";
+        activityDetail = `${item.title}: ${
+          parsed.value ? parsed.value.toISOString().slice(0, 10) : "Cleared"
+        }`;
+        break;
+      }
+      {
+        const rawId =
+          body.assignedAgentId === null || body.assignedAgentId === ""
+            ? null
+            : trimmedString(body.assignedAgentId, 64);
+        if (body.assignedAgentId !== null && body.assignedAgentId !== "" && !rawId) {
+          return ERROR_BAD_REQUEST("Invalid assignee");
+        }
+        if (rawId) {
+          const agent = await prisma.agent.findUnique({
+            where: { id: rawId },
+            select: { id: true, name: true },
+          });
+          if (!agent) return ERROR_BAD_REQUEST("Assignee not found");
+          await prisma.projectItem.update({
+            where: { id: itemId },
+            data: { assignedAgentId: agent.id },
+          });
+          activitySummary = "Item assignee updated";
+          activityDetail = `${item.title} → ${agent.name}`;
+        } else {
+          await prisma.projectItem.update({
+            where: { id: itemId },
+            data: { assignedAgentId: null },
+          });
+          activitySummary = "Item assignee cleared";
+          activityDetail = item.title;
+        }
+      }
+      break;
+    }
+    case "startItem":
+    case "endItem": {
+      const itemId = trimmedString(body.itemId, 64);
+      if (!itemId) return ERROR_BAD_REQUEST("Unknown item");
+      const item = await prisma.projectItem.findFirst({
+        where: { id: itemId, phase: { projectId } },
+        select: { id: true, title: true, status: true, startedAt: true, endedAt: true },
+      });
+      if (!item) return ERROR_BAD_REQUEST("Unknown item");
+      if (action === "startItem") {
+        if (item.startedAt) return ERROR_BAD_REQUEST("Item already started");
+        if (item.endedAt) return ERROR_BAD_REQUEST("Item already ended");
+        const now = new Date();
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: {
+            startedAt: now,
+            status: "ON_GOING",
+          },
+        });
+        activitySummary = "Item started";
+        activityDetail = `${item.title} · ${now.toLocaleString()} · status ${PROJECT_STATUS_LABELS.ON_GOING}`;
+        break;
+      }
+      if (!item.startedAt) return ERROR_BAD_REQUEST("Start the item before ending it");
+      if (item.endedAt) return ERROR_BAD_REQUEST("Item already ended");
+      const now = new Date();
+      const startedLabel = item.startedAt.toLocaleString();
+      await prisma.projectItem.update({
+        where: { id: itemId },
+        data: {
+          endedAt: now,
+          status: "DONE",
+        },
+      });
+      activitySummary = "Item ended";
+      activityDetail = `${item.title} · ended ${now.toLocaleString()} · started ${startedLabel} · status Done`;
+      break;
+    }
+    case "addItemChecklistStep":
+    case "toggleItemChecklistStep":
+    case "setItemChecklistRemarks":
+    case "removeItemChecklistStep":
+    case "reorderItemChecklist": {
+      const itemId = trimmedString(body.itemId, 64);
+      if (!itemId) return ERROR_BAD_REQUEST("Unknown item");
+      const item = await prisma.projectItem.findFirst({
+        where: { id: itemId, phase: { projectId } },
+        select: { id: true, title: true, checklist: true, startedAt: true },
+      });
+      if (!item) return ERROR_BAD_REQUEST("Unknown item");
+
+      if (action === "addItemChecklistStep") {
+        const result = addProjectItemChecklistStep(item.checklist, String(body.title ?? ""));
+        if (!result.ok) return ERROR_BAD_REQUEST(result.error);
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: { checklist: result.checklist as never },
+        });
+        const added = result.checklist[result.checklist.length - 1];
+        const stampedAt = new Date().toLocaleString();
+        activitySummary = "Checklist step added";
+        activityDetail = `${item.title} · ${added?.title ?? "step"} · ${stampedAt}`;
+        break;
+      }
+      if (action === "toggleItemChecklistStep") {
+        if (!item.startedAt) {
+          return ERROR_BAD_REQUEST("Start the item before checking off checklist steps");
+        }
+        const checklistItemId = trimmedString(body.checklistItemId, 64);
+        if (!checklistItemId || typeof body.done !== "boolean") {
+          return ERROR_BAD_REQUEST("checklistItemId and done are required");
+        }
+        const result = toggleProjectItemChecklistStep(item.checklist, checklistItemId, body.done);
+        if (!result.ok) return ERROR_BAD_REQUEST(result.error);
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: { checklist: result.checklist as never },
+        });
+        const step = result.checklist.find((it) => it.id === checklistItemId);
+        const stampedAt = new Date().toLocaleString();
+        activitySummary = body.done ? "Checklist step completed" : "Checklist step reopened";
+        activityDetail = [
+          item.title,
+          step?.title ?? checklistItemId,
+          body.done ? "marked done" : "reopened",
+          stampedAt,
+          step?.remarks ? `remarks: ${step.remarks}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        break;
+      }
+      if (action === "setItemChecklistRemarks") {
+        const checklistItemId = trimmedString(body.checklistItemId, 64);
+        if (!checklistItemId) return ERROR_BAD_REQUEST("checklistItemId is required");
+        const result = setProjectItemChecklistRemarks(
+          item.checklist,
+          checklistItemId,
+          String(body.remarks ?? ""),
+        );
+        if (!result.ok) return ERROR_BAD_REQUEST(result.error);
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: {
+            checklist: result.checklist.length > 0 ? (result.checklist as never) : Prisma.DbNull,
+          },
+        });
+        const step = result.checklist.find((it) => it.id === checklistItemId);
+        const remarksText = step?.remarks?.trim() || "(cleared)";
+        const stampedAt = new Date().toLocaleString();
+        activitySummary = "Checklist remarks updated";
+        activityDetail = `${item.title} · ${step?.title ?? checklistItemId} · ${remarksText} · ${stampedAt}`;
+        break;
+      }
+      if (action === "removeItemChecklistStep") {
+        const checklistItemId = trimmedString(body.checklistItemId, 64);
+        if (!checklistItemId) return ERROR_BAD_REQUEST("checklistItemId is required");
+        const before = readProjectItemChecklist(item.checklist);
+        const step = before.find((it) => it.id === checklistItemId);
+        const result = removeProjectItemChecklistStep(item.checklist, checklistItemId);
+        if (!result.ok) return ERROR_BAD_REQUEST(result.error);
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: {
+            checklist: result.checklist.length > 0 ? (result.checklist as never) : Prisma.DbNull,
+          },
+        });
+        const stampedAt = new Date().toLocaleString();
+        activitySummary = "Checklist step removed";
+        activityDetail = `${item.title}: ${step?.title ?? checklistItemId} · ${stampedAt}`;
+        break;
+      }
+      {
+        const orderedIds = Array.isArray(body.orderedIds)
+          ? body.orderedIds.map((id) => String(id))
+          : [];
+        const result = reorderProjectItemChecklist(item.checklist, orderedIds);
+        if (!result.ok) return ERROR_BAD_REQUEST(result.error);
+        await prisma.projectItem.update({
+          where: { id: itemId },
+          data: { checklist: result.checklist as never },
+        });
+        const stampedAt = new Date().toLocaleString();
+        activitySummary = "Checklist reordered";
+        activityDetail = `${item.title} · ${stampedAt}`;
+      }
       break;
     }
     default:
       return ERROR_BAD_REQUEST("Unknown action");
   }
 
+  if (activitySummary) {
+    await recordProjectActivity(projectId, authorLabel, activitySummary, activityDetail);
+  }
+
   const updated = await getProjectDtoForViewer(viewer, projectId);
+  if (!updated) return ERROR_NOT_FOUND;
   return { status: 200, body: { project: updated } };
 }

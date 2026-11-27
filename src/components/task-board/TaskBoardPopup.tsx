@@ -12,7 +12,7 @@ type TaskBoardPopupProps = {
   description?: string;
   onClose: () => void;
   children: ReactNode;
-  size?: "md" | "lg" | "xl";
+  size?: "md" | "lg" | "xl" | "2xl";
 };
 
 export function TaskBoardPopup({
@@ -41,7 +41,13 @@ export function TaskBoardPopup({
   if (!open || !mounted) return null;
 
   const maxWidth =
-    size === "xl" ? "max-w-6xl" : size === "md" ? "max-w-3xl" : "max-w-4xl";
+    size === "2xl"
+      ? "max-w-7xl"
+      : size === "xl"
+        ? "max-w-6xl"
+        : size === "md"
+          ? "max-w-3xl"
+          : "max-w-4xl";
 
   return createPortal(
     <div

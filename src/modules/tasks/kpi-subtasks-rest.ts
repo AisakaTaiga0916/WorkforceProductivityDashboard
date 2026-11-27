@@ -8,6 +8,10 @@ import {
   type SubKpiItem,
 } from "@/modules/tasks/kpi-subkpis";
 import { subKpiRequirementsMet } from "@/modules/tasks/sub-kpi-completion-mode";
+import {
+  normalizeSubTaskChecklist,
+  type SubTaskChecklistItem,
+} from "@/modules/tasks/subtask-checklist-model";
 
 /** Flat sub-task shape returned by the /kpi-maintenance/[id]/subtasks REST endpoints. */
 export type SubTaskDto = {
@@ -33,6 +37,7 @@ export type SubTaskDto = {
   segmentId: string | null;
   segmentLabel: string | null;
   assistanceRequested: boolean;
+  checklist: SubTaskChecklistItem[];
 };
 
 export type SubTasksListPayload = {
@@ -73,6 +78,7 @@ export function subTaskToDto(
     segmentId: segment?.id ?? null,
     segmentLabel: segment?.label ?? null,
     assistanceRequested: item.assistanceRequested === true,
+    checklist: normalizeSubTaskChecklist(item.checklist),
   };
 }
 

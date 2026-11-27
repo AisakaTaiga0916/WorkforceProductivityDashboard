@@ -52,6 +52,11 @@ import {
   type SubKpiCompletionMode,
   type SubKpiCompletionRequirements,
 } from "@/modules/tasks/sub-kpi-completion-mode";
+import {
+  checklistFieldFromRaw,
+  cloneSubTaskChecklistForCopy,
+  type SubTaskChecklistItem,
+} from "@/modules/tasks/subtask-checklist-model";
 
 /** Synthetic sub-task id when completion applies on the pillar card (no checklist rows). */
 export const PILLAR_ONLY_VIRTUAL_SUBKPI_ID = "__pillar__";
@@ -113,6 +118,8 @@ export type SubKpiItem = {
   verifiedByAgentId?: string | null;
   verifiedByAgentName?: string | null;
   verificationRejectionComment?: string | null;
+  /** Optional flat checklist under this sub-task (not nested work items). */
+  checklist?: SubTaskChecklistItem[];
 };
 
 /** Subtask assignee UI/API unlocked when parent flag is on or Seek Assistance was used. */
@@ -276,6 +283,7 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
     ...(verifiedByAgentId ? { verifiedByAgentId } : {}),
     ...(verifiedByAgentName ? { verifiedByAgentName } : {}),
     ...(verificationRejectionComment ? { verificationRejectionComment } : {}),
+    ...checklistFieldFromRaw(r?.checklist),
   };
 }
 
@@ -2421,6 +2429,8 @@ function cloneSubKpiItemForCopy(
   if (source.screenshotsEnabled != null) clone.screenshotsEnabled = source.screenshotsEnabled;
   if (source.numericalTarget != null) clone.numericalTarget = source.numericalTarget;
   if (source.dailyPenaltyAmount != null) clone.dailyPenaltyAmount = source.dailyPenaltyAmount;
+  const checklist = cloneSubTaskChecklistForCopy(source.checklist);
+  if (checklist.length > 0) clone.checklist = checklist;
   return clone;
 }
 
