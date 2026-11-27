@@ -1609,14 +1609,19 @@ export function setSubKpiItemDone(
   return wrapForPersistWithExistingMeta({ segmented: false, flat }, raw);
 }
 
-export function subKpiAssignedAgentId(item: SubKpiItem): string | null {
+export type SubKpiAssigneeFields = {
+  assignedAgentId?: string | null;
+  assignedAgentName?: string | null;
+};
+
+export function subKpiAssignedAgentId(item: SubKpiAssigneeFields): string | null {
   const id = item.assignedAgentId?.trim();
   return id ? id : null;
 }
 
 /** Match sub-task assignee to the signed-in operator by Agent id or display name. */
 export function subKpiAssignedToOperator(
-  item: SubKpiItem,
+  item: SubKpiAssigneeFields,
   operator: { id?: string | null; name?: string | null },
 ): boolean {
   const operatorId = operator.id?.trim();

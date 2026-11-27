@@ -62,9 +62,10 @@ function readWorkforceUrlState(
   canManage: boolean,
 ): WorkforceUrlState {
   const params = new URLSearchParams(window.location.search);
+  const fullChart = params.get("full") === "1";
   return {
-    view: parseWorkforceView(params.get("view"), allowed),
-    orgTab: parseOrgTab(params.get("tab"), canManage),
+    view: fullChart && allowed.sections ? "sections" : parseWorkforceView(params.get("view"), allowed),
+    orgTab: fullChart ? "view" : parseOrgTab(params.get("tab"), canManage),
     search: params.get("q") ?? "",
     role: params.get("role") ?? "",
     onDutyCompany: params.get("onDutyCompany") ?? "",
@@ -129,6 +130,10 @@ export function WorkforceClient(props: Props) {
   const [orgTab, setOrgTab] = useState<OrgChartTab>(() =>
     parseOrgTab(props.initialOrgTab ?? "view", canManageChart),
   );
+  const [fullChart, setFullChart] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("full") === "1";
+  });
   /** Activity search + filter state, mirrored to the URL. */
   const [searchQuery, setSearchQuery] = useState(props.initialSearchQuery ?? "");
   const [roleFilter, setRoleFilter] = useState(props.initialRoleFilter ?? "");
@@ -141,7 +146,8 @@ export function WorkforceClient(props: Props) {
     showActivity && firstAllowedView(allowed, props.initialView) === "activity",
   );
   const [sectionsOpened, setSectionsOpened] = useState(
-    showSections && firstAllowedView(allowed, props.initialView) === "sections",
+    showSections &&
+      (fullChart || firstAllowedView(allowed, props.initialView) === "sections"),
   );
 
   const savedFilterStorageKey = `workforce-filters:${props.userEmail ?? "anon"}:v2`;
@@ -283,6 +289,9 @@ export function WorkforceClient(props: Props) {
     const current = new URLSearchParams(window.location.search);
     const team = current.get("team");
     if (team && state.view === "sections" && state.orgTab !== "manage") params.set("team", team);
+    if (current.get("full") === "1" && state.view === "sections" && state.orgTab === "view") {
+      params.set("full", "1");
+    }
     const range = current.get("range");
     const from = current.get("from");
     const to = current.get("to");
@@ -292,6 +301,15 @@ export function WorkforceClient(props: Props) {
     const qs = params.toString();
     return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
   }
+
+  useEffect(() => {
+    const next = readWorkforceUrlState(allowed, canManageChart);
+    setFullChart(new URLSearchParams(window.location.search).get("full") === "1");
+    if (next.view === "sections") setSectionsOpened(true);
+    setView(next.view);
+    setOrgTab(next.orgTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrate once from URL (incl. full=1 new tab)
+  }, []);
 
   /** Set right after a deliberate history.pushState so the replaceState sync
    *  effect below skips its write and leaves the pushed entry intact. */
@@ -347,6 +365,7 @@ export function WorkforceClient(props: Props) {
       const next = readWorkforceUrlState(allowed, canManageChart);
       if (next.view === "activity") setActivityOpened(true);
       if (next.view === "sections") setSectionsOpened(true);
+      setFullChart(new URLSearchParams(window.location.search).get("full") === "1");
       setView(next.view);
       setOrgTab(next.orgTab);
       setSearchQuery(next.search);
@@ -396,6 +415,28 @@ export function WorkforceClient(props: Props) {
         view,
         orgTab: next,
       }),
+    );
+  }
+
+  if (fullChart && showSections) {
+    return (
+      <main className="min-h-dvh bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+        <div className="mx-auto w-full max-w-none p-2 sm:p-3">
+          {sectionsOpened || view === "sections" ? (
+            <WorkforceSectioningClient
+              initialSections={props.initialOrgSections ?? []}
+              initialNodes={props.initialOrgNodes ?? []}
+              initialLabels={props.initialOrgLabels ?? []}
+              initialPersonParents={props.initialOrgPersonParents ?? []}
+              roster={props.initialPersonnel}
+              companyOptions={props.sectionCompanyOptions ?? []}
+              chartMode="view"
+              currentCompanyName={props.currentCompanyName}
+              kpiByMergedId={kpiByMergedId}
+            />
+          ) : null}
+        </div>
+      </main>
     );
   }
 

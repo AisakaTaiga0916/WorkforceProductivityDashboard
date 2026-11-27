@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { GlobalSearchProvider } from "@/components/global-search/GlobalSearchProvider";
 import { BreadcrumbProvider } from "@/components/navigation/BreadcrumbProvider";
@@ -19,6 +19,12 @@ import {
 } from "@/lib/session-expiry-client";
 
 type Props = { children: React.ReactNode; initialRole?: string };
+
+/** Org Chart full-page / new-tab mode: no sidebar, nav, or breadcrumbs. */
+function useBareStaffChrome() {
+  const searchParams = useSearchParams();
+  return searchParams.get("full") === "1";
+}
 
 function useIsDesktopLg() {
   const [isLg, setIsLg] = useState(false);
@@ -71,6 +77,25 @@ function StaffMainChrome({ children }: { children: React.ReactNode }) {
   );
 }
 
+function BareStaffShell({ children }: { children: React.ReactNode }) {
+  useLockDocumentScroll(true);
+  return (
+    <GlobalSearchProvider>
+      <BreadcrumbProvider>
+        <div className="fixed inset-0 z-0 flex flex-col overflow-hidden bg-background text-foreground">
+          <RealtimeRefreshBeacon />
+          <div
+            data-staff-main-scroll=""
+            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom,0px)]"
+          >
+            {children}
+          </div>
+        </div>
+      </BreadcrumbProvider>
+    </GlobalSearchProvider>
+  );
+}
+
 function StaffAppShell({
   children,
   initialRole,
@@ -78,8 +103,13 @@ function StaffAppShell({
   children: React.ReactNode;
   initialRole?: string;
 }) {
+  const bare = useBareStaffChrome();
   const isLg = useIsDesktopLg();
-  useLockDocumentScroll(isLg);
+  useLockDocumentScroll(isLg || bare);
+
+  if (bare) {
+    return <BareStaffShell>{children}</BareStaffShell>;
+  }
 
   if (!isLg) {
     return (
@@ -161,5 +191,9 @@ export function AppChrome({ children, initialRole }: Props) {
     return <CustomerPortalShell>{children}</CustomerPortalShell>;
   }
 
-  return <StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>;
+  return (
+    <Suspense fallback={<StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>}>
+      <StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>
+    </Suspense>
+  );
 }

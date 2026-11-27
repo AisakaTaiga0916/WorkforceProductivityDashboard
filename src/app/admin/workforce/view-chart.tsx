@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Crown, Search, StickyNote, UserRound, Users, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Crown,
+  ExternalLink,
+  Search,
+  StickyNote,
+  UserRound,
+  Users,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import type { PersonnelRosterRow } from "@/lib/personnel-accounts-data";
@@ -18,6 +28,14 @@ import {
   type OrgTreePerson,
   type OrgTreeTeam,
 } from "@/modules/hierarchy/org-tree-view-model";
+
+function fullChartHref() {
+  const url = new URL(window.location.href);
+  url.searchParams.set("view", "org-chart");
+  url.searchParams.set("tab", "view");
+  url.searchParams.set("full", "1");
+  return url.toString();
+}
 
 type CompanyOption = { id: string; name: string };
 type KpiByMergedId = Record<string, { overallPercent: number | null; rangeLabel: string }>;
@@ -68,6 +86,7 @@ export function ViewChart({
   const [showAllUnassigned, setShowAllUnassigned] = useState(false);
   const [selected, setSelected] = useState<OrgTreePerson | null>(null);
   const [focusTeamId, setFocusTeamId] = useState<string | null>(null);
+  const [fullPage, setFullPage] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => filterOrgTree(model, query), [model, query]);
@@ -82,7 +101,9 @@ export function ViewChart({
   }, [query]);
 
   useEffect(() => {
-    const teamId = new URLSearchParams(window.location.search).get("team");
+    const params = new URLSearchParams(window.location.search);
+    setFullPage(params.get("full") === "1");
+    const teamId = params.get("team");
     const path = teamId ? ancestors.get(teamId) : undefined;
     if (!teamId || !path) return;
     setExpanded((prev) => new Set([...prev, ...path]));
@@ -94,9 +115,13 @@ export function ViewChart({
       const visible = [...(matches ?? [])].find((el) => el.offsetParent !== null);
       visible?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
     });
-    // Deep link is read once on mount.
+    // Deep link / full=1 are read once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function openFullChartInNewTab() {
+    window.open(fullChartHref(), "_blank", "noopener,noreferrer");
+  }
 
   function toggle(id: string) {
     if (searching) {
@@ -166,8 +191,28 @@ export function ViewChart({
   const selectedKpi = selected ? kpiByMergedId[selected.mergedSourceUserId] ?? null : null;
 
   return (
-    <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-5">
-      <div className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-wrap items-center gap-2 rounded-t-2xl border-b border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 sm:-mx-5 sm:-mt-5 sm:px-5">
+    <section
+      className={cn(
+        "space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-5",
+        fullPage && "min-h-dvh rounded-none border-0 shadow-none",
+      )}
+    >
+      <div
+        className={cn(
+          "sticky top-0 z-10 -mx-4 -mt-4 flex flex-wrap items-center gap-2 rounded-t-2xl border-b border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 sm:-mx-5 sm:-mt-5 sm:px-5",
+          fullPage && "rounded-none",
+        )}
+      >
+        {fullPage ? (
+          <div className="mr-1 flex min-w-0 flex-col">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-orange-400/95">
+              Org Chart · Full view
+            </p>
+            <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {companyOptions[0]?.name ?? "Company"}
+            </p>
+          </div>
+        ) : null}
         <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm sm:max-w-md dark:border-zinc-700 dark:bg-zinc-950">
           <Search className="h-4 w-4 shrink-0 text-zinc-400" />
           <input
@@ -199,6 +244,18 @@ export function ViewChart({
         >
           Collapse all
         </Button>
+        {!fullPage ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 rounded-lg"
+            onClick={openFullChartInNewTab}
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+            Full chart
+          </Button>
+        ) : null}
         <span className="text-xs text-zinc-500">
           {searching
             ? `${filtered.matchCount} match${filtered.matchCount === 1 ? "" : "es"}`
@@ -253,7 +310,7 @@ export function ViewChart({
         </div>
       ) : null}
 
-      <div ref={treeRef}>
+      <div ref={treeRef} className={cn(fullPage && "min-h-[70dvh]")}>
         {noCompany ? (
           <EmptyState text="Choose a company from the sidebar to see its org chart." />
         ) : filtered.roots.length === 0 ? (
@@ -262,7 +319,12 @@ export function ViewChart({
           />
         ) : (
           <>
-            <div className="hidden overflow-x-auto pb-2 md:block">
+            <div
+              className={cn(
+                "hidden overflow-x-auto pb-2 md:block",
+                fullPage && "min-h-[60dvh]",
+              )}
+            >
               <div className="org-tree inline-block min-w-full px-2 py-1">
                 <ul>
                   {filtered.roots.map((team) => (

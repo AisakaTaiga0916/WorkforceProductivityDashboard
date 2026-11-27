@@ -6,7 +6,7 @@ import {
   MAX_PROJECT_ATTACHMENTS_PER_ITEM,
   PROJECT_ATTACHMENT_ACCEPT,
   type ProjectItemAttachmentMeta,
-} from "@/modules/projects/project-item-attachments";
+} from "@/modules/projects/project-item-attachments-shared";
 import type { ProjectDto } from "@/modules/projects/project-service";
 
 type ProjectItemAttachmentsProps = {

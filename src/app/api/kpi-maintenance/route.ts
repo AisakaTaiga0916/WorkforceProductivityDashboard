@@ -2,7 +2,11 @@ import { isElevatedUserRole } from "@/modules/platform/auth";
 import { KpiFrequency, Prisma } from "@prisma/client/primary";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
-import { hasPermission, permissionDenied } from "@/modules/platform/rbac/permissions";
+import {
+  hasPermission,
+  permissionDenied,
+  permissionSubjectFromSession,
+} from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
 import {
   nextRolloverEligibleAtUtc,
@@ -777,7 +781,7 @@ export async function GET(req: Request) {
     canAssignWork: perms.canAssignWork,
     canCreateTasks:
       perms.canAssignWork ||
-      (await hasPermission(session, "tasks.create")) ||
+      (await hasPermission(permissionSubjectFromSession(session), "tasks.create")) ||
       session.user.role === "Personnel" ||
       session.user.role === "Personnel-Guard",
     createAssignsToSelfOnly: !perms.canAssignWork,

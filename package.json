@@ -13,6 +13,8 @@
     "start:cpanel": "node --max-old-space-size=4096 --max-http-header-size=65536 server.js",
     "deploy:build": "npm run build && npm run db:migrate:deploy:primary",
     "deploy:pm2": "node scripts/deploy-pm2.cjs",
+    "deploy:prod": "node scripts/production-deploy.cjs",
+    "deploy:prod:local": "node scripts/production-deploy.cjs --skip-pull",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
