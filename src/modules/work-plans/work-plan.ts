@@ -666,7 +666,7 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
   }
 
   if (draft.approvalLevels.length === 0) {
-    return "Add at least one approver from the org chart.";
+    return "Add at least one approver.";
   }
   for (const lvl of draft.approvalLevels) {
     if (!lvl.agentId.trim()) {

@@ -27,6 +27,8 @@ export type PersonnelRosterRow = {
   /** Every company the person belongs to (company filters match any of these). */
   companyIds: string[];
   companyNames: string[];
+  /** Stored memberships only (no HRIS fallback). Gates org-chart reports-to pickers. */
+  membershipCompanyIds?: string[];
   /** Linked portal profile id when present (colors / auth projection). */
   portalAccountId: string | null;
   staffRole: string;
@@ -264,6 +266,7 @@ export async function loadPersonnelAccountsPayload(viewer: {
       teamName: company.teamName,
       companyIds,
       companyNames,
+      membershipCompanyIds: memberCompanyIds,
       portalAccountId: portal?.id ?? null,
       staffRole: portalRole,
       accountStatus:

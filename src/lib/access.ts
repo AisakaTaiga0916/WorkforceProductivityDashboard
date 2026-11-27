@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { UserRole } from "@/modules/platform/auth";
-import { safeGetServerSession } from "./server-session";
+import { sessionExpiredBody } from "@/modules/platform/auth/session-policy";
+import { getServerSessionState, safeGetServerSession } from "./server-session";
 
 export async function requireSession() {
   return safeGetServerSession();
@@ -25,11 +26,13 @@ export function hasRole(
 }
 
 export async function requireRole(allowed: UserRole[]) {
-  const session = await requireSession();
+  const { session, ended } = await getServerSessionState();
   if (!session?.user) {
     return {
       session: null,
-      unauthorized: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      unauthorized: ended
+        ? NextResponse.json(sessionExpiredBody(ended), { status: 401 })
+        : NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
   if (!hasRole(session.user.role, allowed)) {

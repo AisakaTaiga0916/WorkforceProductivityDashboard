@@ -7,10 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@xyflow/react/dist/style.css";
 import {
   Check,
-  FolderKanban,
   GitBranch,
-  GitCompareArrows,
-  Link2Off,
   Search,
   Trash2,
   UserRound,
@@ -26,9 +23,8 @@ import {
   OrgChartSectionsPanel,
   type OrgChartSectionRow,
 } from "./OrgChartSectionsPanel";
+import { clampLabelPercent, type OrgChartLabelRow } from "@/modules/hierarchy/org-chart-label";
 import {
-  eitherOrLinkLabel,
-  encodeReportsToValue,
   formatOrgChartLevelLabel,
   orgChartLayerById,
   orgChartOptionLabel,
@@ -49,12 +45,6 @@ const OrgChartDiagram = dynamic(
     ),
   },
 );
-
-export type OrgChartEitherOrLinkRow = {
-  id: string;
-  nodeAId: string;
-  nodeBId: string;
-};
 
 export type OrgChartNodeRow = OrgChartNode & {
   sectionMemberships: Array<{
@@ -91,8 +81,8 @@ function initials(name: string) {
 }
 
 /**
- * Add / remove members, either-or links, and the drill-down org chart diagram.
- * Self-contained by default (owns nodes/links/message/error/busy) and can be
+ * Add / remove members and the drill-down org chart diagram.
+ * Self-contained by default (owns nodes/message/error/busy) and can be
  * driven from a host that also renders the Sectioning panel: pass `nodes` /
  * `sections` plus the matching `on*Change` callbacks to share one source of
  * truth, and `onMessage` / `onError` / `busy` to share banners.
@@ -100,9 +90,9 @@ function initials(name: string) {
 export function OrgChartWorkspace({
   initialNodes,
   initialSections,
-  initialEitherOrLinks,
   roster,
   companyOptions = [],
+  labels = [],
   sections: controlledSections,
   nodes: controlledNodes,
   onSectionsChange,
@@ -113,15 +103,19 @@ export function OrgChartWorkspace({
   onError,
   onChartSelectionChange,
   readOnly = false,
+  chartMode = "view",
+  kpiByMergedId = {},
+  allowChartOnly = false,
   canEditAssignmentColor = false,
   initialPortalRoleByMergedId = {},
 }: {
   initialNodes: OrgChartNodeRow[];
   initialSections: OrgChartSectionRow[];
-  initialEitherOrLinks: OrgChartEitherOrLinkRow[];
   roster: PersonnelRosterRow[];
   /** Companies for the Manage departments panel. */
   companyOptions?: Array<{ id: string; name: string }>;
+  /** Presentation notes for the current company. View-only on this canvas. */
+  labels?: OrgChartLabelRow[];
   /** Optional: controlled sync with a host that also tracks departments. */
   sections?: OrgChartSectionRow[];
   nodes?: OrgChartNodeRow[];
@@ -134,8 +128,14 @@ export function OrgChartWorkspace({
   onError?: (msg: string | null) => void;
   /** Optional: mirror the diagram's multi-select for the host's bulk actions. */
   onChartSelectionChange?: (ids: string[]) => void;
-  /** Browse-only (no drag/edit). */
+  /** Browse-only (no drag/edit). Ignored when `chartMode` is `manage`. */
   readOnly?: boolean;
+  /** View Chart is presentation-only. Manage Chart is the team editor. */
+  chartMode?: "view" | "manage";
+  /** Optional KPI percents keyed by merged source user id (View Chart person card). */
+  kpiByMergedId?: Record<string, { overallPercent: number | null; rangeLabel: string }>;
+  /** Super Admin on All companies may add people with no team. */
+  allowChartOnly?: boolean;
   /** Admin / Super Admin: edit staff assignment colors from the team member lists. */
   canEditAssignmentColor?: boolean;
   /** Display-only portal roles; roles are managed in Settings → User Management. */
@@ -144,12 +144,9 @@ export function OrgChartWorkspace({
   const [internalNodes, setInternalNodes] = useState<OrgChartNodeRow[]>(initialNodes);
   const [internalSections, setInternalSections] =
     useState<OrgChartSectionRow[]>(initialSections);
-  const [eitherOrLinks, setEitherOrLinks] =
-    useState<OrgChartEitherOrLinkRow[]>(initialEitherOrLinks);
   const [internalMessage, setInternalMessage] = useState<string | null>(null);
   const [internalError, setInternalError] = useState<string | null>(null);
   const [internalBusy, setInternalBusy] = useState(false);
-  const [sectionsPanelOpen, setSectionsPanelOpen] = useState(false);
   const [portalRoleByMergedId] = useState<Record<string, string>>(() => {
     const fromRoster: Record<string, string> = {};
     for (const r of roster) {
@@ -175,8 +172,10 @@ export function OrgChartWorkspace({
   const nodes = controlledNodes ?? internalNodes;
   const sections = controlledSections ?? internalSections;
   const busy = controlledBusy ?? internalBusy;
+  const presentation = chartMode !== "manage" || readOnly;
   /** Lock chart mutations when read-only or a request is in flight. */
-  const chartLocked = busy || readOnly;
+  const chartLocked = busy || presentation;
+  const [chartQuery, setChartQuery] = useState("");
 
   const setNodes = useCallback(
     (next: OrgChartNodeRow[]) => {
@@ -285,9 +284,6 @@ export function OrgChartWorkspace({
   /** Persist department drill across chart remounts / lock updates. */
   const [drillStack, setDrillStack] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [eitherOrPickerOpen, setEitherOrPickerOpen] = useState(false);
-  const [eitherOrPersonA, setEitherOrPersonA] = useState("");
-  const [eitherOrPersonB, setEitherOrPersonB] = useState("");
   const pickerRef = useRef<HTMLDivElement | null>(null);
 
   const assignedPersonIds = useMemo(
@@ -322,7 +318,7 @@ export function OrgChartWorkspace({
     return ids;
   }, [nodes, addSectionId]);
 
-  /** Prefer the department head; else its reports-to person; else walk parents. */
+  /** Prefer the team lead; else its reports-to person; else walk parents. */
   function reportsToForDepartment(sectionId: string): string {
     const byId = new Map(sections.map((s) => [s.id, s]));
     const nodeIds = new Set(nodes.map((n) => n.id));
@@ -408,17 +404,11 @@ export function OrgChartWorkspace({
     [addParentId],
   );
   const reportsToParentLabel = useMemo(() => {
-    if (reportsToAssignment.parentEitherOrLinkId) {
-      const link = eitherOrLinks.find((l) => l.id === reportsToAssignment.parentEitherOrLinkId);
-      if (!link) return "shared either/or";
-      const byId = new Map(nodes.map((n) => [n.id, n]));
-      return eitherOrLinkLabel(link, byId);
-    }
     if (reportsToAssignment.parentId) {
       return nodes.find((n) => n.id === reportsToAssignment.parentId)?.personName ?? "manager";
     }
     return "the top level";
-  }, [reportsToAssignment, eitherOrLinks, nodes]);
+  }, [reportsToAssignment, nodes]);
   /** The picker covers the whole roster: people already on the chart carry an
    *  "On chart" badge so the same search works for both Add and Remove. */
   const pickerPeople = useMemo(() => {
@@ -469,67 +459,8 @@ export function OrgChartWorkspace({
   );
 
   const bulkReportsToOptions = useMemo(
-    () => orgChartReportsToOptions(nodes, chartSelectedIds, eitherOrLinks, sections),
-    [nodes, chartSelectedIds, eitherOrLinks, sections, sectionsLayoutKey],
-  );
-
-  const chartSelectedPairLink = useMemo(() => {
-    if (chartSelectedIds.length !== 2) return null;
-    const [a, b] = chartSelectedIds;
-    if (!a || !b) return null;
-    return (
-      eitherOrLinks.find(
-        (l) =>
-          (l.nodeAId === a && l.nodeBId === b) || (l.nodeAId === b && l.nodeBId === a),
-      ) ?? null
-    );
-  }, [chartSelectedIds, eitherOrLinks]);
-
-  const eitherOrPickerLink = useMemo(() => {
-    if (!eitherOrPersonA || !eitherOrPersonB || eitherOrPersonA === eitherOrPersonB) {
-      return null;
-    }
-    return (
-      eitherOrLinks.find(
-        (l) =>
-          (l.nodeAId === eitherOrPersonA && l.nodeBId === eitherOrPersonB) ||
-          (l.nodeAId === eitherOrPersonB && l.nodeBId === eitherOrPersonA),
-      ) ?? null
-    );
-  }, [eitherOrPersonA, eitherOrPersonB, eitherOrLinks]);
-
-  function openEitherOrPicker(prefillA?: string, prefillB?: string) {
-    const a = prefillA ?? chartSelectedIds[0] ?? "";
-    const b = prefillB ?? chartSelectedIds[1] ?? "";
-    setEitherOrPersonA(a);
-    setEitherOrPersonB(b && b !== a ? b : "");
-    setEitherOrPickerOpen(true);
-  }
-
-  function closeEitherOrPicker() {
-    setEitherOrPickerOpen(false);
-    setEitherOrPersonA("");
-    setEitherOrPersonB("");
-  }
-
-  function confirmEitherOrLink() {
-    if (!eitherOrPersonA || !eitherOrPersonB || eitherOrPersonA === eitherOrPersonB) {
-      setError("Choose two different people for Person A and Person B.");
-      return;
-    }
-    if (eitherOrPickerLink) {
-      removeEitherOr(eitherOrPickerLink.id);
-      closeEitherOrPicker();
-      return;
-    }
-    createEitherOr(eitherOrPersonA, eitherOrPersonB);
-    closeEitherOrPicker();
-  }
-
-  const eitherOrNodeOptions = useMemo(
-    () =>
-      [...nodes].sort((x, y) => x.personName.localeCompare(y.personName)),
-    [nodes],
+    () => orgChartReportsToOptions(nodes, chartSelectedIds, sections),
+    [nodes, chartSelectedIds, sections, sectionsLayoutKey],
   );
 
   /** Close the roster dropdown on outside click / Escape instead of leaving it
@@ -553,18 +484,12 @@ export function OrgChartWorkspace({
   }, [pickerOpen]);
 
   const load = useCallback(async () => {
-    const [nodesRes, linksRes] = await Promise.all([
-      fetch("/api/admin/org-chart", { cache: "no-store" }),
-      fetch("/api/admin/org-chart-either-or", { cache: "no-store" }),
-    ]);
+    const nodesRes = await fetch("/api/admin/org-chart", { cache: "no-store" });
     if (!nodesRes.ok) {
       setError("Could not load the chart.");
       return false;
     }
     setNodes(await nodesRes.json());
-    if (linksRes.ok) {
-      setEitherOrLinks(await linksRes.json());
-    }
     return true;
   }, [setError, setNodes]);
 
@@ -589,38 +514,6 @@ export function OrgChartWorkspace({
       }
     },
     [load, setBusy, setError, setMessage],
-  );
-
-  const createEitherOr = useCallback(
-    (nodeAId: string, nodeBId: string) => {
-      if (!nodeAId || !nodeBId || nodeAId === nodeBId) {
-        setError("Shift-click two different members on the chart, then link them.");
-        return;
-      }
-      void run(
-        () =>
-          fetch("/api/admin/org-chart-either-or", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ nodeAId, nodeBId }),
-          }),
-        "Linked members as either/or for approvals.",
-      );
-    },
-    [run, setError],
-  );
-
-  const removeEitherOr = useCallback(
-    (linkId: string) => {
-      void run(
-        () =>
-          fetch(`/api/admin/org-chart-either-or?id=${encodeURIComponent(linkId)}`, {
-            method: "DELETE",
-          }),
-        "Removed either/or approval link.",
-      );
-    },
-    [run],
   );
 
   function togglePendingAdd(person: PersonnelRosterRow) {
@@ -652,8 +545,7 @@ export function OrgChartWorkspace({
     const assignment = parseReportsToValue(addParentId);
     const body: Record<string, unknown> = {
       mergedSourceUserIds: toAdd.map((p) => p.mergedSourceUserId),
-      parentId: assignment.parentEitherOrLinkId ? undefined : assignment.parentId,
-      parentEitherOrLinkId: assignment.parentEitherOrLinkId,
+      parentId: assignment.parentId,
     };
     if (addSectionId) body.sectionId = addSectionId;
     const count = toAdd.length;
@@ -712,8 +604,7 @@ export function OrgChartWorkspace({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               id,
-              parentId: assignment.parentEitherOrLinkId ? null : assignment.parentId,
-              parentEitherOrLinkId: assignment.parentEitherOrLinkId,
+              parentId: assignment.parentId,
             }),
           }),
         "Manager updated.",
@@ -743,11 +634,10 @@ export function OrgChartWorkspace({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               ids: movable,
-              parentId: assignment.parentEitherOrLinkId ? null : assignment.parentId,
-              parentEitherOrLinkId: assignment.parentEitherOrLinkId,
+              parentId: assignment.parentId,
             }),
           }),
-        `Moved under the new head${suffix}.`,
+        `Moved under the new manager${suffix}.`,
       );
     },
     [run, nodes, setError],
@@ -1115,8 +1005,134 @@ export function OrgChartWorkspace({
     [roster, nodes],
   );
 
+  const visibleChart = useMemo(() => {
+    if (!presentation) return { sections, nodes };
+    const q = chartQuery.trim().toLowerCase();
+    if (!q) return { sections, nodes };
+    const byId = new Map(sections.map((section) => [section.id, section]));
+    const teamHits = new Set(
+      sections.filter((section) => section.name.toLowerCase().includes(q)).map((section) => section.id),
+    );
+    const personHits = nodes.filter((node) => {
+      const role = (node.personRole ?? "").toLowerCase();
+      return node.personName.toLowerCase().includes(q) || role.includes(q);
+    });
+    const sectionIds = new Set(teamHits);
+    for (const node of personHits) {
+      if (node.sectionId) sectionIds.add(node.sectionId);
+      for (const membership of node.sectionMemberships ?? []) sectionIds.add(membership.sectionId);
+    }
+    const withAncestors = new Set(sectionIds);
+    for (const id of sectionIds) {
+      let parentId = byId.get(id)?.parentId ?? null;
+      while (parentId && byId.has(parentId) && !withAncestors.has(parentId)) {
+        withAncestors.add(parentId);
+        parentId = byId.get(parentId)?.parentId ?? null;
+      }
+    }
+    const headIds = new Set(
+      sections
+        .filter((section) => withAncestors.has(section.id) && section.headNodeId)
+        .map((section) => section.headNodeId as string),
+    );
+    return {
+      sections: sections.filter((section) => withAncestors.has(section.id)),
+      nodes: nodes.filter((node) => {
+        if (personHits.some((hit) => hit.id === node.id) || headIds.has(node.id)) return true;
+        if (node.sectionId && teamHits.has(node.sectionId)) return true;
+        return (node.sectionMemberships ?? []).some((membership) => teamHits.has(membership.sectionId));
+      }),
+    };
+  }, [presentation, chartQuery, sections, nodes]);
+
+  const visibleLabels = useMemo(() => {
+    if (!presentation) return [];
+    const query = chartQuery.trim().toLowerCase();
+    return labels.filter((label) => {
+      if (!query) return true;
+      return (
+        label.title.toLowerCase().includes(query) ||
+        (label.body ?? "").toLowerCase().includes(query)
+      );
+    });
+  }, [presentation, labels, chartQuery]);
+
+  const unassignedPeople = useMemo(() => {
+    if (!presentation) return [];
+    const companyIds = new Set(companyOptions.map((company) => company.id));
+    const teamIds = new Set(
+      sections
+        .filter((section) => section.companyTeamId && companyIds.has(section.companyTeamId))
+        .map((section) => section.id),
+    );
+    const assigned = new Set<string>();
+    for (const node of nodes) {
+      const onTeam =
+        Boolean(node.sectionId && teamIds.has(node.sectionId)) ||
+        (node.sectionMemberships ?? []).some((membership) => teamIds.has(membership.sectionId));
+      if (onTeam && node.mergedSourceUserId) assigned.add(node.mergedSourceUserId);
+    }
+    const query = chartQuery.trim().toLowerCase();
+    const rows: Array<{ id: string; name: string; meta: string; person: PersonnelRosterRow }> = [];
+    const seen = new Set<string>();
+    const inCompany = (person: PersonnelRosterRow) =>
+      companyOptions.length === 0 ||
+      companyOptions.some(
+        (company) => person.companyIds.includes(company.id) || person.teamId === company.id,
+      );
+    for (const person of roster) {
+      if (!inCompany(person) || assigned.has(person.mergedSourceUserId)) continue;
+      const haystack = `${person.name} ${person.email} ${person.staffRole}`.toLowerCase();
+      if (query && !haystack.includes(query)) continue;
+      seen.add(person.mergedSourceUserId);
+      rows.push({
+        id: person.mergedSourceUserId,
+        name: person.name,
+        meta: [person.staffRole, "No team"].filter(Boolean).join(" · "),
+        person,
+      });
+    }
+    for (const node of nodes) {
+      const mergedId = node.mergedSourceUserId?.trim();
+      if (!mergedId || assigned.has(mergedId) || seen.has(mergedId)) continue;
+      const haystack = `${node.personName} ${node.personRole ?? ""}`.toLowerCase();
+      if (query && !haystack.includes(query)) continue;
+      rows.push({
+        id: mergedId,
+        name: node.personName,
+        meta: node.personRole?.trim() || "No team",
+        person: {
+          mergedSourceUserId: mergedId,
+          agentId: null,
+          name: node.personName,
+          email: "",
+          username: null,
+          teamId: "",
+          teamName: "",
+          companyIds: [],
+          companyNames: node.companyName ? [node.companyName] : [],
+          portalAccountId: null,
+          staffRole: node.personRole ?? "",
+          accountStatus: "ACTIVE",
+          staffAssignmentColor: null,
+          kpiOverallPercent: null,
+          kpiAveragePercent: null,
+        } satisfies PersonnelRosterRow,
+      });
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    return rows;
+  }, [presentation, sections, nodes, roster, companyOptions, chartQuery]);
+
+  const selectedKpi = selectedPerson
+    ? kpiByMergedId[selectedPerson.mergedSourceUserId] ?? null
+    : null;
+
   return (
     <section className="space-y-6">
+      <p className="rounded-xl border border-sky-200/80 bg-sky-50/70 px-4 py-2.5 text-xs font-medium text-sky-900 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-100">
+        Organization structure only. Approvers for requests and work plans are set on each document.
+      </p>
       {!onMessage && internalMessage ? (
         <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100">
           {internalMessage}
@@ -1128,7 +1144,7 @@ export function OrgChartWorkspace({
         </p>
       ) : null}
 
-      {!readOnly ? (
+      {!presentation ? (
       <div className="rounded-2xl border border-zinc-200/80 bg-white/95 p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1142,7 +1158,7 @@ export function OrgChartWorkspace({
               Search the roster and click several people to queue them. Leave Department as{" "}
               <span className="font-medium">None (chart only)</span> to add them as individuals on
               the org chart, or choose a department — Reports to fills with that department&apos;s
-              head when available. You can still change Reports to before adding.
+              lead when available. You can still change Reports to before adding.
             </p>
           </div>
         </div>
@@ -1263,7 +1279,13 @@ export function OrgChartWorkspace({
                 onChange={(e) => applyAddSectionId(e.target.value)}
                 className="h-10 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm font-medium text-zinc-900 outline-none transition focus:border-orange-500/60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               >
-                <option value="">— None (chart only) —</option>
+                {allowChartOnly ? (
+                  <option value="">— None (chart only) —</option>
+                ) : (
+                  <option value="" disabled>
+                    Choose a team…
+                  </option>
+                )}
                 {departmentOptions.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.label}
@@ -1278,7 +1300,7 @@ export function OrgChartWorkspace({
               ) : null}
               {addSectionId && !addParentId ? (
                 <p className="mt-1 text-[10px] text-amber-700 dark:text-amber-300">
-                  No head or reports-to on this team — Reports to stays top level until you
+                  No lead or reports-to on this team — Reports to stays top level until you
                   pick someone.
                 </p>
               ) : null}
@@ -1294,18 +1316,6 @@ export function OrgChartWorkspace({
                 className="h-10 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm font-medium text-zinc-900 outline-none transition focus:border-orange-500/60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               >
                 <option value="">— Top level ({formatOrgChartLevelLabel(1)}) —</option>
-                {eitherOrLinks.length > 0 ? (
-                  <optgroup label="Shared either / or">
-                    {eitherOrLinks.map((link) => {
-                      const byId = new Map(nodes.map((n) => [n.id, n]));
-                      return (
-                        <option key={link.id} value={encodeReportsToValue({ parentEitherOrLinkId: link.id })}>
-                          {eitherOrLinkLabel(link, byId)}
-                        </option>
-                      );
-                    })}
-                  </optgroup>
-                ) : null}
                 {reportsToOptionsByLayer.map(([level, people]) => (
                   <optgroup key={`add-level-${level}`} label={formatOrgChartLevelLabel(level)}>
                     {people.map((n) => (
@@ -1372,143 +1382,7 @@ export function OrgChartWorkspace({
                 ? `Remove ${chartSelectedIds.length}`
                 : "Remove member"}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-10 min-w-[9.5rem] flex-1 rounded-xl px-4 sm:flex-none"
-              disabled={busy || nodes.length < 2}
-              title="Choose Person A and Person B to link as either/or"
-              onClick={() => {
-                if (chartSelectedPairLink) {
-                  removeEitherOr(chartSelectedPairLink.id);
-                  return;
-                }
-                openEitherOrPicker();
-              }}
-            >
-              {chartSelectedPairLink ? (
-                <Link2Off className="mr-2 h-4 w-4" />
-              ) : (
-                <GitCompareArrows className="mr-2 h-4 w-4" />
-              )}
-              {chartSelectedPairLink ? "Unlink either / or" : "Link either / or"}
-            </Button>
           </div>
-
-          {eitherOrPickerOpen ? (
-            <div className="rounded-xl border border-orange-300 bg-orange-50/80 p-4 dark:border-orange-800 dark:bg-orange-950/30">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Either / or link
-                </p>
-                <button
-                  type="button"
-                  aria-label="Close either/or picker"
-                  onClick={closeEitherOrPicker}
-                  className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-                <label className="block min-w-0">
-                  <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-orange-800 dark:text-orange-200">
-                    Person A
-                  </span>
-                  <select
-                    value={eitherOrPersonA}
-                    onChange={(e) => setEitherOrPersonA(e.target.value)}
-                    disabled={busy}
-                    className="h-10 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none focus:border-orange-500/60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                  >
-                    <option value="">— Choose person A —</option>
-                    {eitherOrNodeOptions.map((n) => (
-                      <option
-                        key={`eo-a-${n.id}`}
-                        value={n.id}
-                        disabled={n.id === eitherOrPersonB}
-                      >
-                        {n.personName}
-                        {n.personRole ? ` · ${n.personRole}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {eitherOrPersonA ? (
-                    <p className="mt-1.5 truncate text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      {nodes.find((n) => n.id === eitherOrPersonA)?.personName}
-                    </p>
-                  ) : null}
-                </label>
-                <div className="flex items-center justify-center pb-2 sm:pb-2.5">
-                  <span className="rounded-full border border-orange-300 bg-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-orange-800 dark:border-orange-700 dark:bg-zinc-900 dark:text-orange-200">
-                    either / or
-                  </span>
-                </div>
-                <label className="block min-w-0">
-                  <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-orange-800 dark:text-orange-200">
-                    Person B
-                  </span>
-                  <select
-                    value={eitherOrPersonB}
-                    onChange={(e) => setEitherOrPersonB(e.target.value)}
-                    disabled={busy}
-                    className="h-10 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none focus:border-orange-500/60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                  >
-                    <option value="">— Choose person B —</option>
-                    {eitherOrNodeOptions.map((n) => (
-                      <option
-                        key={`eo-b-${n.id}`}
-                        value={n.id}
-                        disabled={n.id === eitherOrPersonA}
-                      >
-                        {n.personName}
-                        {n.personRole ? ` · ${n.personRole}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {eitherOrPersonB ? (
-                    <p className="mt-1.5 truncate text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      {nodes.find((n) => n.id === eitherOrPersonB)?.personName}
-                    </p>
-                  ) : null}
-                </label>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  className="h-9 rounded-xl"
-                  disabled={
-                    busy ||
-                    !eitherOrPersonA ||
-                    !eitherOrPersonB ||
-                    eitherOrPersonA === eitherOrPersonB
-                  }
-                  onClick={confirmEitherOrLink}
-                >
-                  {eitherOrPickerLink ? (
-                    <>
-                      <Link2Off className="mr-1.5 h-4 w-4" />
-                      Unlink pair
-                    </>
-                  ) : (
-                    <>
-                      <GitCompareArrows className="mr-1.5 h-4 w-4" />
-                      Confirm link
-                    </>
-                  )}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-9 rounded-xl"
-                  disabled={busy}
-                  onClick={closeEitherOrPicker}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : null}
 
           {chartSelectedIds.length >= 2 ? (
             <div className="rounded-xl border border-orange-300 bg-orange-50 px-3 py-2.5 dark:border-orange-800 dark:bg-orange-950/40">
@@ -1556,11 +1430,7 @@ export function OrgChartWorkspace({
                   {chartSelectedIds.length} boxes selected
                   <span className="font-normal opacity-80">
                     {" "}
-                    · use Bulk move / Lock above
-                    {chartSelectedIds.length === 2
-                      ? " · or Link either / or"
-                      : ""}{" "}
-                    · Shift-click on chart to adjust selection
+                    · use Bulk move / Lock above · Shift-click on chart to adjust selection
                   </span>
                 </span>
               </>
@@ -1594,111 +1464,64 @@ export function OrgChartWorkspace({
       </div>
       ) : null}
 
+      {presentation ? (
       <div className="rounded-2xl border border-zinc-200/80 bg-white/95 p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <Users className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-            <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              Organizational chart
-            </h2>
-            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              {nodes.length} {nodes.length === 1 ? "member" : "members"}
-            </span>
-            {sections.length > 0 ? (
-              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
-                {sections.length} department{sections.length === 1 ? "" : "s"}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Users className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                Organizational chart
+              </h2>
+              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                {visibleChart.nodes.length} {visibleChart.nodes.length === 1 ? "member" : "members"}
               </span>
-            ) : null}
-            {eitherOrLinks.length > 0 ? (
-              <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800 dark:bg-orange-950/50 dark:text-orange-200">
-                {eitherOrLinks.length} either/or
-              </span>
-            ) : null}
-            {chartSelectedIds.length > 0 ? (
-              <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800 dark:bg-orange-950/50 dark:text-orange-200">
-                {chartSelectedIds.length} selected
-              </span>
-            ) : null}
-          </div>
-          <div className="flex flex-col items-stretch gap-2 sm:items-end">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-9 rounded-xl"
-              onClick={() => setSectionsPanelOpen((v) => !v)}
-            >
-              <FolderKanban className="mr-1.5 h-4 w-4" />
-              {sectionsPanelOpen
-                ? readOnly
-                  ? "Hide teams"
-                  : "Hide teams"
-                : readOnly
-                  ? "View teams"
-                  : "Manage teams"}
-            </Button>
-            <p className="max-w-xl text-xs leading-relaxed text-zinc-500 sm:text-right">
-              {readOnly
-                ? "Read-only view of your team tree."
-                : "The org chart shows teams and heads with hierarchy lines. Click a team to open its members. Use Manage teams to create groups, nest them, and set heads. Portal roles are set in Settings → User Management."}
+            </div>
+            <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500">
+              Company, teams, and people. Click a person to see their role. This view does not
+              edit structure.
             </p>
           </div>
+          <label className="flex h-10 min-w-[16rem] items-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+            <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+            <input
+              type="search"
+              value={chartQuery}
+              onChange={(e) => setChartQuery(e.target.value)}
+              placeholder="Search people, teams, or labels…"
+              aria-label="Search people, teams, or labels"
+              className="h-full w-full bg-transparent text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100"
+            />
+          </label>
         </div>
-
-        {chartSelectedIds.length < 2 && !readOnly ? (
-          <p className="mt-3 text-[11px] text-zinc-500">
-            Tip: drag a department onto another (including another major department) to nest it.
-            Reorder siblings with the gaps above/below. Open a team, then Shift-click
-            members. Use Add / Remove for membership. Link either / or opens a Person A / Person B
-            picker.
-          </p>
+        {selectedPerson ? (
+          <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-800 dark:bg-zinc-950/50">
+            <p className="font-semibold text-zinc-900 dark:text-zinc-100">{selectedPerson.name}</p>
+            <p className="text-xs text-zinc-500">
+              {[selectedPerson.staffRole, selectedPerson.teamName].filter(Boolean).join(" · ") ||
+                "No role on file"}
+            </p>
+            {selectedKpi ? (
+              <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
+                Overall KPI {selectedKpi.rangeLabel}:{" "}
+                {selectedKpi.overallPercent == null ? "—" : `${selectedKpi.overallPercent}%`}
+              </p>
+            ) : null}
+          </div>
         ) : null}
-
-        <div className="relative mt-4">
-          {sectionsPanelOpen ? (
-            <div className="mb-4 max-h-[min(70vh,560px)] overflow-y-auto rounded-2xl border border-sky-200/80 bg-sky-50/40 p-1 dark:border-sky-900/40 dark:bg-sky-950/20">
-              <OrgChartSectionsPanel
-                sections={sections}
-                nodes={nodes}
-                companyOptions={companyOptions}
-                busy={chartLocked}
-                chartSelectedIds={chartSelectedIds}
-                onSectionsChange={setSections}
-                onNodesChange={setNodes}
-                onSelectMember={handleSectionMemberSelect}
-                onSelectMembers={handleSectionMembersSelect}
-                onRemoveSelected={
-                  readOnly
-                    ? undefined
-                    : (ids) => {
-                        if (ids.length > 1) removeMany(ids);
-                        else if (ids.length === 1) {
-                          const id = ids[0]!;
-                          remove(id, nodes.filter((n) => n.parentId === id).length);
-                        }
-                      }
-                }
-                onMessage={setMessage}
-                onError={setError}
-                setBusy={setBusy}
-                readOnly={readOnly}
-                canEditAssignmentColor={canEditAssignmentColor}
-                staffAssignmentColorByMergedId={staffAssignmentColorByMergedId}
-                onStaffAssignmentColorChange={updateStaffAssignmentColor}
-                portalRoleByMergedId={portalRoleByMergedId}
-              />
-            </div>
-          ) : null}
-          {nodes.length === 0 && sections.length === 0 ? (
+        <div className="relative mt-4 min-h-40">
+          {visibleChart.nodes.length === 0 && visibleChart.sections.length === 0 ? (
             <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
-              {readOnly
-                ? "No teams in your org-chart scope."
-                : "The chart is empty. Use Manage teams to create groups, then add people with Add or remove member (choose a team)."}
+              {chartQuery.trim()
+                ? "No people or teams match that search."
+                : "No teams in this company."}
             </p>
           ) : (
             <OrgChartDiagram
-              nodes={nodes}
-              sections={sections}
+              nodes={visibleChart.nodes}
+              sections={visibleChart.sections}
               busy={chartLocked}
+              readOnly
               onReparent={reparent}
               onReparentMany={reparentMany}
               onMove={move}
@@ -1708,35 +1531,96 @@ export function OrgChartWorkspace({
               onSelectionChange={handleChartSelectionChange}
               highlightId={selectedOnChart?.id ?? null}
               sectionNameById={sectionNameById}
-              eitherOrLinks={eitherOrLinks}
-              onCreateEitherOr={createEitherOr}
-              onRemoveEitherOr={removeEitherOr}
-              onOpenEitherOrPicker={openEitherOrPicker}
-              onReparentSection={reparentSection}
-              onSetSectionReportsTo={setSectionReportsTo}
-              bulkReportsTo={bulkReportsTo}
-              onBulkReportsToChange={setBulkReportsTo}
-              onBulkApply={applyBulkReportsTo}
-              bulkReportsToOptions={bulkReportsToOptions}
-              bulkMovableCount={bulkMovableIds.length}
-              bulkLockedCount={bulkLockedCount}
-              onBulkLock={() => applyBulkLock(true)}
-              onBulkUnlock={() => applyBulkLock(false)}
               focusSectionRequest={focusSectionRequest}
               onCurrentSectionChange={handleDiagramSectionChange}
               drillStack={drillStack}
               onDrillStackChange={setDrillStack}
-              onRemoveSelected={(ids) => {
-                if (ids.length > 1) removeMany(ids);
-                else if (ids.length === 1) {
-                  const id = ids[0]!;
-                  remove(id, nodes.filter((n) => n.parentId === id).length);
-                }
-              }}
             />
           )}
+          {visibleLabels.map((label) => (
+            <article
+              key={label.id}
+              className="pointer-events-none absolute z-20 w-44 rounded-xl border border-dashed border-amber-400/80 bg-amber-50/95 px-3 py-2 shadow-sm dark:border-amber-700/70 dark:bg-amber-950/85"
+              style={{
+                left: `${clampLabelPercent(label.posX)}%`,
+                top: `${clampLabelPercent(label.posY)}%`,
+              }}
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                Label
+              </p>
+              <p className="text-sm font-semibold text-zinc-900 dark:text-amber-50">{label.title}</p>
+              {label.body ? (
+                <p className="mt-0.5 text-xs leading-snug text-zinc-600 dark:text-amber-100/80">{label.body}</p>
+              ) : null}
+            </article>
+          ))}
         </div>
+        <section className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/40">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Unassigned
+            <span className="ml-2 rounded-full bg-zinc-200 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              {unassignedPeople.length}
+            </span>
+          </h3>
+          <p className="mt-1 text-xs text-zinc-500">
+            People in this company with no team. They stay on the chart and in the company.
+          </p>
+          {unassignedPeople.length === 0 ? (
+            <p className="mt-2 text-xs text-zinc-500">Everyone in this company is on a team.</p>
+          ) : (
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              {unassignedPeople.length > 80 ? (
+                <li className="sm:col-span-2 text-[11px] text-zinc-500">
+                  Showing 80 of {unassignedPeople.length}. Search to narrow the list.
+                </li>
+              ) : null}
+              {unassignedPeople.slice(0, 80).map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPerson(row.person)}
+                    className="flex w-full flex-col rounded-lg px-2 py-1.5 text-left hover:bg-white dark:hover:bg-zinc-900"
+                  >
+                    <span className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                      {row.name}
+                    </span>
+                    <span className="truncate text-[11px] text-zinc-500">{row.meta}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
+      ) : (
+      <OrgChartSectionsPanel
+        sections={sections}
+        nodes={nodes}
+        companyOptions={companyOptions}
+        busy={chartLocked}
+        chartSelectedIds={chartSelectedIds}
+        onSectionsChange={setSections}
+        onNodesChange={setNodes}
+        onSelectMember={handleSectionMemberSelect}
+        onSelectMembers={handleSectionMembersSelect}
+        onRemoveSelected={(ids) => {
+          if (ids.length > 1) removeMany(ids);
+          else if (ids.length === 1) {
+            const id = ids[0]!;
+            remove(id, nodes.filter((n) => n.parentId === id).length);
+          }
+        }}
+        onMessage={setMessage}
+        onError={setError}
+        setBusy={setBusy}
+        readOnly={false}
+        canEditAssignmentColor={canEditAssignmentColor}
+        staffAssignmentColorByMergedId={staffAssignmentColorByMergedId}
+        onStaffAssignmentColorChange={updateStaffAssignmentColor}
+        portalRoleByMergedId={portalRoleByMergedId}
+      />
+      )}
     </section>
   );
 }

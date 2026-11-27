@@ -1,4 +1,3 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
 import {
   resolveMergedSourceUserIdForAgent,
   resolveMergedSourceUserIdForSessionEmail,
@@ -80,8 +79,11 @@ export function pendingSubKpiItemsForVerification(
 }
 
 /**
- * Who may verify task completion: org-chart department head for the main assignee
- * or for any pending sub-task assignee. Designated verifier + SuperAdmin / HighAdmin override.
+ * Who may verify task completion: the task's designated verifier, or the org-chart team
+ * head of the main assignee / of a pending sub-task assignee. Task verification is the one
+ * approval still resolved from the org chart (other documents use stored seats).
+ * There is no role bypass here — Super Admins act via `canOverrideTaskVerification`
+ * with a reason, which the API logs as an override.
  */
 export async function canVerifyTaskCompletion(
   row: {
@@ -106,9 +108,6 @@ export async function canVerifyTaskCompletion(
       : [];
   const cardPending = isPendingCompletionVerification(row);
   if (!cardPending && pendingSubs.length === 0) return false;
-
-  // Break-glass for platform elevated roles only (not every Admin).
-  if (isElevatedUserRole(ctx.role)) return true;
 
   const email = ctx.operatorEmail?.trim() || null;
   if (!email) return false;
@@ -147,6 +146,11 @@ export async function canVerifyTaskCompletion(
   return false;
 }
 
+/** Explicit override (reason required, logged) for people not eligible to verify. */
+export function canOverrideTaskVerification(role: string | null | undefined): boolean {
+  return role === "SuperAdmin";
+}
+
 /**
  * Sections the signed-in user heads (for batching pending-approval queries).
  */
@@ -178,7 +182,7 @@ export async function listPendingVerificationKpiIdsForOrgChartHead(opts: {
   if (!(await isTaskCompletionVerificationEnabled())) return [];
 
   const email = opts.email?.trim();
-  if (!email && !isElevatedUserRole(opts.role ?? "")) return [];
+  if (!email) return [];
 
   const take = Math.min(Math.max(opts.take ?? 120, 1), 300);
   const pendingCards = await prisma.kpiMaintenance.findMany({

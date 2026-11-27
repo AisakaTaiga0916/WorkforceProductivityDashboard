@@ -37,7 +37,6 @@ import {
 import { hasJobOrderJobOutputUploaded } from "@/modules/requests/job-order-attachments";
 import { parseIntakeScreenshotMeta } from "@/modules/requests/ticket-intake-screenshots-meta";
 import { resolveAgentIdsForOrgChartSection } from "@/modules/hierarchy/org-chart-section-roster";
-import { isViewerOrgChartHeadForSection } from "@/modules/platform/scope/org-chart-section-scope";
 import { ensureTicketLinkedTravelOrderColumn } from "@/lib/ensure-ticket-linked-travel-order-column";
 import { findTravelOrderById } from "@/modules/work-plans/travel-order-db";
 import { ensureLinkedRfpAccountingDefaults } from "@/modules/work-plans/travel-order-rfp";
@@ -93,11 +92,6 @@ export default async function AgentTicketPage({
   const jobOrderSendToSectionAgentIds = rfpOrgChartSectionId
     ? await resolveAgentIdsForOrgChartSection(rfpOrgChartSectionId)
     : [];
-  const isJobOrderSendToDepartmentHead = await isViewerOrgChartHeadForSection(
-    session.user.email,
-    rfpOrgChartSectionId,
-  );
-
   const ticketForWorkspace = {
     ...ticket,
     orgChartSectionId: rfpOrgChartSectionId,
@@ -577,7 +571,6 @@ export default async function AgentTicketPage({
             canManageJobOrderExecution={isAdmin || companyCoordinator}
             jobOrderSendToSectionAgentIds={jobOrderSendToSectionAgentIds}
             jobOrderSendToSectionName={rfpSectionName}
-            isJobOrderSendToDepartmentHead={isJobOrderSendToDepartmentHead}
           />
         </div>
       </div>

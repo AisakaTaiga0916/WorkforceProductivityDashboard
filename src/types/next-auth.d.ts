@@ -4,7 +4,13 @@ import type { UserRole } from "@/modules/platform/auth";
 declare module "next-auth" {
   interface Session {
     error?: "SessionExpired";
-    /** Unix seconds; fixed at sign-in — used for immediate client-side expiry redirects. */
+    /** Why the session ended (set with error: "SessionExpired"). */
+    sessionEndReason?: import("@/modules/platform/auth/session-policy").SessionEndReason;
+    /** Unix seconds: idle deadline (slides with activity). */
+    idleExpiresAt?: number;
+    /** Unix seconds: absolute end (sign-in + max age). */
+    maxAgeExpiresAt?: number;
+    /** Unix seconds; when the session ends if there is no more activity (min of idle, max age). */
     sessionExpiresAt?: number;
     needsUsername?: boolean;
     user: DefaultSession["user"] & {
@@ -36,7 +42,12 @@ declare module "next-auth" {
 declare module "next-auth/jwt" {
   interface JWT {
     error?: "SessionExpired";
-    /** Unix seconds; fixed at sign-in so refresh does not extend the session. */
+    sessionEndReason?: import("@/modules/platform/auth/session-policy").SessionEndReason;
+    /** Unix seconds; stamped once at sign-in, never refreshed. */
+    loginAt?: number;
+    /** Unix seconds; idle deadline, moved forward only by activity pings. */
+    idleExpiresAt?: number;
+    /** Unix seconds; earlier of idleExpiresAt and loginAt + max age. */
     sessionExpiresAt?: number;
     role?: UserRole;
     authProvider?: string | null;

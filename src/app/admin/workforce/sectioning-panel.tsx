@@ -2,49 +2,48 @@
 
 import { useState } from "react";
 import type { OrgChartSectionRow } from "../superadmin-settings/OrgChartSectionsPanel";
-import {
-  OrgChartWorkspace,
-  type OrgChartEitherOrLinkRow,
-  type OrgChartNodeRow,
-} from "../superadmin-settings/OrgChartWorkspace";
+import type { OrgChartNodeRow } from "../superadmin-settings/OrgChartWorkspace";
 import type { PersonnelRosterRow } from "@/lib/personnel-accounts-data";
+import { ManageChart } from "./manage-chart";
+import { ViewChart } from "./view-chart";
+import type { OrgChartLabelRow } from "@/modules/hierarchy/org-chart-label";
+import type { OrgChartPersonParentRow } from "@/modules/hierarchy/org-chart-person-parent";
 
 type CompanyOption = { id: string; name: string };
 
 /**
- * Workforce → Org. Chart: shared chart + Manage teams workspace.
- * Keeps nodes/sections in one place so team edits refresh the diagram.
- * Structure only — roles and company access live in Settings → User Management.
+ * Workforce → Org Chart. View Chart is the read-only team tree. Manage Chart
+ * edits teams and membership. Structure only — approvers live on each document.
  */
 export function WorkforceSectioningClient({
   initialSections,
   initialNodes,
-  initialEitherOrLinks,
   roster,
   companyOptions,
-  readOnly = false,
-  canEditAssignmentColor = false,
+  initialLabels = [],
+  initialPersonParents = [],
+  chartMode = "view",
   currentCompanyName = null,
-  initialPortalRoleByMergedId = {},
+  kpiByMergedId = {},
 }: {
   initialSections: OrgChartSectionRow[];
   initialNodes: OrgChartNodeRow[];
-  initialEitherOrLinks: OrgChartEitherOrLinkRow[];
   roster: PersonnelRosterRow[];
   companyOptions: CompanyOption[];
-  /** Admin / heads: browse only (scoped server-side). */
-  readOnly?: boolean;
-  /** Admin / Super Admin: edit staff assignment colors from the team member lists. */
-  canEditAssignmentColor?: boolean;
-  /** Current company context; the chart shows its teams plus their parent chain. */
+  initialLabels?: OrgChartLabelRow[];
+  initialPersonParents?: OrgChartPersonParentRow[];
+  chartMode?: "view" | "manage";
+  /** Sidebar company switcher. The chart shows this company only. */
   currentCompanyName?: string | null;
-  initialPortalRoleByMergedId?: Record<string, string>;
+  kpiByMergedId?: Record<string, { overallPercent: number | null; rangeLabel: string }>;
 }) {
   const [sections, setSections] = useState(initialSections);
   const [nodes, setNodes] = useState(initialNodes);
-  const [busy, setBusy] = useState(false);
+  const [labels, setLabels] = useState(initialLabels);
+  const [personParents, setPersonParents] = useState(initialPersonParents);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hasCompany = companyOptions.length > 0;
 
   return (
     <div className="space-y-3">
@@ -58,36 +57,48 @@ export function WorkforceSectioningClient({
           {error}
         </p>
       ) : null}
-      {currentCompanyName ? (
-        <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-          Showing teams in <strong className="font-semibold">{currentCompanyName}</strong> plus the parent teams
-          they report into. Switch company from the sidebar to see another company&apos;s teams.
+      <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
+        <p className="text-sm text-zinc-800 dark:text-zinc-100">
+          Showing:{" "}
+          <strong className="font-semibold">{hasCompany ? currentCompanyName ?? companyOptions[0]!.name : "No company selected"}</strong>
         </p>
-      ) : null}
-      {readOnly ? (
-        <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-          Read-only: you can view your team / sub-team tree.
+        <p className="mt-0.5">
+          {chartMode === "manage"
+            ? "Structure only. The lead and reports-to person are display names and do not set approvers. Remove team moves its members to Unassigned. Labels are notes, not teams."
+            : "Structure only. The lead and reports-to person are display names; approvers are set on requests and work plans."}
         </p>
-      ) : null}
+      </div>
 
-      <OrgChartWorkspace
-        initialNodes={initialNodes}
-        initialSections={initialSections}
-        initialEitherOrLinks={initialEitherOrLinks}
-        roster={roster}
-        companyOptions={companyOptions}
-        nodes={nodes}
-        sections={sections}
-        onNodesChange={setNodes}
-        onSectionsChange={setSections}
-        busy={busy}
-        onBusyChange={setBusy}
-        onMessage={setMessage}
-        onError={setError}
-        readOnly={readOnly}
-        canEditAssignmentColor={canEditAssignmentColor}
-        initialPortalRoleByMergedId={initialPortalRoleByMergedId}
-      />
+      {!hasCompany ? (
+        <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
+          Choose a company in the sidebar company switcher to see its org chart.
+        </p>
+      ) : chartMode === "manage" ? (
+        <ManageChart
+          sections={sections}
+          nodes={nodes}
+          roster={roster}
+          companyOptions={companyOptions}
+          labels={labels}
+          personParents={personParents}
+          onSectionsChange={setSections}
+          onNodesChange={setNodes}
+          onLabelsChange={setLabels}
+          onPersonParentsChange={setPersonParents}
+          onMessage={setMessage}
+          onError={setError}
+        />
+      ) : (
+        <ViewChart
+          sections={sections}
+          nodes={nodes}
+          roster={roster}
+          labels={labels}
+          personParents={personParents}
+          companyOptions={companyOptions}
+          kpiByMergedId={kpiByMergedId}
+        />
+      )}
     </div>
   );
 }

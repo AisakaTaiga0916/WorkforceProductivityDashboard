@@ -8,10 +8,9 @@ import { ActivitiesClient } from "../activities/ui";
 import { WorkforceSectioningClient } from "./sectioning-panel";
 import { PendingAccountRequestsPanel } from "@/components/admin/PendingAccountRequestsPanel";
 import type { OrgChartSectionRow } from "../superadmin-settings/OrgChartSectionsPanel";
-import type {
-  OrgChartEitherOrLinkRow,
-  OrgChartNodeRow,
-} from "../superadmin-settings/OrgChartWorkspace";
+import type { OrgChartNodeRow } from "../superadmin-settings/OrgChartWorkspace";
+import type { OrgChartLabelRow } from "@/modules/hierarchy/org-chart-label";
+import type { OrgChartPersonParentRow } from "@/modules/hierarchy/org-chart-person-parent";
 import type { OnDutyAgentSnapshot } from "@/lib/load-on-duty-snapshot";
 import type { PersonnelRosterRow } from "@/lib/personnel-accounts-data";
 import { portalRegistryRoleLabel } from "@/lib/portal-account-registry";
@@ -30,9 +29,11 @@ import type { WorkforceViewId } from "@/modules/platform/settings/workforce-view
 import type { PersonnelKpiOverview, PersonnelKpiRange } from "@/modules/workforce/personnel-kpi";
 
 type WorkforceView = WorkforceViewId;
+type OrgChartTab = "view" | "manage";
 
 type WorkforceUrlState = {
   view: WorkforceView;
+  orgTab: OrgChartTab;
   search: string;
   role: string;
   onDutyCompany: string;
@@ -49,13 +50,21 @@ function firstAllowedView(allowed: WorkforceVisibleViews, preferred?: string | n
 }
 
 function parseWorkforceView(raw: string | null, allowed: WorkforceVisibleViews): WorkforceView {
-  return firstAllowedView(allowed, raw);
+  return firstAllowedView(allowed, raw === "org-chart" ? "sections" : raw);
 }
 
-function readWorkforceUrlState(allowed: WorkforceVisibleViews): WorkforceUrlState {
+function parseOrgTab(raw: string | null, canManage: boolean): OrgChartTab {
+  return raw === "manage" && canManage ? "manage" : "view";
+}
+
+function readWorkforceUrlState(
+  allowed: WorkforceVisibleViews,
+  canManage: boolean,
+): WorkforceUrlState {
   const params = new URLSearchParams(window.location.search);
   return {
     view: parseWorkforceView(params.get("view"), allowed),
+    orgTab: parseOrgTab(params.get("tab"), canManage),
     search: params.get("q") ?? "",
     role: params.get("role") ?? "",
     onDutyCompany: params.get("onDutyCompany") ?? "",
@@ -83,18 +92,16 @@ type Props = {
   userEmail?: string | null;
   /** Which Workforce toggles are enabled (stored `workforce_view_visibility` setting). */
   visibleViews: WorkforceVisibleViews;
-  /** SuperAdmin: manage org-chart teams when Org. Chart is shown. */
-  canManageSections?: boolean;
-  /** SuperAdmin / Admin: edit staff assignment colors from the chart roster. */
-  canEditAssignmentColor?: boolean;
+  /** `hierarchy.manage`: show Manage Chart and call mutate APIs. */
+  canManageChart?: boolean;
+  initialOrgTab?: OrgChartTab;
   /** Current company context (switcher) shown on the Org. Chart. */
   currentCompanyName?: string | null;
   currentCompanyId?: string | null;
   initialOrgSections?: OrgChartSectionRow[];
   initialOrgNodes?: OrgChartNodeRow[];
-  initialOrgEitherOrLinks?: OrgChartEitherOrLinkRow[];
-  /** Portal technical roles keyed by mergedSourceUserId (display only). */
-  initialPortalRoleByMergedId?: Record<string, string>;
+  initialOrgLabels?: OrgChartLabelRow[];
+  initialOrgPersonParents?: OrgChartPersonParentRow[];
   sectionCompanyOptions?: { id: string; name: string }[];
   initialKpiOverview?: PersonnelKpiOverview | null;
   initialKpiError?: string | null;
@@ -111,13 +118,16 @@ export function WorkforceClient(props: Props) {
   const allowed = props.visibleViews;
   const showActivity = allowed.activity;
   const showSections = allowed.sections;
-  const canManageSections = Boolean(props.canManageSections) && showSections;
+  const canManageChart = Boolean(props.canManageChart) && showSections;
   /** Search + filter chips persist in the URL (?q=, ?role=, ?onDutyCompany=,
    *  ?view=) so refresh and back/forward restore them. The server passes the
    *  URL-derived values for a hydration-safe first paint; the URL is the
    *  source of truth after mount (replaceState sync + popstate restore below). */
   const [view, setView] = useState<WorkforceView>(() =>
     firstAllowedView(allowed, props.initialView),
+  );
+  const [orgTab, setOrgTab] = useState<OrgChartTab>(() =>
+    parseOrgTab(props.initialOrgTab ?? "view", canManageChart),
   );
   /** Activity search + filter state, mirrored to the URL. */
   const [searchQuery, setSearchQuery] = useState(props.initialSearchQuery ?? "");
@@ -247,18 +257,32 @@ export function WorkforceClient(props: Props) {
 
   const canSaveCurrent = filters.length > 0 || searchQuery.trim().length > 0;
 
+  const kpiByMergedId = useMemo(() => {
+    const map: Record<string, { overallPercent: number | null; rangeLabel: string }> = {};
+    const label = props.initialKpiOverview?.range.label ?? "";
+    for (const person of props.initialKpiOverview?.people ?? []) {
+      map[person.sourceUserId] = { overallPercent: person.overallPercent, rangeLabel: label };
+    }
+    return map;
+  }, [props.initialKpiOverview]);
+
   /** Build the full URL query string from the current search + filter + view
    *  state. Shared by the replaceState sync effect and the pushState actions
    *  (view toggle / saved-filter apply) so both write the same canonical URL. */
   function urlForState(
-    state: Pick<WorkforceUrlState, "search" | "role" | "onDutyCompany" | "view">,
+    state: Pick<WorkforceUrlState, "search" | "role" | "onDutyCompany" | "view" | "orgTab">,
   ) {
     const params = new URLSearchParams();
     if (state.search.trim()) params.set("q", state.search.trim());
     if (state.role) params.set("role", state.role);
     if (state.onDutyCompany) params.set("onDutyCompany", state.onDutyCompany);
-    if (state.view === "sections") params.set("view", "sections");
+    if (state.view === "sections") {
+      params.set("view", "org-chart");
+      params.set("tab", state.orgTab === "manage" ? "manage" : "view");
+    }
     const current = new URLSearchParams(window.location.search);
+    const team = current.get("team");
+    if (team && state.view === "sections" && state.orgTab !== "manage") params.set("team", team);
     const range = current.get("range");
     const from = current.get("from");
     const to = current.get("to");
@@ -289,6 +313,7 @@ export function WorkforceClient(props: Props) {
         role: filter.params.role ?? "",
         onDutyCompany: filter.params.onDutyCompany ?? "",
         view: nextView,
+        orgTab,
       }),
     );
   }
@@ -305,25 +330,32 @@ export function WorkforceClient(props: Props) {
     window.history.replaceState(
       {},
       "",
-      urlForState({ search: searchQuery, role: roleFilter, onDutyCompany: onDutyCompanyFilter, view }),
+      urlForState({
+        search: searchQuery,
+        role: roleFilter,
+        onDutyCompany: onDutyCompanyFilter,
+        view,
+        orgTab,
+      }),
     );
-  }, [searchQuery, roleFilter, onDutyCompanyFilter, view]);
+  }, [searchQuery, roleFilter, onDutyCompanyFilter, view, orgTab]);
 
   /** Restore search + filters + view when the user navigates back/forward.
    *  If the restored view is Activity, mount the cards so they render. */
   useEffect(() => {
     function syncFromUrl() {
-      const next = readWorkforceUrlState(allowed);
+      const next = readWorkforceUrlState(allowed, canManageChart);
       if (next.view === "activity") setActivityOpened(true);
       if (next.view === "sections") setSectionsOpened(true);
       setView(next.view);
+      setOrgTab(next.orgTab);
       setSearchQuery(next.search);
       setRoleFilter(next.role);
       setOnDutyCompanyFilter(next.onDutyCompany);
     }
     window.addEventListener("popstate", syncFromUrl);
     return () => window.removeEventListener("popstate", syncFromUrl);
-  }, [allowed]);
+  }, [allowed, canManageChart]);
 
   /** The Activity / Org. Chart toggle is a deliberate action: push a history
    *  entry (with the current filters preserved) so Back/Forward can navigate
@@ -344,6 +376,25 @@ export function WorkforceClient(props: Props) {
         role: roleFilter,
         onDutyCompany: onDutyCompanyFilter,
         view: next,
+        orgTab,
+      }),
+    );
+  }
+
+  function selectOrgTab(next: OrgChartTab) {
+    if (view !== "sections" || next === orgTab) return;
+    if (next === "manage" && !canManageChart) return;
+    setOrgTab(next);
+    pushPendingRef.current = true;
+    window.history.pushState(
+      {},
+      "",
+      urlForState({
+        search: searchQuery,
+        role: roleFilter,
+        onDutyCompany: onDutyCompanyFilter,
+        view,
+        orgTab: next,
       }),
     );
   }
@@ -362,8 +413,8 @@ export function WorkforceClient(props: Props) {
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
                 {[
-                  showActivity ? "live On Duty / Offline activity with each person's KPI" : null,
-                  showSections ? "org. chart" : null,
+                  showActivity ? "live On Duty / Offline activities with each person's KPI" : null,
+                  showSections ? "org chart" : null,
                 ]
                   .filter(Boolean)
                   .join(", ") || "Workforce"}{" "}
@@ -385,7 +436,7 @@ export function WorkforceClient(props: Props) {
                   )}
                 >
                   <Activity className="size-3.5" aria-hidden />
-                  Activity
+                  Activities
                 </button>
               ) : null}
               {showSections ? (
@@ -401,11 +452,43 @@ export function WorkforceClient(props: Props) {
                   )}
                 >
                   <FolderKanban className="size-3.5" aria-hidden />
-                  Org. Chart
+                  Org Chart
                 </button>
               ) : null}
             </div>
           </div>
+          {view === "sections" && showSections ? (
+            <div className="mt-4 inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-950">
+              <button
+                type="button"
+                onClick={() => selectOrgTab("view")}
+                aria-pressed={orgTab === "view"}
+                className={cn(
+                  "rounded-md px-3 py-1.5 transition",
+                  orgTab === "view"
+                    ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
+                )}
+              >
+                View Chart
+              </button>
+              {canManageChart ? (
+                <button
+                  type="button"
+                  onClick={() => selectOrgTab("manage")}
+                  aria-pressed={orgTab === "manage"}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 transition",
+                    orgTab === "manage"
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                      : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
+                  )}
+                >
+                  Manage Chart
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </header>
 
         <PendingAccountRequestsPanel />
@@ -486,15 +569,16 @@ export function WorkforceClient(props: Props) {
           <div className={cn(view === "sections" && sectionsOpened ? "block" : "hidden")}>
             {sectionsOpened && props.initialOrgSections && props.initialOrgNodes ? (
               <WorkforceSectioningClient
+                key={props.currentCompanyId ?? "all"}
                 initialSections={props.initialOrgSections}
                 initialNodes={props.initialOrgNodes}
-                initialEitherOrLinks={props.initialOrgEitherOrLinks ?? []}
                 roster={props.initialPersonnel}
                 companyOptions={props.sectionCompanyOptions ?? []}
-                readOnly={!canManageSections}
-                canEditAssignmentColor={Boolean(props.canEditAssignmentColor)}
+                initialLabels={props.initialOrgLabels ?? []}
+                initialPersonParents={props.initialOrgPersonParents ?? []}
+                chartMode={canManageChart && orgTab === "manage" ? "manage" : "view"}
+                kpiByMergedId={kpiByMergedId}
                 currentCompanyName={props.currentCompanyName ?? null}
-                initialPortalRoleByMergedId={props.initialPortalRoleByMergedId ?? {}}
               />
             ) : null}
           </div>

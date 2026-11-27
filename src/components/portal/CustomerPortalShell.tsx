@@ -7,7 +7,11 @@ import { CustomerSidebar } from "./CustomerSidebar";
 import { CustomerTopNav } from "./CustomerTopNav";
 import { RealtimeRefreshBeacon } from "@/components/RealtimeRefreshBeacon";
 import { SessionLogoutSplash } from "@/components/SessionLogoutSplash";
-import { isAuthRequiredPath, isSessionExpired } from "@/lib/session-expiry-client";
+import {
+  isAuthRequiredPath,
+  isSessionExpired,
+  sessionEndReasonOf,
+} from "@/lib/session-expiry-client";
 
 export function CustomerPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -15,7 +19,7 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   if (isSessionExpired(data)) {
-    return <SessionLogoutSplash reason="midnight" />;
+    return <SessionLogoutSplash reason={sessionEndReasonOf(data)} />;
   }
 
   if (status === "unauthenticated" && isAuthRequiredPath(pathname)) {

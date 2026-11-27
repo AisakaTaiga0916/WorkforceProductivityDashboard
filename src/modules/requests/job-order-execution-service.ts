@@ -7,7 +7,6 @@ import { logActivity, touchFirstResponse } from "@/modules/requests/ticket-actio
 import { sendResolutionEmail } from "@/lib/email";
 import { isSessionAssigneeOfTicket } from "@/modules/requests/ticket-staff-access";
 import { resolveAgentIdsForOrgChartSection } from "@/modules/hierarchy/org-chart-section-roster";
-import { isViewerOrgChartHeadForSection } from "@/modules/platform/scope/org-chart-section-scope";
 import { isJobOrderExecutionOutsideSendToDepartment } from "@/modules/requests/job-order-assistance-scope";
 import { proceduralBoardAssigneeWrite } from "@/modules/requests/procedural-board-assignee";
 import {
@@ -15,6 +14,7 @@ import {
   applyJobOrderWorkerAgentIds,
   canMarkJobOrderDone,
   currentJobOrderStepBoardAssigneeId,
+  isJobOrderApprovalSeatHolder,
   isJobOrderAssistanceMember,
   isJobOrderExecutionWorkspaceOpen,
   isJobOrderProcedureGreenLit,
@@ -297,27 +297,23 @@ export async function handleSetJobOrderAssistanceTeam(args: {
     sessionEmail: session.user.email,
     ticket,
   });
-  const sectionRowsForHead = await prisma.$queryRaw<
-    Array<{ org_chart_section_id: string | null }>
-  >`
-    SELECT org_chart_section_id FROM tickets WHERE id = ${id} LIMIT 1
-  `;
-  const sendToSectionIdForHead = sectionRowsForHead[0]?.org_chart_section_id?.trim() || null;
-  const isSendToDepartmentHead = await isViewerOrgChartHeadForSection(
-    session.user.email,
-    sendToSectionIdForHead,
-  );
+  // Seats on this Job Order decide — not the org chart.
+  const isJobOrderSeatHolder = isJobOrderApprovalSeatHolder(joMeta, operatorAgentId);
   const canManageAssistance =
-    roleIsAdmin || roleIsCompanyAdmin || actingAsCurrentApprover || isSendToDepartmentHead;
+    roleIsAdmin || roleIsCompanyAdmin || actingAsCurrentApprover || isJobOrderSeatHolder;
   if (!canManageAssistance) {
     return NextResponse.json(
       {
         error:
-          "Only the Send-to department head, an approver, or Admin can update the assistance team.",
+          "You are not assigned to this Job Order. Its assignee, its Noted By / Approved By approvers, or an Admin can update the assistance team.",
       },
       { status: 403 },
     );
   }
+  const sectionRows = await prisma.$queryRaw<Array<{ org_chart_section_id: string | null }>>`
+    SELECT org_chart_section_id FROM tickets WHERE id = ${id} LIMIT 1
+  `;
+  const sendToSectionId = sectionRows[0]?.org_chart_section_id?.trim() || null;
 
   if (body.clearAssistanceTeam === true) {
     const cleared = applyJobOrderAssistanceTeam(joMeta, null);
@@ -358,12 +354,11 @@ export async function handleSetJobOrderAssistanceTeam(args: {
     );
   }
 
-  const sendToSectionId = sendToSectionIdForHead;
   const executionAssigneeId =
     (isJobOrderProcedureGreenLit(joMeta) ? ticket.assignedAgentId?.trim() : null) ||
     joMeta.pendingExecutionAssigneeAgentId?.trim() ||
     null;
-  if (sendToSectionId && executionAssigneeId && !isSendToDepartmentHead) {
+  if (sendToSectionId && executionAssigneeId) {
     const sectionAgentIds = await resolveAgentIdsForOrgChartSection(sendToSectionId);
     if (
       !isJobOrderExecutionOutsideSendToDepartment({
@@ -380,7 +375,7 @@ export async function handleSetJobOrderAssistanceTeam(args: {
         { status: 400 },
       );
     }
-  } else if (!executionAssigneeId && !isSendToDepartmentHead) {
+  } else if (!executionAssigneeId) {
     return NextResponse.json(
       { error: "Assign an execution assignee before setting an assistance team." },
       { status: 400 },

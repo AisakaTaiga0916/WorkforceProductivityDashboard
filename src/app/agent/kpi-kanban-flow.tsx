@@ -143,6 +143,8 @@ import {
 } from "@/modules/tasks/task-completion-verification";
 
 type KpiBoardStatus = KpiBoardLaneStatus;
+/** Board columns (pending verification is folded into Current). */
+export type TaskBoardLane = "CURRENT" | "DONE" | "DELAYED";
 
 function taskApprovalSeenIdsKey(operatorKey: string) {
   return `task-approval-seen-ids:${operatorKey}`;
@@ -483,6 +485,98 @@ function dedupeAssignableAgents(list: AssignableAgent[]): AssignableAgent[] {
   return out;
 }
 
+type VerificationOverrideSubmit = (
+  action: "approve" | "reject",
+  opts: { reason: string; comment?: string; subKpiId?: string },
+) => void;
+
+/**
+ * Super Admin acting on a verification they are not assigned to. A reason is required;
+ * the API records the action as a "Super Admin override" in the task activity log.
+ */
+function VerificationOverridePanel({
+  pendingSubs,
+  busy,
+  onSubmit,
+}: {
+  /** Pending sub-tasks; empty when the whole card is pending. */
+  pendingSubs: Array<{ id: string; title: string }>;
+  busy: boolean;
+  onSubmit: VerificationOverrideSubmit;
+}) {
+  const [reason, setReason] = useState("");
+  const [rejectComment, setRejectComment] = useState("");
+  const targets = pendingSubs.length > 0 ? pendingSubs : [{ id: "", title: "This task" }];
+  const reasonMissing = !reason.trim();
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-400/50 bg-amber-500/10 p-3 dark:border-amber-500/40">
+      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-900 dark:text-amber-200">
+        Super Admin override
+      </p>
+      <p className="text-xs text-zinc-700 dark:text-zinc-300">
+        You are not this task&apos;s verifier or the assignee&apos;s team head. You can still verify
+        or reject it; the reason is saved in the task activity log as an override.
+      </p>
+      <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+        Override reason (required)
+        <textarea
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          rows={2}
+          className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs font-normal text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+          placeholder="e.g. Team head on leave; verified with the department."
+        />
+      </label>
+      <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+        Rejection comment (only when rejecting)
+        <input
+          value={rejectComment}
+          onChange={(e) => setRejectComment(e.target.value)}
+          className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs font-normal text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+        />
+      </label>
+      <ul className="space-y-1.5">
+        {targets.map((target) => (
+          <li
+            key={target.id || "card"}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white/60 px-2 py-1.5 text-xs dark:bg-zinc-950/40"
+          >
+            <span className="min-w-0 flex-1 truncate font-medium text-zinc-800 dark:text-zinc-200">
+              {target.title}
+            </span>
+            <span className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={busy || reasonMissing}
+                onClick={() =>
+                  onSubmit("approve", { reason: reason.trim(), subKpiId: target.id || undefined })
+                }
+                className="rounded-md bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+              >
+                Verify (override)
+              </button>
+              <button
+                type="button"
+                disabled={busy || reasonMissing || !rejectComment.trim()}
+                onClick={() =>
+                  onSubmit("reject", {
+                    reason: reason.trim(),
+                    comment: rejectComment.trim(),
+                    subKpiId: target.id || undefined,
+                  })
+                }
+                className="rounded-md border border-amber-600/60 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-200"
+              >
+                Reject (override)
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function AgentKpiKanbanFlow({
   companyFilterTeamId = null,
   orgChartSectionFilterId = null,
@@ -493,6 +587,7 @@ export function AgentKpiKanbanFlow({
   searchQuery = "",
   categoryFilter = "all",
   frequencyFilter = "all",
+  laneFilter = null,
 }: {
   /** When set, loads KPI rows and assignment lanes for this SBU only (personnel designated company). */
   companyFilterTeamId?: string | null;
@@ -512,6 +607,8 @@ export function AgentKpiKanbanFlow({
   categoryFilter?: string;
   /** Frequency filter: all or a TASK_FREQUENCY_DONUT_KEYS value (ONE-OFF, DAILY, ...). */
   frequencyFilter?: string;
+  /** Show only this lane (sidebar count deep links); null shows all three. */
+  laneFilter?: TaskBoardLane | null;
 } = {}) {
   const isSuperAdmin = isPlatformSuperAdminPortalRole(sessionRole);
   const isElevatedAssign = isElevatedPlatformRole(sessionRole);
@@ -568,7 +665,10 @@ export function AgentKpiKanbanFlow({
   const [taskVerificationEnabled, setTaskVerificationEnabled] = useState(true);
   /** Pending approval task ids the viewer has already opened in For My Approval. */
   const [approvalSeenIds, setApprovalSeenIds] = useState<Set<string>>(() => new Set());
-  const [mobileLane, setMobileLane] = useState<KpiBoardStatus>("CURRENT");
+  const [mobileLane, setMobileLane] = useState<KpiBoardStatus>(laneFilter ?? "CURRENT");
+  const visibleLanes: TaskBoardLane[] = laneFilter
+    ? [laneFilter]
+    : ["CURRENT", "DONE", "DELAYED"];
   const [laneRegisterKey, setLaneRegisterKey] = useState(0);
   const [subAssigneePeersByMainId, setSubAssigneePeersByMainId] = useState<Record<string, AssignableAgent[]>>({});
   const subAssigneePeersFetchedRef = useRef(new Set<string>());
@@ -1296,6 +1396,7 @@ export function AgentKpiKanbanFlow({
     action: "approve" | "reject" | "resubmit",
     comment?: string,
     subKpiId?: string,
+    overrideReason?: string,
   ) {
     setBusyId(id);
     setError(null);
@@ -1305,7 +1406,12 @@ export function AgentKpiKanbanFlow({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           id,
-          completionVerification: { action, comment, ...(subKpiId ? { subKpiId } : {}) },
+          completionVerification: {
+            action,
+            comment,
+            ...(subKpiId ? { subKpiId } : {}),
+            ...(overrideReason ? { override: true, overrideReason } : {}),
+          },
         }),
       });
       if (!res.ok) {
@@ -1323,12 +1429,19 @@ export function AgentKpiKanbanFlow({
     if (!taskVerificationEnabled) return false;
     // Hide Verify controls when the RBAC permission is known to be missing (API enforces too).
     if (rbacPermissions && !rbacPermissions.has("tasks.verify")) return false;
-    // Server marks cards the viewer may approve (incl. pending sub-tasks under their department).
-    if (r.viewerCanVerifyCompletion === true) return true;
-    if (r.completionVerificationStatus !== COMPLETION_VERIFICATION.PENDING) return false;
-    // Elevated platform roles can always verify pending completions.
-    if (isElevatedAssign) return true;
-    return false;
+    // Server marks cards the viewer may approve (verifier or team head, incl. pending sub-tasks).
+    return r.viewerCanVerifyCompletion === true;
+  }
+
+  /** Super Admin not assigned to this verification: explicit, reasoned override only. */
+  function canOverrideVerification(r: KpiRecord): boolean {
+    if (!taskVerificationEnabled || !isSuperAdmin) return false;
+    if (rbacPermissions && !rbacPermissions.has("tasks.verify")) return false;
+    if (r.viewerCanVerifyCompletion === true) return false;
+    return (
+      r.completionVerificationStatus === COMPLETION_VERIFICATION.PENDING ||
+      pendingApprovalSubtasks(r).length > 0
+    );
   }
 
   function pendingApprovalSubtasks(r: KpiRecord) {
@@ -3153,7 +3266,7 @@ export function AgentKpiKanbanFlow({
         {accrued > 0 ? (
           <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
             Accrued penalty: {accrued} Â· {subKpiPenaltyDays(s, ctx)} day
-            {subKpiPenaltyDays(s, ctx) === 1 ? "" : "s"} â†’ {freq.toLowerCase()} units Ã—{" "}
+            {subKpiPenaltyDays(s, ctx) === 1 ? "" : "s"} → {freq.toLowerCase()} units ×{" "}
             {resolveSubKpiDailyPenaltyAmount(s, ctx)}/{unitLabel}
           </p>
         ) : null}
@@ -3208,7 +3321,7 @@ export function AgentKpiKanbanFlow({
         {accrued > 0 ? (
           <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
             Accrued penalty: {accrued} Â· {subKpiPenaltyDays(virtual, ctx)} day
-            {subKpiPenaltyDays(virtual, ctx) === 1 ? "" : "s"} â†’ {freq.toLowerCase()} units Ã—{" "}
+            {subKpiPenaltyDays(virtual, ctx) === 1 ? "" : "s"} → {freq.toLowerCase()} units ×{" "}
             {resolveSubKpiDailyPenaltyAmount(virtual, ctx)}/{unitLabel}
           </p>
         ) : null}
@@ -4791,7 +4904,7 @@ export function AgentKpiKanbanFlow({
                     Completion verification
                   </p>
                   <p className="text-xs text-zinc-700 dark:text-zinc-300">
-                    Checklist is complete. As the team head, verify to mark Done, or reject with a comment to return the task to Current.
+                    Checklist is complete. As this task&apos;s verifier, verify to mark Done, or reject with a comment to return the task to Current.
                   </p>
                   <ApprovalStepper
                     steps={taskCompletionVerificationUiSteps({
@@ -4809,6 +4922,24 @@ export function AgentKpiKanbanFlow({
                     }
                   />
                 </div>
+              ) : null}
+              {canOverrideVerification(activeTask) ? (
+                <VerificationOverridePanel
+                  pendingSubs={pendingApprovalSubtasks(activeTask).map((sub) => ({
+                    id: sub.id,
+                    title: sub.title || "Sub-task",
+                  }))}
+                  busy={busyId === activeTask.id}
+                  onSubmit={(action, opts) =>
+                    void submitCompletionVerification(
+                      activeTask.id,
+                      action,
+                      opts.comment,
+                      opts.subKpiId,
+                      opts.reason,
+                    )
+                  }
+                />
               ) : null}
               {canResubmitCompletion(activeTask) ? (
                 <div className="space-y-2 rounded-lg border border-amber-400/45 bg-amber-500/10 p-3 dark:border-amber-500/35">
@@ -5064,7 +5195,7 @@ export function AgentKpiKanbanFlow({
           </button>
         </WorkTabActions>
       ) : null}
-      {hasBoardRows ? (
+      {hasBoardRows && !laneFilter ? (
         <div
           role="tablist"
           aria-label="Task lane"
@@ -5127,7 +5258,7 @@ export function AgentKpiKanbanFlow({
                   kpiStatusDrag.hoverColumn === col && "ring-2 ring-orange-400 ring-offset-2 ring-offset-zinc-950",
                 )}
               >
-                Drop â†’ {label}
+                Drop → {label}
               </div>
             );
           })}
@@ -5155,8 +5286,8 @@ export function AgentKpiKanbanFlow({
               : "No task cards available."}
         </div>
       ) : (
-        <div className="grid min-w-0 gap-3 md:grid-cols-3">
-          {(["CURRENT", "DONE", "DELAYED"] as const).map((col) => {
+        <div className={cn("grid min-w-0 gap-3", !laneFilter && "md:grid-cols-3")}>
+          {visibleLanes.map((col) => {
             const list = boardRows
               .filter((r) => statusOf(r) === col)
               .sort((a, b) => {

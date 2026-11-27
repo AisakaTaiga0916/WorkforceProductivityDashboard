@@ -72,6 +72,7 @@ import {
 import { parseFundTransferRequestDescription, formatFundTransferPeso } from "@/modules/requests/fund-transfer-request";
 import {
   JOB_ORDER_APPROVAL_STEP_LABELS,
+  isJobOrderApprovalSeatHolder,
   isJobOrderAssistanceMember,
   isJobOrderCurrentStepLastApprover,
   isJobOrderJobDone,
@@ -155,7 +156,6 @@ export function AgentWorkspace({
   canManageJobOrderExecution = false,
   jobOrderSendToSectionAgentIds = [],
   jobOrderSendToSectionName = null,
-  isJobOrderSendToDepartmentHead = false,
   viewerMode = "agent",
   requestorAside = null,
 }: {
@@ -206,8 +206,6 @@ export function AgentWorkspace({
   /** Agent ids in Send request to (department) — used for Assistance Team visibility. */
   jobOrderSendToSectionAgentIds?: string[];
   jobOrderSendToSectionName?: string | null;
-  /** Viewer is org-chart head of the Send-to department (or an ancestor). */
-  isJobOrderSendToDepartmentHead?: boolean;
   /**
    * `requestor` = My Requests / customer ticket detail: same request body layout,
    * without agent controls. Pass `requestorAside` for cancel / reply / verify.
@@ -604,16 +602,14 @@ export function AgentWorkspace({
   const showJobOrderAssistanceTeam = Boolean(
     isJobOrderApprovalRequest &&
       isJobOrderExecutionOpen &&
-      (executionOutsideSendTo ||
-        Boolean(jobOrderApprovalMeta?.assistanceTeam) ||
-        isJobOrderSendToDepartmentHead),
+      (executionOutsideSendTo || Boolean(jobOrderApprovalMeta?.assistanceTeam)),
   );
   const canManageJobOrderAssistanceTeam = Boolean(
     showJobOrderAssistanceTeam &&
       (canManageJobOrderExecution ||
         isSuperAdmin ||
         canSetApprovalAssignees ||
-        isJobOrderSendToDepartmentHead ||
+        (jobOrderApprovalMeta && isJobOrderApprovalSeatHolder(jobOrderApprovalMeta, sessionAgentId)) ||
         (sessionAgentId && ticket.assignedAgentId === sessionAgentId)),
   );
   const jobOrderAttachmentPartitions = useMemo(

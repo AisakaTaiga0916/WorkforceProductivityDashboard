@@ -3,260 +3,299 @@
 import { isElevatedPlatformRole, portalRoleDisplayLabel } from "@/lib/staff-role";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  BarChart3,
+  Building2,
   CheckSquare,
-  Gauge,
-  GitBranch,
-  HelpCircle,
-  Home,
-  Layers,
   LayoutDashboard,
-  LifeBuoy,
   LogOut,
-  PlusSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Shield,
   Ticket,
-  UserCircle,
   UserRound,
   Users,
   X,
-  ChevronsLeft,
-  ChevronsRight,
+  type LucideIcon,
 } from "lucide-react";
+import { BRAND_TITLE } from "@/lib/brand";
 import { navLinkActive } from "@/lib/nav-link-active";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { SidebarCreate } from "@/components/SidebarCreate";
 import { SidebarOpsWidget } from "@/components/SidebarOpsWidget";
 import { closeStaffMobileNav, subscribeStaffMobileNav } from "@/lib/staff-mobile-nav";
 import { SESSION_PROFILE_IMAGE_ROUTE } from "@/lib/session-profile-image";
+import { useSidebarSummary } from "@/lib/sidebar-summary-client";
 import { cn } from "@/lib/cn";
 import { useSystemModules } from "@/modules/platform/settings/system-modules-client";
 import { isHrefVisibleForModules, type SystemModuleVisibility } from "@/modules/platform/settings/system-modules";
+import { usePermissions } from "@/modules/platform/rbac/permissions-client";
+import { hasAnyDashboardPermission } from "@/modules/dashboard/dashboard-tabs";
 
-type NavChild = { href: string; label: string };
-type NavItem =
-  | { kind: "link"; href: string; label: string }
-  | { kind: "group"; label: string; children: NavChild[] };
+const COLLAPSED_STORAGE_KEY = "sidebar-collapsed";
+const BRAND_SHORT = "WPD";
 
-function linksForRole(role: string | undefined): NavItem[] {
-  if (isElevatedPlatformRole(role)) {
-    const items: NavItem[] = [
-      { kind: "link", href: "/", label: "Dashboard" },
-      {
-        kind: "group",
-        label: "Operations",
-        children: [
-          { href: "/agent", label: "Requests" },
-          { href: "/work", label: "Work" },
-        ],
-      },
-      {
-        kind: "group",
-        label: "Management",
-        children: [
-          { href: "/admin/workforce", label: "Workforce" },
-          ...(role === "SuperAdmin"
-            ? [{ href: "/admin/superadmin-settings", label: "SuperAdmin Settings" }]
-            : []),
-        ],
-      },
-    ];
-    return items;
-  }
-  if (role === "Admin") {
-    return [
-      { kind: "link", href: "/", label: "Dashboard" },
-      {
-        kind: "group",
-        label: "Operations",
-        children: [
-          { href: "/agent", label: "Requests" },
-          { href: "/work", label: "Work" },
-        ],
-      },
-      {
-        kind: "group",
-        label: "Management",
-        children: [{ href: "/admin/workforce", label: "Workforce" }],
-      },
-    ];
-  }
-  if (role === "Personnel") {
-    return [
-      { kind: "link", href: "/", label: "Dashboard" },
-      {
-        kind: "group",
-        label: "Operations",
-        children: [
-          { href: "/agent", label: "Requests" },
-          { href: "/work", label: "Work" },
-        ],
-      },
-    ];
-  }
+type NavEntry = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** Shows the viewer's pending-approval count. */
+  approvalsBadge?: boolean;
+};
+type NavSection = { id: "operate" | "people" | "admin"; label: string; items: NavEntry[] };
+
+function sectionsForRole(role: string | undefined, showWorkforce: boolean): NavSection[] {
   if (role === "Personnel-Guard") {
-    return [{ kind: "link", href: "/travel-orders", label: "Travel Orders" }];
+    return [
+      {
+        id: "operate",
+        label: "Operate",
+        items: [{ href: "/travel-orders", label: "Travel Orders", icon: Ticket }],
+      },
+    ];
   }
-  return [{ kind: "link", href: "/", label: "Home" }];
+  const isStaff = isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
+  if (!isStaff) {
+    return [
+      { id: "operate", label: "Operate", items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
+    ];
+  }
+  const sections: NavSection[] = [
+    {
+      id: "operate",
+      label: "Operate",
+      items: [
+        { href: "/", label: "Dashboard", icon: LayoutDashboard, approvalsBadge: true },
+        { href: "/agent", label: "Requests", icon: Ticket },
+        { href: "/work", label: "Work", icon: CheckSquare },
+      ],
+    },
+  ];
+  if (showWorkforce) {
+    sections.push({
+      id: "people",
+      label: "People",
+      items: [{ href: "/admin/workforce", label: "Workforce", icon: Users }],
+    });
+  }
+  if (role === "SuperAdmin") {
+    sections.push({
+      id: "admin",
+      label: "Admin",
+      items: [{ href: "/admin/superadmin-settings", label: "SuperAdmin Settings", icon: Shield }],
+    });
+  }
+  return sections;
 }
 
-/** Drop links (and emptied groups) for modules turned off in System Settings. */
-function filterLinksByModules(links: NavItem[], modules: SystemModuleVisibility): NavItem[] {
-  return links.flatMap((item): NavItem[] => {
-    if (item.kind === "link") return isHrefVisibleForModules(item.href, modules) ? [item] : [];
-    const children = item.children.filter((c) => isHrefVisibleForModules(c.href, modules));
-    return children.length > 0 ? [{ ...item, children }] : [];
+/** Drop entries (and emptied sections) for modules turned off in System Settings. */
+function filterSectionsByModules(
+  sections: NavSection[],
+  modules: SystemModuleVisibility,
+): NavSection[] {
+  return sections.flatMap((section) => {
+    const items = section.items.filter((item) => isHrefVisibleForModules(item.href, modules));
+    return items.length > 0 ? [{ ...section, items }] : [];
   });
 }
 
-function iconForLink(label: string) {
-  const key = label.toLowerCase();
-  if (key === "dashboard") return LayoutDashboard;
-  if (key.includes("my request")) return LayoutDashboard;
-  if (key === "tickets") return Ticket;
-  if (key === "tasks") return CheckSquare;
-  if (key === "work") return CheckSquare;
-  if (key.includes("ticket board")) return Ticket;
-  if (key.includes("task board")) return CheckSquare;
-  if (key.includes("home") || key.includes("dashboard")) return Home;
-  if (key.includes("ticket")) return Ticket;
-  if (key.includes("metrics") || key.includes("reports")) return BarChart3;
-  if (key.includes("metric")) return Gauge;
-  if (key.includes("analytics")) return BarChart3;
-  if (key.includes("report")) return Activity;
-  if (key.includes("workforce")) return Users;
-  if (key.includes("personnel")) return Users;
-  if (key.includes("activities")) return Activity;
-  if (key.includes("org chart") || key.includes("organization")) return GitBranch;
-  if (key.includes("section")) return Layers;
-  if (key.includes("superadmin")) return Shield;
-  if (key.includes("settings")) return Shield;
-  if (key === "faq") return HelpCircle;
-  if (key.includes("my account")) return UserCircle;
-  if (key.includes("account")) return UserCircle;
-  if (key.includes("escalation") || key.includes("priority")) return LifeBuoy;
-  if (key.includes("process")) return GitBranch;
-  if (key.includes("submit")) return PlusSquare;
-  if (key.includes("queue metrics")) return Gauge;
-  if (key.includes("create request")) return PlusSquare;
-  if (key.includes("requests")) return Ticket;
-  if (key.includes("travel")) return Ticket;
-  return Home;
+function isEntryActive(pathname: string, href: string): boolean {
+  if (href === "/agent") {
+    // One Requests entry covers every board view, request detail, and request reports.
+    return (
+      pathname === "/agent" ||
+      pathname.startsWith("/agent/") ||
+      pathname.startsWith("/tickets") ||
+      pathname === "/admin/manual-assignment"
+    );
+  }
+  return navLinkActive(pathname, href);
 }
 
-function NavLinkRow({
-  href,
-  label,
-  active,
-  onNavigate,
-  dense,
-  variant = "row",
-}: {
-  href: string;
-  label: string;
-  active: boolean;
-  onNavigate?: () => void;
-  dense?: boolean;
-  /** Square app tiles (mobile overlay + desktop sidebar). */
-  variant?: "row" | "card" | "tile";
-}) {
-  const Icon = iconForLink(label);
-
-  if (variant === "tile") {
-    return (
-      <Link
-        href={href}
-        onClick={onNavigate}
-        className={cn(
-          "flex aspect-square flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-2.5 text-center transition sm:gap-2.5 sm:px-2.5 sm:py-3",
-          active
-            ? "border-orange-500/60 bg-orange-500/15 text-orange-950 dark:border-orange-400/70 dark:bg-orange-500/20 dark:text-orange-50"
-            : "border-zinc-200 bg-white text-zinc-900 hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/12 dark:bg-[var(--surface-elevated)] dark:text-zinc-50 dark:hover:border-white/20 dark:hover:bg-[var(--surface-muted)]",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-flex size-10 shrink-0 items-center justify-center rounded-2xl sm:size-12",
-            active
-              ? "bg-orange-600 text-white"
-              : "bg-zinc-100 text-zinc-700 ring-1 ring-inset ring-zinc-200 dark:bg-[var(--surface-muted)] dark:text-zinc-100 dark:ring-white/15",
-          )}
-        >
-          <Icon size={22} strokeWidth={2.1} />
-        </span>
-        <span className="line-clamp-2 max-w-full text-[11px] font-semibold leading-snug tracking-tight text-inherit sm:text-[13px]">
-          {label}
-        </span>
-      </Link>
-    );
-  }
-
-  if (variant === "card") {
-    return (
-      <Link
-        href={href}
-        onClick={onNavigate}
-        className={cn(
-          "flex items-center gap-2.5 rounded-xl border px-2.5 py-2.5 transition",
-          active
-            ? "border-orange-500/45 bg-orange-500/15 text-orange-900 shadow-[inset_0_0_0_1px_rgba(249,115,22,0.12)] dark:text-orange-100"
-            : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:border-white/20 dark:hover:bg-white/[0.07]",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-flex size-9 shrink-0 items-center justify-center rounded-lg",
-            active
-              ? "bg-orange-600 text-white"
-              : "bg-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-200 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-white/10",
-          )}
-        >
-          <Icon size={16} strokeWidth={2.1} />
-        </span>
-        <span className="min-w-0 flex-1 text-left text-[12px] font-semibold leading-snug tracking-tight">
-          {label}
-        </span>
-      </Link>
-    );
-  }
-
+function BadgeCount({ value, dot }: { value: number; dot?: boolean }) {
+  if (value <= 0) return null;
   return (
-    <Link
-      href={href}
-      onClick={onNavigate}
+    <span
       className={cn(
-        "flex items-center gap-3 rounded-xl transition",
-        dense ? "px-2.5 py-1.5" : "px-3 py-2",
-        active
-          ? "bg-orange-500/15 text-orange-800 ring-1 ring-inset ring-orange-500/25 dark:bg-orange-500/15 dark:text-orange-200 dark:ring-orange-400/20"
-          : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100",
+        "inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-[18px] text-white tabular-nums",
+        dot && "absolute -right-1 -top-1 ring-2 ring-zinc-50 dark:ring-zinc-950",
       )}
     >
-      <span
-        className={cn(
-          "inline-flex shrink-0 items-center justify-center rounded-lg",
-          dense ? "size-7" : "size-8",
-          active
-            ? "bg-orange-600 text-white"
-            : "bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-300",
-        )}
-      >
-        <Icon size={dense ? 14 : 16} strokeWidth={2.1} />
+      {value > 99 ? "99+" : value}
+    </span>
+  );
+}
+
+function SidebarNav({
+  sections,
+  pathname,
+  collapsed,
+  pendingApprovals,
+  onNavigate,
+}: {
+  sections: NavSection[];
+  pathname: string;
+  collapsed: boolean;
+  pendingApprovals: number;
+  onNavigate?: () => void;
+}) {
+  return (
+    <nav aria-label="Primary" className={cn("py-3", collapsed ? "px-2" : "px-2.5")}>
+      {sections.map((section, index) => (
+        <div key={section.id} className={cn(index > 0 && "mt-3")}>
+          {collapsed ? (
+            index > 0 ? (
+              <div className="mx-2 mb-3 border-t border-zinc-200 dark:border-zinc-800" aria-hidden />
+            ) : null
+          ) : (
+            <p className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400 dark:text-zinc-500">
+              {section.label}
+            </p>
+          )}
+          <ul className="space-y-0.5">
+            {section.items.map((item) => {
+              const active = isEntryActive(pathname, item.href);
+              const Icon = item.icon;
+              const badge = item.approvalsBadge ? pendingApprovals : 0;
+              const title =
+                badge > 0 ? `${item.label} · ${badge} waiting on your approval` : item.label;
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    onClick={onNavigate}
+                    title={title}
+                    aria-label={collapsed ? title : undefined}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "group flex items-center rounded-xl text-sm font-semibold transition",
+                      collapsed ? "justify-center p-1.5" : "gap-3 px-2.5 py-1.5",
+                      active
+                        ? "bg-orange-500/15 text-orange-800 ring-1 ring-inset ring-orange-500/25 dark:text-orange-200 dark:ring-orange-400/20"
+                        : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg",
+                        active
+                          ? "bg-orange-600 text-white"
+                          : "bg-zinc-100 text-zinc-600 group-hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-300 dark:group-hover:text-zinc-100",
+                      )}
+                    >
+                      <Icon size={16} strokeWidth={2.1} aria-hidden />
+                      {collapsed ? <BadgeCount value={badge} dot /> : null}
+                    </span>
+                    {collapsed ? null : (
+                      <>
+                        <span className="min-w-0 flex-1 truncate whitespace-nowrap">{item.label}</span>
+                        <BadgeCount value={badge} />
+                      </>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function BrandMark() {
+  return (
+    <Link href="/" title={BRAND_TITLE} className="min-w-0 flex-1 truncate">
+      <span className="block truncate text-base font-extrabold leading-tight tracking-[0.08em] text-zinc-900 dark:text-zinc-50">
+        {BRAND_SHORT}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate font-semibold", dense ? "text-xs" : "text-sm")}>{label}</span>
+      <span className="block truncate text-[10px] font-semibold uppercase leading-tight tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+        Workforce Productivity
+      </span>
     </Link>
   );
 }
 
-function flattenNavLinks(links: NavItem[]): { href: string; label: string }[] {
-  return links.flatMap((item) =>
-    item.kind === "link"
-      ? [{ href: item.href, label: item.label }]
-      : item.children.map((child) => ({ href: child.href, label: child.label })),
+function AccountFooter({
+  collapsed,
+  userName,
+  userEmail,
+  roleLabel,
+  avatarSrc,
+  active,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  userName: string;
+  userEmail: string;
+  roleLabel: string;
+  avatarSrc: string | undefined;
+  active: boolean;
+  onNavigate?: () => void;
+}) {
+  const avatar = (
+    <Avatar className="size-8 shrink-0 border border-orange-500/30 bg-gradient-to-br from-orange-600 to-orange-800 text-white">
+      <AvatarImage src={avatarSrc} alt={userName} />
+      <AvatarFallback className="bg-transparent">
+        <UserRound className="size-3.5" aria-hidden />
+      </AvatarFallback>
+    </Avatar>
+  );
+  const signOutButton = (
+    <button
+      type="button"
+      onClick={() => {
+        onNavigate?.();
+        void signOut({ callbackUrl: "/" });
+      }}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-orange-600 text-xs font-semibold text-white transition hover:bg-orange-500",
+        collapsed ? "size-8" : "h-8 px-2.5",
+      )}
+      title="Sign out"
+      aria-label="Sign out"
+    >
+      <LogOut size={13} aria-hidden />
+      {collapsed ? null : "Sign out"}
+    </button>
+  );
+
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 border-t border-zinc-200/80 py-2.5 dark:border-zinc-800",
+        collapsed ? "flex-col items-center gap-2 px-2" : "items-center gap-2 px-3",
+      )}
+    >
+      <Link
+        href="/admin/account"
+        onClick={onNavigate}
+        title={`${userName} · ${userEmail}`}
+        aria-label={collapsed ? `My account (${userName})` : undefined}
+        className={cn(
+          "flex min-w-0 items-center gap-2 rounded-xl transition",
+          collapsed ? "p-0.5" : "flex-1 px-1.5 py-1",
+          active
+            ? "bg-orange-500/15 ring-1 ring-inset ring-orange-500/25"
+            : "hover:bg-zinc-100 dark:hover:bg-zinc-900",
+        )}
+      >
+        {avatar}
+        {collapsed ? null : (
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
+              {userName}
+            </p>
+            <p className="truncate text-[11px] font-medium leading-snug text-orange-600 dark:text-orange-400">
+              {roleLabel}
+            </p>
+          </div>
+        )}
+      </Link>
+      {signOutButton}
+    </div>
   );
 }
 
@@ -270,10 +309,12 @@ export function GlobalSidebar({ initialRole }: { initialRole?: string }) {
 
 function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const { data } = useSession();
   const role = data?.user?.role ?? initialRole;
   const modules = useSystemModules(Boolean(role) && role !== "Customer");
+  const isStaff = isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
+  const { data: summary } = useSidebarSummary(isStaff);
+  const permissionState = usePermissions();
   const roleLabel = portalRoleDisplayLabel(role) || "Staff";
   const userName = data?.user?.name ?? data?.user?.email ?? "Account";
   const userEmail = data?.user?.email ?? "";
@@ -292,8 +333,7 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
 
   useEffect(() => {
     queueMicrotask(() => {
-      const stored = window.localStorage.getItem("sidebar-collapsed");
-      setCollapsed(stored === "1");
+      setCollapsed(window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === "1");
     });
   }, []);
 
@@ -329,17 +369,18 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
       if (open) openMobile();
       else closeMobile();
     });
-    // openMobile/closeMobile only use setState + refs
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Close the mobile drawer after navigating.
   useEffect(() => {
     if (mobileCloseTimer.current != null) {
       window.clearTimeout(mobileCloseTimer.current);
       mobileCloseTimer.current = null;
     }
-    setMobileEntered(false);
-    setMobilePresent(false);
+    queueMicrotask(() => {
+      setMobileEntered(false);
+      setMobilePresent(false);
+    });
     closeStaffMobileNav();
   }, [pathname]);
 
@@ -361,66 +402,35 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
     return null;
   }
 
-  const links = filterLinksByModules(linksForRole(role), modules);
+  const showDashboard =
+    !isStaff || !permissionState.loaded || hasAnyDashboardPermission(permissionState.permissions);
+  const showWorkforce =
+    isElevatedPlatformRole(role) ||
+    role === "Admin" ||
+    (permissionState.loaded && permissionState.permissions.has("hierarchy.read"));
+  const sections = filterSectionsByModules(sectionsForRole(role, showWorkforce), modules).flatMap((section) => {
+    const items = section.items.filter((item) => showDashboard || !item.approvalsBadge);
+    return items.length > 0 ? [{ ...section, items }] : [];
+  });
+  const pendingApprovals = summary?.pendingApprovals ?? 0;
 
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev;
-      window.localStorage.setItem("sidebar-collapsed", next ? "1" : "0");
+      window.localStorage.setItem(COLLAPSED_STORAGE_KEY, next ? "1" : "0");
       return next;
     });
   }
 
-  function onFloatingNavClick() {
-    if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
-      toggleCollapsed();
-      return;
-    }
-    if (mobilePresent) closeMobile();
-    else openMobile();
+  function expand() {
+    setCollapsed(false);
+    window.localStorage.setItem(COLLAPSED_STORAGE_KEY, "0");
   }
 
-  const showMobileFab = !mobilePresent;
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
     <>
-      {/* Borderless >> / << control — slides with the sidebar */}
-      <button
-        type="button"
-        onClick={onFloatingNavClick}
-        className={cn(
-          "fixed top-1/2 z-[88] -translate-y-1/2 text-zinc-500 transition-[left,color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-orange-600 dark:text-zinc-400 dark:hover:text-orange-400",
-          "inline-flex items-center justify-center p-1",
-          showMobileFab ? "left-2 max-lg:flex" : "max-lg:hidden",
-          "lg:flex",
-          collapsed ? "lg:left-2" : "lg:left-[calc(16rem+0.35rem)]",
-        )}
-        aria-label={collapsed ? "Open navigation" : "Hide navigation"}
-        title={collapsed ? "Open navigation" : "Hide navigation"}
-      >
-        <span className="relative inline-flex size-[22px] items-center justify-center">
-          <ChevronsRight
-            size={22}
-            strokeWidth={2.25}
-            className={cn(
-              "absolute transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              collapsed ? "scale-100 opacity-100" : "scale-75 opacity-0 max-lg:scale-100 max-lg:opacity-100",
-              !collapsed && "lg:pointer-events-none",
-            )}
-            aria-hidden
-          />
-          <ChevronsLeft
-            size={22}
-            strokeWidth={2.25}
-            className={cn(
-              "absolute hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:block",
-              collapsed ? "pointer-events-none scale-75 opacity-0" : "scale-100 opacity-100",
-            )}
-            aria-hidden
-          />
-        </span>
-      </button>
-
       {mobilePresent ? (
         <>
           <button
@@ -434,88 +444,49 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
           />
           <div
             className={cn(
-              "fixed inset-y-0 left-0 z-[90] flex w-full max-w-none flex-col bg-zinc-50 text-zinc-900 shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:hidden dark:bg-zinc-950 dark:text-zinc-100",
+              "fixed inset-y-0 left-0 z-[90] flex w-[min(20rem,88vw)] flex-col bg-zinc-50 text-zinc-900 shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:hidden dark:bg-zinc-950 dark:text-zinc-100",
               mobileEntered ? "translate-x-0" : "-translate-x-full",
             )}
             role="dialog"
             aria-modal="true"
             aria-label="Main navigation"
           >
-            <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:gap-3 sm:px-4 dark:border-white/10">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-bold tracking-wide text-zinc-900 dark:text-white">Menu</p>
-                <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-300">
-                  Navigate
-                </p>
-              </div>
-
+            <div className="flex h-16 shrink-0 items-center gap-2 border-b border-zinc-200 px-3 pt-[env(safe-area-inset-top,0px)] dark:border-zinc-800">
               <button
                 type="button"
                 onClick={closeMobile}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-zinc-300 bg-white text-zinc-700 transition hover:bg-zinc-100 dark:border-white/25 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
                 aria-label="Close navigation menu"
               >
-                <X size={16} />
+                <X size={18} aria-hidden />
               </button>
+              <BrandMark />
             </div>
-
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <nav className="px-4 py-5" aria-label="Primary">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 landscape:grid-cols-3">
-                  {flattenNavLinks(links).map((item) => (
-                    <NavLinkRow
-                      key={`m-${item.href}-${item.label}`}
-                      href={item.href}
-                      label={item.label}
-                      active={navLinkActive(pathname, item.href, searchParams)}
-                      onNavigate={closeMobile}
-                      variant="tile"
-                    />
-                  ))}
+              <SidebarNav
+                sections={sections}
+                pathname={pathname}
+                collapsed={false}
+                pendingApprovals={pendingApprovals}
+                onNavigate={closeMobile}
+              />
+              {isStaff ? (
+                <div className="px-3 pb-3">
+                  <SidebarCreate onNavigate={closeMobile} />
                 </div>
-              </nav>
-
-              <div className="px-4 pb-4">
-                <SidebarOpsWidget compact />
-              </div>
+              ) : null}
+              {isStaff ? <SidebarOpsWidget compact /> : null}
             </div>
-
-            <div className="flex shrink-0 items-center gap-2 border-t border-zinc-200 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-4 dark:border-white/10">
-              <Link
-                href="/admin/account"
-                onClick={closeMobile}
-                title={`${userName} · ${userEmail}`}
-                className={cn(
-                  "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 transition",
-                  accountActive
-                    ? "bg-orange-500/15 ring-1 ring-inset ring-orange-500/30 dark:bg-orange-500/20 dark:ring-orange-400/40"
-                    : "hover:bg-zinc-100 dark:hover:bg-white/10",
-                )}
-              >
-                <Avatar className="size-8 shrink-0 border border-orange-500/40 bg-gradient-to-br from-orange-500 to-orange-700 text-white sm:size-9">
-                  <AvatarImage src={avatarSrc} alt={userName} />
-                  <AvatarFallback className="bg-transparent">
-                    <UserRound className="size-3.5 sm:size-4" aria-hidden />
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold leading-snug text-zinc-900 dark:text-white">{userName}</p>
-                  <p className="truncate text-[11px] font-medium leading-snug text-orange-600 dark:text-orange-300">{roleLabel}</p>
-                </div>
-              </Link>
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeMobile();
-                  void signOut({ callbackUrl: "/" });
-                }}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-orange-600 px-2.5 text-xs font-semibold text-white transition hover:bg-orange-500 sm:px-3"
-                title="Sign out"
-              >
-                <LogOut size={14} aria-hidden />
-                <span className="max-sm:sr-only">Sign out</span>
-              </button>
+            <div className="pb-[env(safe-area-inset-bottom,0px)]">
+              <AccountFooter
+                collapsed={false}
+                userName={userName}
+                userEmail={userEmail}
+                roleLabel={roleLabel}
+                avatarSrc={avatarSrc}
+                active={accountActive}
+                onNavigate={closeMobile}
+              />
             </div>
           </div>
         </>
@@ -523,93 +494,74 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
 
       <aside
         className={cn(
-          "hidden h-full min-h-0 shrink-0 flex-col self-stretch overflow-hidden lg:flex",
-          "transition-[width,min-width,max-width,opacity,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          collapsed
-            ? "pointer-events-none w-0 min-w-0 max-w-0 border-transparent bg-transparent opacity-0"
-            : "w-64 min-w-64 max-w-64 border-r border-zinc-200 bg-zinc-50 opacity-100 dark:border-zinc-800 dark:bg-zinc-950",
+          "hidden h-full min-h-0 shrink-0 flex-col self-stretch overflow-hidden border-r border-zinc-200 bg-zinc-50 lg:flex dark:border-zinc-800 dark:bg-zinc-950",
+          "transition-[width] duration-200 ease-out",
+          collapsed ? "w-[4.5rem]" : "w-64",
         )}
-        aria-hidden={collapsed}
+        aria-label="Sidebar"
       >
         <div
           className={cn(
-            "flex h-full w-64 min-h-0 flex-col",
-            "transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            collapsed
-              ? "pointer-events-none -translate-x-4 opacity-0"
-              : "translate-x-0 opacity-100",
+            "flex h-16 shrink-0 items-center gap-2 border-b border-zinc-200/80 dark:border-zinc-800",
+            collapsed ? "justify-center px-2" : "px-3",
           )}
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200/80 px-3 py-2.5 dark:border-zinc-800">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold tracking-wide text-zinc-900 dark:text-zinc-100">
-                Menu
-              </p>
-              <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
-                Navigate
-              </p>
-            </div>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <nav className="px-2.5 py-2.5" aria-label="Primary">
-                <div className="grid grid-cols-2 gap-2">
-                  {flattenNavLinks(links).map((item) => (
-                    <NavLinkRow
-                      key={`d-${item.href}-${item.label}`}
-                      href={item.href}
-                      label={item.label}
-                      active={navLinkActive(pathname, item.href, searchParams)}
-                      variant="tile"
-                    />
-                  ))}
-                </div>
-              </nav>
-
-              <div className="px-2.5 pb-2.5">
-                <SidebarOpsWidget />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2 border-t border-zinc-200/80 px-3 py-2.5 dark:border-zinc-800">
-            <Link
-              href="/admin/account"
-              title={`${userName} · ${userEmail}`}
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 transition",
-                accountActive
-                  ? "bg-orange-500/15 ring-1 ring-inset ring-orange-500/25"
-                  : "hover:bg-zinc-100 dark:hover:bg-zinc-900",
-              )}
-            >
-              <Avatar className="size-8 shrink-0 border border-orange-500/30 bg-gradient-to-br from-orange-600 to-orange-800 text-white">
-                <AvatarImage src={avatarSrc} alt={userName} />
-                <AvatarFallback className="bg-transparent">
-                  <UserRound className="size-3.5" aria-hidden />
-                </AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
-                  {userName}
-                </p>
-                <p className="truncate text-[11px] font-medium leading-snug text-orange-600 dark:text-orange-400">
-                  {roleLabel}
-                </p>
-              </div>
-            </Link>
-            <button
-              type="button"
-              onClick={() => void signOut({ callbackUrl: "/" })}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-orange-600 px-2.5 text-xs font-semibold text-white transition hover:bg-orange-500"
-              title="Sign out"
-            >
-              <LogOut size={13} aria-hidden />
-              Sign out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={toggleLabel}
+            aria-expanded={!collapsed}
+            title={toggleLabel}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-100 hover:text-orange-600 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-orange-400"
+          >
+            {collapsed ? (
+              <PanelLeftOpen size={18} aria-hidden />
+            ) : (
+              <PanelLeftClose size={18} aria-hidden />
+            )}
+          </button>
+          {collapsed ? null : <BrandMark />}
         </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+          <SidebarNav
+            sections={sections}
+            pathname={pathname}
+            collapsed={collapsed}
+            pendingApprovals={pendingApprovals}
+          />
+          {isStaff ? (
+            <div className={cn("pb-3", collapsed ? "flex justify-center px-2" : "px-2.5")}>
+              <SidebarCreate collapsed={collapsed} />
+            </div>
+          ) : null}
+          {isStaff ? (
+            collapsed ? (
+              <div className="flex justify-center border-t border-zinc-200/80 px-2 py-3 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={expand}
+                  className="inline-flex size-10 items-center justify-center rounded-xl text-orange-600 transition hover:bg-zinc-100 dark:text-orange-300 dark:hover:bg-zinc-900"
+                  title={`Company: ${summary?.companyDesignation ?? "—"} — expand to switch`}
+                  aria-label="Expand sidebar to switch company and see queue counts"
+                >
+                  <Building2 size={18} aria-hidden />
+                </button>
+              </div>
+            ) : (
+              <SidebarOpsWidget />
+            )
+          ) : null}
+        </div>
+
+        <AccountFooter
+          collapsed={collapsed}
+          userName={userName}
+          userEmail={userEmail}
+          roleLabel={roleLabel}
+          avatarSrc={avatarSrc}
+          active={accountActive}
+        />
       </aside>
     </>
   );

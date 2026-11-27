@@ -151,7 +151,7 @@ const NAV_ACTION_KEYWORDS: Record<string, string[]> = {
   "superadmin-settings": ["superadmin", "settings", "roles", "permissions", "users", "system settings", "modules", "priority alerts", "escalation"],
   workforce: ["workforce", "users", "positions", "personnel", "activities"],
   "priority-alerts": ["alerts", "priority", "escalation"],
-  sectioning: ["sections", "sectioning", "departments", "either or", "link relations", "org chart"],
+  sectioning: ["sections", "sectioning", "departments", "org chart"],
   faq: ["faq", "help", "sign-in"],
   account: ["account", "profile", "my account"],
 };

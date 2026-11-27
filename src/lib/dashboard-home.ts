@@ -62,15 +62,6 @@ export type DashboardActionItem = {
   updatedAt: string;
 };
 
-export type DashboardActivityItem = {
-  id: string;
-  ticketNumber: string;
-  title: string;
-  summary: string;
-  createdAt: string;
-  href: string;
-};
-
 export type DashboardSummary = {
   open: number;
   inProgress: number;
@@ -94,10 +85,6 @@ export type StaffDashboardHome = {
   isAdminView: boolean;
   isPersonnelView: boolean;
   summary: DashboardSummary;
-  needsAction: DashboardActionItem[];
-  assignedPreview: DashboardActionItem[];
-  overdueItems: DashboardActionItem[];
-  recentActivity: DashboardActivityItem[];
 };
 
 function minsBetween(a: Date, b: Date) {
@@ -171,7 +158,7 @@ export async function resolveStaffTicketScope(session: Session): Promise<{
   };
 }
 
-function ticketToActionItem(row: {
+export function ticketToActionItem(row: {
   id: string;
   ticketNumber: string;
   title: string;
@@ -181,6 +168,8 @@ function ticketToActionItem(row: {
   updatedAt: Date;
   contactName: string;
   boardLaneEnteredAt?: Date | null;
+  lastActivityAt?: Date | null;
+  forConfirmationAt?: Date | null;
   resolutionDueAt: Date;
   firstResponseAt: Date | null;
   firstResponseDueAt: Date;
@@ -226,11 +215,19 @@ function taskProgressForDashboard(
   });
 }
 
-/** Task Board cards assigned to (or visible as work for) this agent — Pending and Done. */
-async function listTasksAssignedToAgent(
+/** Unfinished task cards for this agent, newest first — every card is checked (Dashboard tab). */
+export async function listOpenTasksAssignedToAgent(agentId: string): Promise<DashboardActionItem[]> {
+  return (await loadTaskItemsForAgent(agentId)).pending;
+}
+
+/**
+ * Task cards where the agent is main assignee, a sub-task assignee, or a work plan traveler,
+ * split by lane. `scanLimit` checks only the most recently updated cards.
+ */
+async function loadTaskItemsForAgent(
   agentId: string,
-  take = 8,
-): Promise<DashboardActionItem[]> {
+  scanLimit?: number,
+): Promise<{ pending: DashboardActionItem[]; done: DashboardActionItem[] }> {
   const { kpiIdsWhereAgentIsTravelOrderTraveler } = await import("@/modules/work-plans/travel-order-db");
   const { isTaskCompletionVerificationEnabled } = await import(
     "@/modules/platform/settings/task-verification-settings-db"
@@ -255,7 +252,7 @@ async function listTasksAssignedToAgent(
         updatedAt: true,
       },
       orderBy: { updatedAt: "desc" },
-      take: 120,
+      ...(scanLimit ? { take: scanLimit } : {}),
     }),
     isTaskCompletionVerificationEnabled(),
   ]);
@@ -315,13 +312,14 @@ async function listTasksAssignedToAgent(
     else pending.push(item);
   }
 
-  return [...pending, ...done].slice(0, take);
+  return { pending, done };
 }
 
 /** Tasks whose completion the viewer must verify (the Task Board's For My Approval queue). */
 async function listTaskVerificationActions(
   session: Session,
   operatorAgentId: string | null,
+  take = 20,
 ): Promise<DashboardActionItem[]> {
   if (!(await isSystemModuleEnabled("tasks"))) return [];
   if (!(await hasPermission(permissionSubjectFromSession(session), "tasks.verify"))) return [];
@@ -329,7 +327,7 @@ async function listTaskVerificationActions(
     email: session.user.email,
     operatorAgentId,
     role: session.user.role,
-    take: 20,
+    take,
   });
   if (ids.length === 0) return [];
   const rows = await prisma.kpiMaintenance.findMany({
@@ -359,9 +357,101 @@ async function listTaskVerificationActions(
   });
 }
 
+const ACCOUNT_REQUEST_LABELS: Record<string, string> = {
+  PASSWORD_RESET: "Password reset",
+  DELETION: "Account deletion",
+};
+
+/** Agent id used for the viewer's approval seats (none for platform Super Admin sessions). */
+async function viewerApprovalAgentId(session: Session): Promise<string | null> {
+  const user = session.user;
+  const usesSectionBoardScope =
+    user.role === "Admin" || user.role === "HighAdmin" || user.role === "Personnel";
+  if (!usesSectionBoardScope) return null;
+  return (await findSessionAgentId({ email: user.email, name: user.name }))?.id ?? null;
+}
+
+/**
+ * Decisions waiting on the viewer: work plan approvals and confirmations (their seats),
+ * task verifications, and account requests (admins with users.update). Newest first.
+ * Single source for the Dashboard "Needs your action" tab, its badge, the Pending approvals
+ * card, and the sidebar Dashboard badge — so all of them show the same number.
+ */
+export async function listViewerNeedsActionItems(
+  session: Session,
+  opts?: { agentId?: string | null },
+): Promise<DashboardActionItem[]> {
+  const isAdminView = isElevatedUserRole(session.user.role) || session.user.role === "Admin";
+  const agentId = opts?.agentId !== undefined ? opts.agentId : await viewerApprovalAgentId(session);
+  const canReviewAccounts =
+    isAdminView && (await hasPermission(permissionSubjectFromSession(session), "users.update"));
+  const [travelApprovals, travelConfirmations, taskVerifications, accountRequests] =
+    await Promise.all([
+      agentId ? listPendingTravelApprovalsForAgent(agentId).catch(() => []) : Promise.resolve([]),
+      agentId
+        ? listPendingTravelConfirmationsForAgent(agentId).catch(() => [])
+        : Promise.resolve([]),
+      listTaskVerificationActions(session, agentId, 200).catch(() => [] as DashboardActionItem[]),
+      canReviewAccounts
+        ? prisma.accountActionRequest.findMany({
+            where: { status: "PENDING" },
+            orderBy: { createdAt: "desc" },
+            take: 200,
+            select: {
+              id: true,
+              requestType: true,
+              createdAt: true,
+              portalAccount: { select: { name: true, email: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+  const nowIso = new Date().toISOString();
+  const items: DashboardActionItem[] = [
+    ...travelApprovals.map((row) => ({
+      id: `travel-approval-${row.id}`,
+      kind: "travel_order" as const,
+      title: row.orderRequest?.trim() || "Work plan approval",
+      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
+      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
+      status: "Awaiting approval",
+      badge: "T.O.",
+      updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
+    })),
+    ...travelConfirmations.map((row) => ({
+      id: `travel-confirm-${row.id}`,
+      kind: "travel_order" as const,
+      title: row.orderRequest?.trim() || "Work plan confirmation",
+      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
+      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
+      status: "Awaiting confirmation",
+      badge: "T.O.",
+      updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
+    })),
+    ...taskVerifications,
+    ...accountRequests.map((row) => ({
+      id: `account-request-${row.id}`,
+      kind: "approval" as const,
+      title: `${ACCOUNT_REQUEST_LABELS[row.requestType] ?? "Account request"} — ${
+        row.portalAccount.name || row.portalAccount.email
+      }`,
+      subtitle: row.portalAccount.email,
+      href: "/admin/workforce",
+      status: "Awaiting review",
+      badge: "Account",
+      updatedAt: row.createdAt.toISOString(),
+    })),
+  ];
+  return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** Sidebar Dashboard badge: same items as the "Needs your action" tab. */
+export async function countViewerPendingApprovals(session: Session): Promise<number> {
+  return (await listViewerNeedsActionItems(session)).length;
+}
+
 export async function loadStaffDashboardHome(session: Session): Promise<StaffDashboardHome> {
   const user = session.user;
-  const now = new Date();
   const firstName = user.name?.split(" ")[0] ?? "there";
 
   const ctx = await resolveStaffTicketScope(session);
@@ -375,14 +465,6 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
     departmentScopeLabel,
   } = ctx;
 
-  const activeWhere: Prisma.TicketWhereInput = {
-    status: { in: ACTIVE_REQUEST_STATUSES },
-    ...ticketScope,
-  };
-  const pipelineWhere: Prisma.TicketWhereInput = {
-    status: { in: [...OPEN_PIPELINE_STATUSES, "ESCALATED"] },
-    ...ticketScope,
-  };
   /** Overdue dwell applies to every Request Board lane, including For confirmation. */
   const boardLaneWhere: Prisma.TicketWhereInput = {
     status: { in: ACTIVE_REQUEST_STATUSES },
@@ -415,14 +497,8 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
     totalTickets,
     resolvedClosed,
     taskLanes,
-    pipelineTicketsRaw,
     boardLaneCandidates,
-    recentActivities,
-    pendingTravelApprovals,
-    pendingTravelConfirmations,
-    accountRequestsPending,
-    tasksAssignedToMe,
-    taskVerificationActions,
+    needsActionItems,
   ] = await Promise.all([
     countStatus("OPEN"),
     countStatus(["IN_PROGRESS", "PENDING_INFO", "ESCALATED"]),
@@ -447,27 +523,6 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
       companyTeamId: ctx.scopedCompanyTeamId,
     }),
     prisma.ticket.findMany({
-      where: pipelineWhere,
-      orderBy: { updatedAt: "desc" },
-      take: isPersonnel ? 12 : 8,
-      select: {
-        id: true,
-        ticketNumber: true,
-        title: true,
-        status: true,
-        priority: true,
-        requestType: true,
-        updatedAt: true,
-        createdAt: true,
-        resolvedAt: true,
-        contactName: true,
-        assignedAgentId: true,
-        resolutionDueAt: true,
-        firstResponseAt: true,
-        firstResponseDueAt: true,
-      },
-    }),
-    prisma.ticket.findMany({
       where: boardLaneWhere,
       select: {
         id: true,
@@ -488,36 +543,12 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
       take: 500,
       orderBy: { updatedAt: "asc" },
     }),
-    prisma.ticketActivity.findMany({
-      where: { ticket: ticketScope },
-      orderBy: { createdAt: "desc" },
-      take: 8,
-      select: {
-        id: true,
-        summary: true,
-        createdAt: true,
-        ticket: { select: { id: true, ticketNumber: true, title: true } },
-      },
-    }),
-    personnelAgentId
-      ? listPendingTravelApprovalsForAgent(personnelAgentId).catch(() => [])
-      : Promise.resolve([]),
-    personnelAgentId
-      ? listPendingTravelConfirmationsForAgent(personnelAgentId).catch(() => [])
-      : Promise.resolve([]),
-    isAdminView
-      ? prisma.accountActionRequest.count({ where: { status: "PENDING" } })
-      : Promise.resolve(0),
-    isPersonnel && personnelAgentId
-      ? listTasksAssignedToAgent(personnelAgentId, 8)
-      : Promise.resolve([] as DashboardActionItem[]),
-    listTaskVerificationActions(session, personnelAgentId).catch(() => [] as DashboardActionItem[]),
+    listViewerNeedsActionItems(session, { agentId: personnelAgentId }).catch(
+      () => [] as DashboardActionItem[],
+    ),
   ]);
 
-  const candidateIds = [
-    ...pipelineTicketsRaw.map((t) => t.id),
-    ...boardLaneCandidates.map((t) => t.id),
-  ];
+  const candidateIds = boardLaneCandidates.map((t) => t.id);
   const [laneEnteredById, lastActivityById, forConfirmationById] = await Promise.all([
     loadTicketBoardLaneEnteredAtMap(candidateIds),
     loadTicketLastActivityAtMap(candidateIds),
@@ -544,57 +575,13 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
       (row.status === "FOR_CONFIRMATION" ? (row.resolvedAt ?? laneEnteredById.get(row.id) ?? null) : null),
   });
 
-  const pipelineTickets = pipelineTicketsRaw.map(withOverdueFields);
-
   let slaBreached = 0;
   let slaAtRisk = 0;
-  const overdueCandidates: Array<{
-    id: string;
-    ticketNumber: string;
-    title: string;
-    status: TicketStatus;
-    priority: TicketPriority;
-    requestType: string | null;
-    updatedAt: Date;
-    createdAt: Date;
-    resolvedAt: Date | null;
-    contactName: string;
-    resolutionDueAt: Date;
-    firstResponseAt: Date | null;
-    firstResponseDueAt: Date;
-    boardLaneEnteredAt: Date;
-    lastActivityAt: Date | null;
-    forConfirmationAt: Date | null;
-  }> = [];
   for (const row of boardLaneCandidates) {
-    const enriched = withOverdueFields(row);
-    const state = getTicketSlaState(enriched);
-    if (state === "BREACHED") {
-      slaBreached += 1;
-      overdueCandidates.push(enriched);
-    } else if (state === "AT_RISK") {
-      slaAtRisk += 1;
-      if (row.priority === "HIGH" || row.priority === "URGENT") {
-        overdueCandidates.push(enriched);
-      }
-    }
+    const state = getTicketSlaState(withOverdueFields(row));
+    if (state === "BREACHED") slaBreached += 1;
+    else if (state === "AT_RISK") slaAtRisk += 1;
   }
-  overdueCandidates.sort((a, b) => {
-    const aStart = (
-      a.forConfirmationAt ??
-      a.lastActivityAt ??
-      a.boardLaneEnteredAt ??
-      a.updatedAt
-    ).getTime();
-    const bStart = (
-      b.forConfirmationAt ??
-      b.lastActivityAt ??
-      b.boardLaneEnteredAt ??
-      b.updatedAt
-    ).getTime();
-    return aStart - bStart;
-  });
-  const overdueTickets = overdueCandidates.slice(0, 6);
 
   const avgResponseMinutes =
     firstResponses.length === 0
@@ -607,11 +594,7 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
         );
 
   const resolutionRate = totalTickets === 0 ? 0 : (resolvedClosed / totalTickets) * 100;
-  const pendingApprovals =
-    pendingTravelApprovals.length +
-    pendingTravelConfirmations.length +
-    taskVerificationActions.length +
-    (isAdminView ? accountRequestsPending : 0);
+  const pendingApprovals = needsActionItems.length;
 
   let projectsAtRisk = 0;
   if (await isSystemModuleEnabled("projects")) {
@@ -620,38 +603,6 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
     const today = todayLocalYmd();
     projectsAtRisk = projects.filter((project) => isProjectAtRisk(project, today)).length;
   }
-
-  const travelActions: DashboardActionItem[] = [
-    ...pendingTravelApprovals.map((row) => ({
-      id: `travel-approval-${row.id}`,
-      kind: "travel_order" as const,
-      title: row.orderRequest?.trim() || "Work plan approval",
-      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
-      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
-      status: "Awaiting approval",
-      badge: "T.O.",
-      updatedAt: row.updatedAt?.toISOString?.() ?? now.toISOString(),
-    })),
-    ...pendingTravelConfirmations.map((row) => ({
-      id: `travel-confirm-${row.id}`,
-      kind: "travel_order" as const,
-      title: row.orderRequest?.trim() || "Work plan confirmation",
-      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
-      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
-      status: "Awaiting confirmation",
-      badge: "T.O.",
-      updatedAt: row.updatedAt?.toISOString?.() ?? now.toISOString(),
-    })),
-  ];
-
-  const ticketActions = pipelineTickets.map(ticketToActionItem);
-  const assignedPreview = isPersonnel
-    ? ticketActions.filter((row) => pipelineTickets.find((t) => t.id === row.id)?.assignedAgentId === personnelAgentId)
-    : ticketActions.slice(0, 5);
-
-  const needsAction = [...taskVerificationActions, ...travelActions, ...ticketActions]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 10);
 
   const scopeLabel = isPersonnel
     ? departmentScopeLabel
@@ -682,17 +633,6 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
       avgResponseMinutes,
       resolutionRate,
     },
-    needsAction,
-    assignedPreview: assignedPreview.slice(0, 6),
-    overdueItems: isPersonnel ? tasksAssignedToMe : overdueTickets.map(ticketToActionItem),
-    recentActivity: recentActivities.map((row) => ({
-      id: row.id,
-      ticketNumber: row.ticket.ticketNumber,
-      title: row.ticket.title,
-      summary: row.summary,
-      createdAt: row.createdAt.toISOString(),
-      href: `/agent/tickets/${row.ticket.id}`,
-    })),
   };
 }
 

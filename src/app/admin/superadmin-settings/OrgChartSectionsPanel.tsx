@@ -43,10 +43,15 @@ export type OrgChartSectionRow = {
   companyTeamId: string | null;
   companyName: string | null;
   headNodeId: string | null;
+  /** Chart label only. Not the task-verification head. */
+  displayLeadNodeId?: string | null;
+  displayLeadName?: string | null;
   headName: string | null;
   headRole: string | null;
   headCompanyName: string | null;
   reportsToNodeId?: string | null;
+  /** Workforce chart parent person (merged id). Display only; exclusive with parentId. */
+  reportsToUserId?: string | null;
   reportsToName?: string | null;
   reportsToRole?: string | null;
   reportsToCompanyName?: string | null;
@@ -483,6 +488,16 @@ export function OrgChartSectionsPanel({
       onError("Choose the company this team belongs to.");
       return;
     }
+    if (editId && !teamActive) {
+      const current = sections.find((section) => section.id === editId);
+      const memberCount = current?.memberCount ?? 0;
+      if (memberCount > 0) {
+        onError(
+          `This team still has ${memberCount} member${memberCount === 1 ? "" : "s"}. Move them to another team before archiving.`,
+        );
+        return;
+      }
+    }
     setBusy(true);
     onError(null);
     onMessage(null);
@@ -616,7 +631,7 @@ export function OrgChartSectionsPanel({
         error?: string;
       };
       if (!res.ok) {
-        throw new Error(body.error ?? "Could not update section head.");
+        throw new Error(body.error ?? "Could not update team lead.");
       }
       await reloadSections();
       const section = sectionById.get(sectionId);
@@ -627,13 +642,13 @@ export function OrgChartSectionsPanel({
           nodesBySection.get(sectionId)?.find((n) => n.id === headNodeId)?.personName ??
           "Member";
         onMessage(
-          `Set ${personName} as head of “${section?.name ?? body.name}”. Portal roles are unchanged — assign them in Settings → User Management.`,
+          `Set ${personName} as team lead of “${section?.name ?? body.name}”. Portal roles are unchanged — assign them in Settings → User Management.`,
         );
       } else {
-        onMessage(`Cleared head for “${section?.name ?? body.name}”.`);
+        onMessage(`Cleared team lead for “${section?.name ?? body.name}”.`);
       }
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Could not update section head.");
+      onError(e instanceof Error ? e.message : "Could not update team lead.");
     } finally {
       setBusy(false);
     }
@@ -980,7 +995,7 @@ export function OrgChartSectionsPanel({
             <label className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-400">
                 <Crown className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                {section.parentId ? "Sub-team head" : "Team head"}
+                Display lead
               </span>
               <select
                 disabled={busy}
@@ -989,14 +1004,10 @@ export function OrgChartSectionsPanel({
                   const next = e.target.value;
                   void setSectionHead(section.id, next || null);
                 }}
-                title={
-                  section.parentId
-                    ? "Sub-team head (org structure only). Portal roles are set in Settings → User Management."
-                    : "Team head (org structure only). Portal roles are set in Settings → User Management."
-                }
+                title="Display lead only. Approvers are set on each request or work plan."
                 className="h-8 min-w-[12rem] flex-1 rounded-lg border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-orange-500/60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               >
-                <option value="">— No head —</option>
+                <option value="">— No lead —</option>
                 {members.map((n) => (
                   <option key={`head-${section.id}-${n.id}`} value={n.id}>
                     {n.personName}
@@ -1007,6 +1018,10 @@ export function OrgChartSectionsPanel({
                 ))}
               </select>
             </label>
+            <p className="text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
+              Display lead is shown on the chart only. It does not decide who can approve
+              requests or work plans — those approvers are set on each document.
+            </p>
             <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/70 p-2 dark:border-zinc-700 dark:bg-zinc-950/40">
               <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
                 Custom section roles
@@ -1126,7 +1141,7 @@ export function OrgChartSectionsPanel({
                     {n.personName}
                     {isHead ? (
                       <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                        Head
+                        Lead
                       </span>
                     ) : null}
                     {assignedRoleLabel ? (
@@ -1466,7 +1481,7 @@ export function OrgChartSectionsPanel({
                 .join(" · ")}
             >
               <Crown className="h-3 w-3 shrink-0" aria-hidden />
-              <span className="truncate">Head: {section.headName}</span>
+              <span className="truncate">Lead: {section.headName}</span>
             </span>
           ) : null}
           {section.reportsToName ? (
@@ -1657,16 +1672,10 @@ export function OrgChartSectionsPanel({
               ? "Browse your team and sub-team members. Portal roles are managed in Settings → User Management."
               : (
                 <>
-                  Drag the <span className="font-medium">grip</span> to rearrange at the same
-                  level (use the gaps above/below), or drop onto another department — including
-                  another major department — to nest it. Use{" "}
-                  <span className="font-medium">Nest under…</span>,{" "}
-                  <span className="font-medium">Move up</span>, or{" "}
-                  <span className="font-medium">Make main</span> to change nesting. Add people from{" "}
-                  <span className="font-medium">Add or remove member</span> (choose a team), or use{" "}
-                  <span className="font-medium">Add selected</span> for chart members. Pick a head and
-                  optional custom roles after members are in place. SuperAdmin can elevate Personnel /
-                  Admin / HighAdmin on each member.
+                  Create, rename, nest, and archive teams in the current company. Assign people
+                  from the company roster and set a display lead. Archive and delete are blocked
+                  while the team still has members — move them first. Approvers are not configured
+                  here.
                 </>
               )}
           </p>
@@ -1746,7 +1755,9 @@ export function OrgChartSectionsPanel({
                   checked={teamActive}
                   onChange={(e) => setTeamActive(e.target.checked)}
                 />
-                Active (unchecked = archived: hidden from team pickers, history kept)
+                Active. Uncheck to archive. Archiving is blocked while this team still has
+                members — move them first. Delete is also blocked while this team or a nested
+                team still has members.
               </label>
             ) : null}
             <label className="block sm:col-span-2">

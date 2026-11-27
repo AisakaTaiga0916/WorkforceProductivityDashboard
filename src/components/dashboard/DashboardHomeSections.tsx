@@ -57,6 +57,71 @@ export function DashboardSummaryCards({
   );
 }
 
+export type DashboardActionRowItem = {
+  id: string;
+  title: string;
+  subtitle?: string;
+  href: string;
+  status?: string;
+  badge?: string;
+  slaState?: "ON_TRACK" | "AT_RISK" | "BREACHED";
+  priority?: string;
+  /** ISO time shown at the row's end. */
+  at?: string;
+  isNew?: boolean;
+};
+
+export function DashboardActionRow({ item }: { item: DashboardActionRowItem }) {
+  return (
+    <Link
+      href={item.href}
+      className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 transition hover:border-orange-400/50 hover:bg-orange-50/50 dark:border-zinc-700 dark:bg-zinc-950/60 dark:hover:border-orange-500/40 dark:hover:bg-orange-950/20"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-1.5">
+          {item.isNew ? (
+            <span className="size-2 shrink-0 rounded-full bg-orange-500" title="New since you last looked" />
+          ) : null}
+          <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{item.title}</span>
+          {item.badge ? (
+            <span className="rounded-full border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
+              {item.badge}
+            </span>
+          ) : null}
+          {item.status ? (
+            <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide", statusTagClass(item.status))}>
+              {item.status}
+            </span>
+          ) : null}
+          {item.slaState === "BREACHED" ? (
+            <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+              Overdue
+            </span>
+          ) : item.slaState === "AT_RISK" ? (
+            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              SLA risk
+            </span>
+          ) : null}
+        </span>
+        {item.subtitle ? (
+          <span className="mt-0.5 block truncate text-xs text-zinc-600 dark:text-zinc-400">{item.subtitle}</span>
+        ) : null}
+        {item.priority || item.at ? (
+          <span className="mt-1 flex flex-wrap gap-2 text-[11px] text-zinc-500">
+            {item.priority ? <span>{item.priority}</span> : null}
+            {item.at ? (
+              <time dateTime={item.at} suppressHydrationWarning>
+                {new Date(item.at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+              </time>
+            ) : null}
+          </span>
+        ) : null}
+      </span>
+      <ArrowRight className="mt-1 size-4 shrink-0 text-zinc-400" aria-hidden />
+    </Link>
+  );
+}
+
 export function DashboardActionList({
   id,
   title,
@@ -67,16 +132,7 @@ export function DashboardActionList({
   id?: string;
   title: string;
   emptyMessage: string;
-  items: Array<{
-    id: string;
-    title: string;
-    subtitle?: string;
-    href: string;
-    status?: string;
-    badge?: string;
-    slaState?: "ON_TRACK" | "AT_RISK" | "BREACHED";
-    priority?: string;
-  }>;
+  items: DashboardActionRowItem[];
   viewAllHref?: string;
 }) {
   return (
@@ -96,51 +152,7 @@ export function DashboardActionList({
         {items.length === 0 ? (
           <p className="text-sm text-zinc-600 dark:text-zinc-500">{emptyMessage}</p>
         ) : (
-          items.map((item) => (
-            <Link
-              key={item.id}
-              href={item.href}
-              className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 transition hover:border-orange-400/50 hover:bg-orange-50/50 dark:border-zinc-700 dark:bg-zinc-950/60 dark:hover:border-orange-500/40 dark:hover:bg-orange-950/20"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    {item.title}
-                  </span>
-                  {item.badge ? (
-                    <span className="rounded-full border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                  {item.status ? (
-                    <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide", statusTagClass(item.status))}>
-                      {item.status}
-                    </span>
-                  ) : null}
-                  {item.slaState === "BREACHED" ? (
-                    <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
-                      Overdue
-                    </span>
-                  ) : item.slaState === "AT_RISK" ? (
-                    <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                      SLA risk
-                    </span>
-                  ) : null}
-                </span>
-                {item.subtitle ? (
-                  <span className="mt-0.5 block truncate text-xs text-zinc-600 dark:text-zinc-400">
-                    {item.subtitle}
-                  </span>
-                ) : null}
-                {item.priority ? (
-                  <span className="mt-1 flex flex-wrap gap-2 text-[11px] text-zinc-500">
-                    <span>{item.priority}</span>
-                  </span>
-                ) : null}
-              </span>
-              <ArrowRight className="mt-1 size-4 shrink-0 text-zinc-400" aria-hidden />
-            </Link>
-          ))
+          items.map((item) => <DashboardActionRow key={item.id} item={item} />)
         )}
       </div>
     </article>

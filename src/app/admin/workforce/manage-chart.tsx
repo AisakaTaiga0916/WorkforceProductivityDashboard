@@ -1,0 +1,1507 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Plus, Search, UserMinus, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { cn } from "@/lib/cn";
+import type { PersonnelRosterRow } from "@/lib/personnel-accounts-data";
+import type { OrgChartSectionRow } from "../superadmin-settings/OrgChartSectionsPanel";
+import type { OrgChartNodeRow } from "../superadmin-settings/OrgChartWorkspace";
+import type { OrgChartLabelRow } from "@/modules/hierarchy/org-chart-label";
+import type { OrgChartPersonParentRow } from "@/modules/hierarchy/org-chart-person-parent";
+
+type CompanyOption = { id: string; name: string };
+
+type Props = {
+  sections: OrgChartSectionRow[];
+  nodes: OrgChartNodeRow[];
+  roster: PersonnelRosterRow[];
+  companyOptions: CompanyOption[];
+  labels: OrgChartLabelRow[];
+  personParents: OrgChartPersonParentRow[];
+  onSectionsChange: (sections: OrgChartSectionRow[]) => void;
+  onNodesChange: (nodes: OrgChartNodeRow[]) => void;
+  onLabelsChange: (labels: OrgChartLabelRow[]) => void;
+  onPersonParentsChange: (links: OrgChartPersonParentRow[]) => void;
+  onMessage: (message: string | null) => void;
+  onError: (message: string | null) => void;
+};
+
+const LIST_CAP = 80;
+const REMOVE_PREVIEW_COUNT = 5;
+
+function personInCompany(person: PersonnelRosterRow, companyId: string) {
+  if (person.companyIds.includes(companyId)) return true;
+  return person.teamId === companyId;
+}
+
+/** Reports-to people: stored membership in the company (matches the server check). */
+function reportsToCandidates(roster: PersonnelRosterRow[], companyId: string) {
+  return roster
+    .filter((person) => (person.membershipCompanyIds ?? []).includes(companyId))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Parent picker value: "" (none), "team:<id>", or "person:<mergedSourceUserId>". */
+function encodeParent(team: Pick<OrgChartSectionRow, "parentId" | "reportsToUserId">) {
+  if (team.reportsToUserId) return `person:${team.reportsToUserId}`;
+  if (team.parentId) return `team:${team.parentId}`;
+  return "";
+}
+
+function decodeParent(value: string): { parentId: string | null; reportsToUserId: string | null } {
+  if (value.startsWith("team:")) return { parentId: value.slice(5), reportsToUserId: null };
+  if (value.startsWith("person:")) return { parentId: null, reportsToUserId: value.slice(7) };
+  return { parentId: null, reportsToUserId: null };
+}
+
+function descendantIds(
+  rootId: string,
+  childrenByParent: Map<string, OrgChartSectionRow[]>,
+) {
+  const out = new Set<string>();
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  while (stack.length > 0) {
+    const next = stack.pop()!;
+    if (out.has(next.id)) continue;
+    out.add(next.id);
+    stack.push(...(childrenByParent.get(next.id) ?? []));
+  }
+  return out;
+}
+
+async function errorFrom(res: Response, fallback: string) {
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+  return typeof body.error === "string" ? body.error : fallback;
+}
+
+export function ManageChart({
+  sections,
+  nodes,
+  roster,
+  companyOptions,
+  labels,
+  onSectionsChange,
+  onNodesChange,
+  onLabelsChange,
+  personParents,
+  onPersonParentsChange,
+  onMessage,
+  onError,
+}: Props) {
+  const companyIds = useMemo(
+    () => new Set(companyOptions.map((company) => company.id)),
+    [companyOptions],
+  );
+  const teams = useMemo(
+    () =>
+      sections
+        .filter((section) => section.companyTeamId && companyIds.has(section.companyTeamId))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    [sections, companyIds],
+  );
+  const teamIds = useMemo(() => new Set(teams.map((team) => team.id)), [teams]);
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, OrgChartSectionRow[]>();
+    for (const team of teams) {
+      if (!team.parentId || !teamIds.has(team.parentId)) continue;
+      const list = map.get(team.parentId) ?? [];
+      list.push(team);
+      map.set(team.parentId, list);
+    }
+    return map;
+  }, [teams, teamIds]);
+  const roots = useMemo(
+    () => teams.filter((team) => !team.parentId || !teamIds.has(team.parentId)),
+    [teams, teamIds],
+  );
+
+  const nodesByTeam = useMemo(() => {
+    const map = new Map<string, OrgChartNodeRow[]>();
+    for (const node of nodes) {
+      const seen = new Set<string>();
+      for (const membership of node.sectionMemberships ?? []) {
+        if (!teamIds.has(membership.sectionId) || seen.has(membership.sectionId)) continue;
+        seen.add(membership.sectionId);
+        const list = map.get(membership.sectionId) ?? [];
+        list.push(node);
+        map.set(membership.sectionId, list);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.personName.localeCompare(b.personName));
+    }
+    return map;
+  }, [nodes, teamIds]);
+
+  const assignedInScope = useMemo(() => {
+    const ids = new Set<string>();
+    for (const node of nodes) {
+      const onTeam = (node.sectionMemberships ?? []).some((membership) =>
+        teamIds.has(membership.sectionId),
+      );
+      if (onTeam) ids.add(node.mergedSourceUserId);
+    }
+    return ids;
+  }, [nodes, teamIds]);
+
+  const personNameById = useMemo(
+    () => new Map(roster.map((person) => [person.mergedSourceUserId, person.name])),
+    [roster],
+  );
+
+  const chainCompanyId = companyOptions[0]?.id ?? "";
+  const chainCandidates = useMemo(
+    () => reportsToCandidates(roster, chainCompanyId),
+    [roster, chainCompanyId],
+  );
+  /** People on this company's leader chain: linked people and team reports-to people. */
+  const chainPeople = useMemo(() => {
+    const ids = new Set<string>();
+    for (const link of personParents) {
+      ids.add(link.mergedSourceUserId);
+      ids.add(link.parentMergedSourceUserId);
+    }
+    for (const team of teams) if (team.reportsToUserId) ids.add(team.reportsToUserId);
+    return [...ids]
+      .map((id) => ({ id, name: personNameById.get(id) ?? "Unknown person" }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [personParents, teams, personNameById]);
+  const parentOfPerson = useMemo(
+    () => new Map(personParents.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    [personParents],
+  );
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const [creatingLabel, setCreatingLabel] = useState(false);
+  /** People section: a merged id, "" while choosing a new person, null when closed. */
+  const [chainPersonId, setChainPersonId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [unassignedQuery, setUnassignedQuery] = useState("");
+  const [removeTarget, setRemoveTarget] = useState<{
+    team: OrgChartSectionRow;
+    members: OrgChartNodeRow[];
+  } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  const selected = teams.find((team) => team.id === selectedId) ?? null;
+  const selectedLabel = labels.find((label) => label.id === labelId) ?? null;
+
+  async function reload() {
+    const [sectionsRes, nodesRes, labelsRes, chainRes] = await Promise.all([
+      fetch("/api/admin/org-chart-sections", { cache: "no-store" }),
+      fetch("/api/admin/org-chart", { cache: "no-store" }),
+      fetch("/api/admin/org-chart-labels", { cache: "no-store" }),
+      fetch("/api/admin/org-chart-person-parents", { cache: "no-store" }),
+    ]);
+    if (!sectionsRes.ok || !nodesRes.ok || !labelsRes.ok || !chainRes.ok) {
+      throw new Error("Could not refresh the chart.");
+    }
+    onSectionsChange((await sectionsRes.json()) as OrgChartSectionRow[]);
+    onNodesChange((await nodesRes.json()) as OrgChartNodeRow[]);
+    onLabelsChange((await labelsRes.json()) as OrgChartLabelRow[]);
+    onPersonParentsChange((await chainRes.json()) as OrgChartPersonParentRow[]);
+  }
+
+  async function savePersonParent(child: string, parent: string | null) {
+    await run(async () => {
+      const res = await fetch("/api/admin/org-chart-person-parents", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companyId: chainCompanyId,
+          mergedSourceUserId: child,
+          parentMergedSourceUserId: parent,
+        }),
+      });
+      if (!res.ok) throw new Error(await errorFrom(res, "Could not save who this person reports to."));
+      onPersonParentsChange((await res.json()) as OrgChartPersonParentRow[]);
+      setChainPersonId(child);
+      const childName = personNameById.get(child) ?? "This person";
+      onMessage(
+        parent
+          ? `${childName} now reports to ${personNameById.get(parent) ?? "the selected person"}.`
+          : `${childName} no longer reports to anyone on this chart.`,
+      );
+    });
+  }
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    onError(null);
+    onMessage(null);
+    try {
+      await action();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Request failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addPerson(person: PersonnelRosterRow, team: OrgChartSectionRow) {
+    await run(async () => {
+      const res = await fetch("/api/admin/org-chart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mergedSourceUserId: person.mergedSourceUserId,
+          sectionId: team.id,
+        }),
+      });
+      if (!res.ok) throw new Error(await errorFrom(res, "Could not add that person."));
+      await reload();
+      onMessage(`Added ${person.name} to ${team.name}.`);
+    });
+  }
+
+  function requestRemoveTeam(team: OrgChartSectionRow) {
+    const childCount = sections.filter((section) => section.parentId === team.id).length;
+    if (childCount > 0) {
+      onMessage(null);
+      onError(
+        `“${team.name}” has ${childCount} child team${childCount === 1 ? "" : "s"}. Re-parent or remove them before removing this team.`,
+      );
+      return;
+    }
+    onError(null);
+    setRemoveError(null);
+    setRemoveTarget({ team, members: nodesByTeam.get(team.id) ?? [] });
+  }
+
+  async function confirmRemoveTeam() {
+    if (!removeTarget) return;
+    const { team } = removeTarget;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const res = await fetch(`/api/admin/org-chart-sections?id=${encodeURIComponent(team.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(await errorFrom(res, "Could not remove the team."));
+      const body = (await res.json()) as { teamName?: string; movedCount?: number };
+      const name = body.teamName ?? team.name;
+      const moved = body.movedCount ?? 0;
+      const parentInScope = team.parentId && teamIds.has(team.parentId) ? team.parentId : null;
+      setRemoveTarget(null);
+      setSelectedId(parentInScope);
+      onMessage(
+        `Removed “${name}”. ${moved} member${moved === 1 ? "" : "s"} moved to Unassigned.`,
+      );
+      try {
+        await reload();
+      } catch (error) {
+        onError(error instanceof Error ? error.message : "Could not refresh the chart.");
+      }
+    } catch (error) {
+      setRemoveError(error instanceof Error ? error.message : "Could not remove the team.");
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  async function removeMember(team: OrgChartSectionRow, node: OrgChartNodeRow) {
+    const ok = window.confirm(`Remove ${node.personName} from ${team.name}?`);
+    if (!ok) return;
+    await run(async () => {
+      const res = await fetch("/api/admin/org-chart-sections", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: team.id, nodeIds: [node.id], remove: true }),
+      });
+      if (!res.ok) throw new Error(await errorFrom(res, "Could not remove that member."));
+      await reload();
+      onMessage(`Removed ${node.personName} from ${team.name}.`);
+    });
+  }
+
+  function clearSelection() {
+    setCreating(false);
+    setCreatingLabel(false);
+    setSelectedId(null);
+    setLabelId(null);
+    setChainPersonId(null);
+    onError(null);
+  }
+
+  function startCreate() {
+    clearSelection();
+    setCreating(true);
+    onMessage(null);
+  }
+
+  function startCreateLabel() {
+    clearSelection();
+    setCreatingLabel(true);
+    onMessage(null);
+  }
+
+  function selectTeam(id: string) {
+    clearSelection();
+    setSelectedId(id);
+  }
+
+  function selectLabel(id: string) {
+    clearSelection();
+    setLabelId(id);
+  }
+
+  function selectChainPerson(id: string) {
+    clearSelection();
+    setChainPersonId(id);
+  }
+
+  const unassigned = useMemo(() => {
+    const query = unassignedQuery.trim().toLowerCase();
+    return roster.filter((person) => {
+      const inScope = companyOptions.some((company) => personInCompany(person, company.id));
+      if (!inScope || assignedInScope.has(person.mergedSourceUserId)) return false;
+      if (!query) return true;
+      return (
+        person.name.toLowerCase().includes(query) ||
+        person.email.toLowerCase().includes(query)
+      );
+    });
+  }, [roster, companyOptions, assignedInScope, unassignedQuery]);
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(16rem,2fr)_minmax(0,3fr)]">
+      <aside className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Teams</h2>
+            <Button type="button" size="sm" className="h-8 rounded-lg" disabled={busy} onClick={startCreate}>
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              New team
+            </Button>
+          </div>
+          {roots.length === 0 ? (
+            <p className="mt-3 text-xs text-zinc-500">No teams in this company yet.</p>
+          ) : (
+            <ul className="mt-3 max-h-[min(40vh,22rem)] space-y-0.5 overflow-y-auto">
+              {roots.map((team) => (
+                <TeamBranch
+                  key={team.id}
+                  team={team}
+                  depth={0}
+                  selectedId={selectedId}
+                  childrenByParent={childrenByParent}
+                  personNameById={personNameById}
+                  onSelect={selectTeam}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Unassigned people
+          </h2>
+          <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+            People in this company with no team membership.
+          </p>
+          <label className="mt-2 flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+            <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <input
+              type="search"
+              value={unassignedQuery}
+              onChange={(event) => setUnassignedQuery(event.target.value)}
+              placeholder="Search unassigned…"
+              aria-label="Search unassigned people"
+              className="h-full w-full bg-transparent text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100"
+            />
+          </label>
+          {unassigned.length === 0 ? (
+            <p className="mt-3 text-xs text-zinc-500">Everyone in this company is on a team.</p>
+          ) : (
+            <ul className="mt-2 max-h-64 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800">
+              {unassigned.slice(0, LIST_CAP).map((person) => (
+                <li key={person.mergedSourceUserId} className="flex items-center gap-2 py-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                      {person.name}
+                    </span>
+                    <span className="block truncate text-[11px] text-zinc-500">
+                      {[person.staffRole, person.teamName].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 shrink-0 rounded-lg px-2 text-[11px]"
+                    disabled={busy || !selected}
+                    title={selected ? `Add to ${selected.name}` : "Select a team first"}
+                    onClick={() => {
+                      if (!selected) {
+                        onError("Select a team first.");
+                        return;
+                      }
+                      void addPerson(person, selected);
+                    }}
+                  >
+                    Add
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {unassigned.length > LIST_CAP ? (
+            <p className="mt-2 text-[11px] text-zinc-500">
+              Showing {LIST_CAP} of {unassigned.length}. Search to narrow the list.
+            </p>
+          ) : null}
+        </div>
+
+        <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">People</h2>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 rounded-lg"
+              disabled={busy || chainCandidates.length < 2}
+              onClick={() => selectChainPerson("")}
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              Set reports to
+            </Button>
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+            Leader chain above the teams, e.g. GM reports to COO. Display only.
+          </p>
+          {chainPeople.length === 0 ? (
+            <p className="mt-3 text-xs text-zinc-500">No one on the leader chain yet.</p>
+          ) : (
+            <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto">
+              {chainPeople.map((person) => {
+                const selectedRow = person.id === chainPersonId;
+                const parent = parentOfPerson.get(person.id);
+                return (
+                  <li key={person.id}>
+                    <button
+                      type="button"
+                      aria-pressed={selectedRow}
+                      onClick={() => selectChainPerson(person.id)}
+                      className={cn(
+                        "w-full rounded-lg px-2 py-1.5 text-left text-sm",
+                        selectedRow
+                          ? "bg-orange-500/15 font-semibold text-orange-800 ring-1 ring-orange-500/50 dark:text-orange-100"
+                          : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800",
+                      )}
+                    >
+                      <span className="block truncate">{person.name}</span>
+                      <span className="block truncate text-[11px] font-normal text-zinc-500">
+                        {parent ? `Reports to ${personNameById.get(parent) ?? "someone"}` : "Top of chain"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Labels</h2>
+            <Button type="button" size="sm" className="h-8 rounded-lg" disabled={busy} onClick={startCreateLabel}>
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              New label
+            </Button>
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+            Notes on the chart. They are not teams and do not grant access.
+          </p>
+          {labels.length === 0 ? (
+            <p className="mt-3 text-xs text-zinc-500">No labels yet.</p>
+          ) : (
+            <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto">
+              {labels.map((label) => {
+                const selectedRow = label.id === labelId;
+                return (
+                  <li key={label.id}>
+                    <button
+                      type="button"
+                      aria-pressed={selectedRow}
+                      onClick={() => selectLabel(label.id)}
+                      className={cn(
+                        "w-full rounded-lg px-2 py-1.5 text-left text-sm",
+                        selectedRow
+                          ? "bg-amber-500/15 font-semibold text-amber-900 ring-1 ring-amber-500/50 dark:text-amber-100"
+                          : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800",
+                      )}
+                    >
+                      <span className="block truncate">{label.title}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </aside>
+
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-5">
+        {chainPersonId !== null ? (
+          <PersonChainEditor
+            key={chainPersonId || "new"}
+            personId={chainPersonId || null}
+            candidates={chainCandidates}
+            links={personParents}
+            teams={teams}
+            personNameById={personNameById}
+            busy={busy}
+            onCancel={() => setChainPersonId(null)}
+            onSave={(child, parent) => void savePersonParent(child, parent)}
+          />
+        ) : creatingLabel ? (
+          <LabelForm
+            companyOptions={companyOptions}
+            busy={busy}
+            onCancel={() => setCreatingLabel(false)}
+            onSubmit={(draft) => {
+              void run(async () => {
+                const res = await fetch("/api/admin/org-chart-labels", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(draft),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not create the label."));
+                const created = (await res.json()) as OrgChartLabelRow;
+                await reload();
+                setCreatingLabel(false);
+                setLabelId(created.id);
+                onMessage(`Created label “${created.title}”.`);
+              });
+            }}
+          />
+        ) : creating ? (
+          <CreateTeamForm
+            teams={teams}
+            companyOptions={companyOptions}
+            busy={busy}
+            onCancel={() => setCreating(false)}
+            roster={roster}
+            onCreate={(companyTeamId, name, parent) => {
+              void run(async () => {
+                const res = await fetch("/api/admin/org-chart-sections", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    name,
+                    companyTeamId,
+                    ...decodeParent(parent),
+                  }),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not create the team."));
+                const created = (await res.json()) as OrgChartSectionRow;
+                await reload();
+                setCreating(false);
+                setSelectedId(created.id);
+                onMessage(`Created team “${created.name}”.`);
+              });
+            }}
+          />
+        ) : selected ? (
+          <TeamEditor
+            key={selected.id}
+            team={selected}
+            teams={teams}
+            members={nodesByTeam.get(selected.id) ?? []}
+            roster={roster}
+            busy={busy}
+            childrenByParent={childrenByParent}
+            onSave={async (draft) => {
+              const nameChanged = draft.name !== selected.name;
+              const parentChanged = draft.parent !== encodeParent(selected);
+              const leadChanged = (draft.leadId || null) !== (selected.displayLeadNodeId ?? null);
+              if (!nameChanged && !parentChanged && !leadChanged) return;
+              await run(async () => {
+                if (nameChanged || parentChanged) {
+                  const res = await fetch("/api/admin/org-chart-sections", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      id: selected.id,
+                      ...(nameChanged ? { name: draft.name } : {}),
+                      ...(parentChanged ? decodeParent(draft.parent) : {}),
+                    }),
+                  });
+                  if (!res.ok) throw new Error(await errorFrom(res, "Could not save the team."));
+                }
+                if (leadChanged) {
+                  const res = await fetch("/api/admin/org-chart-sections", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      id: selected.id,
+                      displayLeadNodeId: draft.leadId || null,
+                    }),
+                  });
+                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set the display lead."));
+                }
+                await reload();
+                onMessage(`Saved “${draft.name}”.`);
+              });
+            }}
+            onArchive={async () => {
+              const members = nodesByTeam.get(selected.id) ?? [];
+              if (members.length > 0) {
+                onMessage(null);
+                onError(
+                  `Archive is for empty teams. Use Remove team to move ${members.length} member${members.length === 1 ? "" : "s"} to Unassigned.`,
+                );
+                return;
+              }
+              const ok = window.confirm(
+                `Archive “${selected.name}”? It stays on record and drops out of active team lists.`,
+              );
+              if (!ok) return;
+              await run(async () => {
+                const res = await fetch("/api/admin/org-chart-sections", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: selected.id, isActive: false }),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not archive the team."));
+                await reload();
+                onMessage(`Archived “${selected.name}”.`);
+              });
+            }}
+            onRestore={() => {
+              void run(async () => {
+                const res = await fetch("/api/admin/org-chart-sections", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: selected.id, isActive: true }),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not restore the team."));
+                await reload();
+                onMessage(`Restored “${selected.name}”.`);
+              });
+            }}
+            onRemoveTeam={() => requestRemoveTeam(selected)}
+            onAddPerson={(person) => addPerson(person, selected)}
+            onRemoveMember={(node) => removeMember(selected, node)}
+          />
+        ) : selectedLabel ? (
+          <LabelForm
+            key={selectedLabel.id}
+            label={selectedLabel}
+            companyOptions={companyOptions}
+            busy={busy}
+            onCancel={() => setLabelId(null)}
+            onSubmit={(draft) => {
+              void run(async () => {
+                const res = await fetch("/api/admin/org-chart-labels", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: selectedLabel.id, ...draft }),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not save the label."));
+                await reload();
+                onMessage(`Saved label “${draft.title}”.`);
+              });
+            }}
+            onDelete={() => {
+              const ok = window.confirm(`Delete label “${selectedLabel.title}”? It will leave the chart.`);
+              if (!ok) return;
+              void run(async () => {
+                const res = await fetch(
+                  `/api/admin/org-chart-labels?id=${encodeURIComponent(selectedLabel.id)}`,
+                  { method: "DELETE" },
+                );
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not delete the label."));
+                setLabelId(null);
+                await reload();
+                onMessage(`Deleted label “${selectedLabel.title}”.`);
+              });
+            }}
+          />
+        ) : (
+          <div className="flex min-h-64 flex-col items-start justify-center gap-3">
+            <Users className="h-5 w-5 text-orange-600 dark:text-orange-400" />
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              {teams.length === 0
+                ? "Create the first team for this company."
+                : "Select a team, a person, a label, or create one."}
+            </p>
+            <Button type="button" className="rounded-lg" onClick={startCreate}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              {teams.length === 0 ? "Create first team" : "New team"}
+            </Button>
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={removeTarget != null}
+        title="Remove team"
+        confirmLabel="Remove team"
+        busy={removing}
+        error={removeError}
+        onCancel={() => {
+          setRemoveTarget(null);
+          setRemoveError(null);
+        }}
+        onConfirm={() => void confirmRemoveTeam()}
+        description={
+          removeTarget ? (
+            <>
+              Remove <strong className="font-semibold text-zinc-900 dark:text-zinc-50">{removeTarget.team.name}</strong>
+              ?{" "}
+              {removeTarget.members.length === 0
+                ? "It has no members. The team leaves the chart."
+                : `${removeTarget.members.length} member${removeTarget.members.length === 1 ? "" : "s"} will move to Unassigned and stay in the company.`}{" "}
+              Approvers on existing requests and work plans are unchanged.
+            </>
+          ) : null
+        }
+      >
+        {removeTarget && removeTarget.members.length > 0 ? (
+          <ul className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-200">
+            {removeTarget.members.slice(0, REMOVE_PREVIEW_COUNT).map((member) => (
+              <li key={member.id} className="truncate py-0.5">
+                {member.personName}
+              </li>
+            ))}
+            {removeTarget.members.length > REMOVE_PREVIEW_COUNT ? (
+              <li className="py-0.5 text-xs text-zinc-500">
+                +{removeTarget.members.length - REMOVE_PREVIEW_COUNT} more
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function TeamBranch({
+  team,
+  depth,
+  selectedId,
+  childrenByParent,
+  personNameById,
+  onSelect,
+}: {
+  team: OrgChartSectionRow;
+  depth: number;
+  selectedId: string | null;
+  childrenByParent: Map<string, OrgChartSectionRow[]>;
+  personNameById: Map<string, string>;
+  onSelect: (id: string) => void;
+}) {
+  const selected = team.id === selectedId;
+  const children = childrenByParent.get(team.id) ?? [];
+  const reportsTo = team.reportsToUserId ? personNameById.get(team.reportsToUserId) ?? "a person" : null;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(team.id)}
+        aria-pressed={selected}
+        style={{ paddingLeft: 8 + depth * 14 }}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition",
+          selected
+            ? "bg-orange-500/15 font-semibold text-orange-800 ring-1 ring-orange-500/50 dark:text-orange-100"
+            : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800",
+        )}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{team.name}</span>
+          {reportsTo ? (
+            <span className="block truncate text-[11px] font-normal text-zinc-500">Reports to {reportsTo}</span>
+          ) : null}
+        </span>
+        {team.isActive === false ? (
+          <span className="shrink-0 rounded-full bg-zinc-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
+            Archived
+          </span>
+        ) : null}
+      </button>
+      {children.length > 0 ? (
+        <ul>
+          {children.map((child) => (
+            <TeamBranch
+              key={child.id}
+              team={child}
+              depth={depth + 1}
+              selectedId={selectedId}
+              childrenByParent={childrenByParent}
+              personNameById={personNameById}
+              onSelect={onSelect}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function parentChoices(
+  team: OrgChartSectionRow | null,
+  companyId: string,
+  teams: OrgChartSectionRow[],
+  childrenByParent: Map<string, OrgChartSectionRow[]>,
+) {
+  const blocked = team ? descendantIds(team.id, childrenByParent) : new Set<string>();
+  if (team) blocked.add(team.id);
+  return teams.filter(
+    (candidate) =>
+      candidate.companyTeamId === companyId &&
+      candidate.isActive !== false &&
+      !blocked.has(candidate.id),
+  );
+}
+
+function ParentField({
+  value,
+  onChange,
+  teams,
+  people,
+  extra,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  teams: OrgChartSectionRow[];
+  people: PersonnelRosterRow[];
+  /** Keeps a current parent that is no longer offered, so Save does not clear it. */
+  extra?: { value: string; label: string } | null;
+}) {
+  return (
+    <Field
+      label="Parent"
+      hint="A team or a person in this company. People must have access to this company to appear on its org chart."
+    >
+      <select value={value} onChange={(event) => onChange(event.target.value)} className={fieldClass}>
+        <option value="">None (top level)</option>
+        {extra ? <option value={extra.value}>{extra.label}</option> : null}
+        {teams.length > 0 ? (
+          <optgroup label="Teams">
+            {teams.map((team) => (
+              <option key={team.id} value={`team:${team.id}`}>
+                {team.name}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        {people.length > 0 ? (
+          <optgroup label="People (reports to)">
+            {people.map((person) => (
+              <option key={person.mergedSourceUserId} value={`person:${person.mergedSourceUserId}`}>
+                {person.name}
+                {person.staffRole ? ` · ${person.staffRole}` : ""}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+      </select>
+    </Field>
+  );
+}
+
+function CreateTeamForm({
+  teams,
+  companyOptions,
+  roster,
+  busy,
+  onCancel,
+  onCreate,
+}: {
+  teams: OrgChartSectionRow[];
+  companyOptions: CompanyOption[];
+  roster: PersonnelRosterRow[];
+  busy: boolean;
+  onCancel: () => void;
+  onCreate: (companyTeamId: string, name: string, parent: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [companyId, setCompanyId] = useState(companyOptions[0]?.id ?? "");
+  const [parentId, setParentId] = useState("");
+  const parents = parentChoices(null, companyId, teams, new Map());
+  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const trimmed = name.trim();
+        if (!trimmed || !companyId) return;
+        onCreate(companyId, trimmed, parentId);
+      }}
+    >
+      <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">New team</h2>
+      <Field label="Name">
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          required
+          maxLength={120}
+          className={fieldClass}
+          placeholder="e.g. Operations"
+        />
+      </Field>
+      {companyOptions.length > 1 ? (
+        <Field label="Company">
+          <select
+            value={companyId}
+            onChange={(event) => {
+              setCompanyId(event.target.value);
+              setParentId("");
+            }}
+            className={fieldClass}
+          >
+            {companyOptions.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+      <ParentField value={parentId} onChange={setParentId} teams={parents} people={people} />
+      <div className="flex gap-2">
+        <Button type="submit" className="rounded-lg" disabled={busy || !name.trim() || !companyId}>
+          Create team
+        </Button>
+        <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function TeamEditor({
+  team,
+  teams,
+  members,
+  roster,
+  busy,
+  childrenByParent,
+  onSave,
+  onArchive,
+  onRestore,
+  onRemoveTeam,
+  onAddPerson,
+  onRemoveMember,
+}: {
+  team: OrgChartSectionRow;
+  teams: OrgChartSectionRow[];
+  members: OrgChartNodeRow[];
+  roster: PersonnelRosterRow[];
+  busy: boolean;
+  childrenByParent: Map<string, OrgChartSectionRow[]>;
+  onSave: (draft: { name: string; parent: string; leadId: string }) => Promise<void>;
+  onArchive: () => Promise<void>;
+  onRestore: () => void;
+  onRemoveTeam: () => void;
+  onAddPerson: (person: PersonnelRosterRow) => void;
+  onRemoveMember: (node: OrgChartNodeRow) => void;
+}) {
+  const [name, setName] = useState(team.name);
+  const [parent, setParent] = useState(encodeParent(team));
+  const [leadId, setLeadId] = useState(team.displayLeadNodeId ?? "");
+  const [memberQuery, setMemberQuery] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => {
+    if (leadId && !members.some((member) => member.id === leadId)) setLeadId("");
+  }, [members, leadId]);
+  const memberIds = new Set(members.map((member) => member.mergedSourceUserId));
+  const childCount = (childrenByParent.get(team.id) ?? []).length;
+  const companyId = team.companyTeamId ?? "";
+  const parents = parentChoices(team, companyId, teams, childrenByParent);
+  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+  const currentParent = encodeParent(team);
+  const extraParent = (() => {
+    if (team.reportsToUserId && !people.some((p) => p.mergedSourceUserId === team.reportsToUserId)) {
+      const name = roster.find((p) => p.mergedSourceUserId === team.reportsToUserId)?.name;
+      return { value: currentParent, label: `${name ?? "Current person"} (no access to this company)` };
+    }
+    if (!team.reportsToUserId && team.parentId && !parents.some((row) => row.id === team.parentId)) {
+      const name = teams.find((row) => row.id === team.parentId)?.name;
+      return { value: currentParent, label: `${name ?? "Current parent"} (other company)` };
+    }
+    return null;
+  })();
+  const query = memberQuery.trim().toLowerCase();
+  const candidates = roster.filter((person) => {
+    if (!companyId || !personInCompany(person, companyId) || memberIds.has(person.mergedSourceUserId)) {
+      return false;
+    }
+    if (!query) return true;
+    return person.name.toLowerCase().includes(query) || person.email.toLowerCase().includes(query);
+  });
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Team</p>
+        <h2 className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-50">{team.name}</h2>
+      </div>
+      <form
+        className="grid gap-3 sm:grid-cols-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = name.trim();
+          if (!trimmed) return;
+          void onSave({ name: trimmed, parent, leadId });
+        }}
+      >
+        <Field label="Name">
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={120}
+            className={fieldClass}
+          />
+        </Field>
+        <ParentField
+          value={parent}
+          onChange={setParent}
+          teams={parents}
+          people={people}
+          extra={extraParent}
+        />
+        <Field label="Lead" hint="Display only. This does not decide who can approve requests or work plans.">
+          <select value={leadId} onChange={(event) => setLeadId(event.target.value)} className={fieldClass}>
+            <option value="">None</option>
+            {members.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.personName}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="flex items-end">
+          <Button type="submit" className="rounded-lg" disabled={busy || !name.trim()}>
+            Save
+          </Button>
+        </div>
+      </form>
+
+      <div className="rounded-xl border border-zinc-200 px-3 py-3 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 flex-1 text-sm text-zinc-600 dark:text-zinc-300">
+            <span className="font-semibold text-zinc-800 dark:text-zinc-100">Remove</span> deletes the
+            team.{" "}
+            {members.length === 0
+              ? "It has no members."
+              : `${members.length} member${members.length === 1 ? "" : "s"} move to Unassigned and stay in the company.`}
+            {childCount > 0
+              ? ` Re-parent or remove its ${childCount} child team${childCount === 1 ? "" : "s"} first.`
+              : ""}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-lg border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+            disabled={busy}
+            onClick={onRemoveTeam}
+          >
+            Remove team
+          </Button>
+        </div>
+        <div className="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+        {team.isActive === false ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">This team is archived.</p>
+            <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onRestore}>
+              Restore team
+            </Button>
+          </div>
+        ) : members.length > 0 ? (
+          <p className="text-sm text-zinc-600 dark:text-zinc-300">
+            <span className="font-semibold text-zinc-800 dark:text-zinc-100">Archive</span> hides an
+            empty team and keeps its history. This team has members, so use Remove team instead.
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 flex-1 text-sm text-zinc-600 dark:text-zinc-300">
+              <span className="font-semibold text-zinc-800 dark:text-zinc-100">Archive</span> hides this
+              empty team from active lists and keeps its history.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-lg border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+              disabled={busy}
+              onClick={() => void onArchive()}
+            >
+              Archive team
+            </Button>
+          </div>
+        )}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Members
+            <span className="ml-2 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              {members.length}
+            </span>
+          </h3>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 rounded-lg"
+            disabled={busy}
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            Add member
+          </Button>
+        </div>
+        {pickerOpen ? (
+          <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
+            <label className="flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+              <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <input
+                type="search"
+                value={memberQuery}
+                onChange={(event) => setMemberQuery(event.target.value)}
+                placeholder="Search this company…"
+                aria-label="Search people to add"
+                className="h-full w-full bg-transparent outline-none placeholder:text-zinc-500"
+              />
+            </label>
+            {candidates.length === 0 ? (
+              <p className="mt-2 text-xs text-zinc-500">No one else in this company to add.</p>
+            ) : (
+              <ul className="mt-2 max-h-48 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800">
+                {candidates.slice(0, LIST_CAP).map((person) => (
+                  <li key={person.mergedSourceUserId}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onAddPerson(person)}
+                      className="flex w-full items-center justify-between gap-2 py-2 text-left text-sm hover:text-orange-700 disabled:opacity-50 dark:hover:text-orange-300"
+                    >
+                      <span className="min-w-0 truncate">{person.name}</span>
+                      <span className="shrink-0 text-[11px] text-zinc-500">Add</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+        {members.length === 0 ? (
+          <p className="mt-3 text-xs text-zinc-500">No members yet.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800">
+            {members.map((member) => (
+              <li key={member.id} className="flex items-center gap-2 py-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                    {member.personName}
+                    {team.displayLeadNodeId === member.id ? (
+                      <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                        Lead
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="block truncate text-[11px] text-zinc-500">
+                    {[member.personRole, member.companyName].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Remove ${member.personName}`}
+                  onClick={() => onRemoveMember(member)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-300 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                >
+                  <UserMinus className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PersonChainEditor({
+  personId,
+  candidates,
+  links,
+  teams,
+  personNameById,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  /** null while choosing who to set. */
+  personId: string | null;
+  candidates: PersonnelRosterRow[];
+  links: OrgChartPersonParentRow[];
+  teams: OrgChartSectionRow[];
+  personNameById: Map<string, string>;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (child: string, parent: string | null) => void;
+}) {
+  const currentParentOf = useMemo(
+    () => new Map(links.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    [links],
+  );
+  const [child, setChild] = useState(personId ?? "");
+  const [parent, setParent] = useState(personId ? currentParentOf.get(personId) ?? "" : "");
+
+  const below = useMemo(() => {
+    const out = new Set<string>();
+    if (!child) return out;
+    const stack = [child];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      for (const link of links) {
+        if (link.parentMergedSourceUserId === id && !out.has(link.mergedSourceUserId)) {
+          out.add(link.mergedSourceUserId);
+          stack.push(link.mergedSourceUserId);
+        }
+      }
+    }
+    return out;
+  }, [child, links]);
+
+  const parentOptions = candidates.filter(
+    (person) => person.mergedSourceUserId !== child && !below.has(person.mergedSourceUserId),
+  );
+  const currentParent = child ? currentParentOf.get(child) ?? "" : "";
+  const reportsHere = links
+    .filter((link) => link.parentMergedSourceUserId === child)
+    .map((link) => personNameById.get(link.mergedSourceUserId) ?? "Unknown person");
+  const teamsHere = teams.filter((team) => team.reportsToUserId === child).map((team) => team.name);
+  const childName = child ? personNameById.get(child) ?? "Unknown person" : null;
+  const childListed = !child || candidates.some((person) => person.mergedSourceUserId === child);
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!child || parent === currentParent) return;
+        onSave(child, parent || null);
+      }}
+    >
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Person</p>
+        <h2 className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+          {childName ?? "Set who someone reports to"}
+        </h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Display only. This does not decide who approves requests or work plans. Both people must have
+          access to this company to appear on its org chart.
+        </p>
+      </div>
+      {personId ? null : (
+        <Field label="Person">
+          <select
+            value={child}
+            onChange={(event) => {
+              setChild(event.target.value);
+              setParent(currentParentOf.get(event.target.value) ?? "");
+            }}
+            className={fieldClass}
+            required
+          >
+            <option value="" disabled>
+              Choose a person…
+            </option>
+            {candidates.map((person) => (
+              <option key={person.mergedSourceUserId} value={person.mergedSourceUserId}>
+                {person.name}
+                {person.staffRole ? ` · ${person.staffRole}` : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {childListed ? (
+        <Field label="Reports to">
+          <select
+            value={parent}
+            onChange={(event) => setParent(event.target.value)}
+            className={fieldClass}
+            disabled={!child}
+          >
+            <option value="">No one (top of chain)</option>
+            {parentOptions.map((person) => (
+              <option key={person.mergedSourceUserId} value={person.mergedSourceUserId}>
+                {person.name}
+                {person.staffRole ? ` · ${person.staffRole}` : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <p className="rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+          {childName} has no access to this company, so they cannot report to anyone on its chart.
+        </p>
+      )}
+      {child && (reportsHere.length > 0 || teamsHere.length > 0) ? (
+        <div className="rounded-xl border border-zinc-200 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
+          {reportsHere.length > 0 ? <p>People reporting here: {reportsHere.join(", ")}</p> : null}
+          {teamsHere.length > 0 ? <p>Teams reporting here: {teamsHere.join(", ")}</p> : null}
+          <p className="mt-1 text-zinc-500">Change a team&apos;s reports-to from that team&apos;s Parent field.</p>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="submit"
+          className="rounded-lg"
+          disabled={busy || !child || !childListed || parent === currentParent}
+        >
+          Save
+        </Button>
+        <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        {currentParent ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-lg"
+            disabled={busy}
+            onClick={() => onSave(child, null)}
+          >
+            Clear reports-to
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function LabelForm({
+  label,
+  companyOptions,
+  busy,
+  onCancel,
+  onSubmit,
+  onDelete,
+}: {
+  label?: OrgChartLabelRow;
+  companyOptions: CompanyOption[];
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (draft: { companyId: string; title: string; body: string }) => void;
+  onDelete?: () => void;
+}) {
+  const [title, setTitle] = useState(label?.title ?? "");
+  const [body, setBody] = useState(label?.body ?? "");
+  const [companyId, setCompanyId] = useState(label?.companyId ?? companyOptions[0]?.id ?? "");
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const trimmed = title.trim();
+        if (!trimmed || !companyId) return;
+        onSubmit({
+          companyId,
+          title: trimmed,
+          body: body.trim(),
+        });
+      }}
+    >
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Label</p>
+        <h2 className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+          {label ? label.title : "New label"}
+        </h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Shown on View Chart only. A label is not a team and does not decide approvers.
+        </p>
+      </div>
+      <Field label="Title">
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          required
+          maxLength={120}
+          className={fieldClass}
+          placeholder="e.g. Field offices"
+        />
+      </Field>
+      <Field label="Body" hint="Optional subtitle.">
+        <textarea
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+          maxLength={500}
+          rows={3}
+          className={`${fieldClass} h-auto py-2`}
+        />
+      </Field>
+      {label || companyOptions.length <= 1 ? null : (
+        <Field label="Company">
+          <select value={companyId} onChange={(event) => setCompanyId(event.target.value)} className={fieldClass}>
+            {companyOptions.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" className="rounded-lg" disabled={busy || !title.trim() || !companyId}>
+          {label ? "Save label" : "Create label"}
+        </Button>
+        <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        {onDelete ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-lg border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+            disabled={busy}
+            onClick={onDelete}
+          >
+            Delete label
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+const fieldClass =
+  "h-10 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm text-zinc-900 outline-none focus:border-orange-500/70 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block sm:col-span-1">
+      <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+        {label}
+      </span>
+      {children}
+      {hint ? <span className="mt-1 block text-[11px] leading-snug text-zinc-500">{hint}</span> : null}
+    </label>
+  );
+}

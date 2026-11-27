@@ -120,6 +120,7 @@ import {
   resubmitCompletionDbPatch,
 } from "@/modules/tasks/task-completion-verification";
 import {
+  canOverrideTaskVerification,
   canVerifyTaskCompletion,
   listPendingVerificationKpiIdsForOrgChartHead,
   pendingSubKpiItemsForVerification,
@@ -1202,6 +1203,9 @@ export async function PATCH(req: Request) {
       action?: "approve" | "reject" | "resubmit";
       comment?: string;
       subKpiId?: string;
+      /** Super Admin acting without being the verifier / team head; needs overrideReason. */
+      override?: boolean;
+      overrideReason?: string;
     };
     itProjectName?: string | null;
     itProjectPhase?: string | null;
@@ -1635,9 +1639,35 @@ export async function PATCH(req: Request) {
       },
       { subKpiId: subKpiId || null },
     );
+    let overrideReason: string | null = null;
     if (!mayVerify) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      if (body.completionVerification.override !== true) {
+        return NextResponse.json(
+          {
+            error:
+              "You are not assigned to verify this task. The task's verifier or the assignee's team head can verify it.",
+          },
+          { status: 403 },
+        );
+      }
+      if (!canOverrideTaskVerification(session.user.role)) {
+        return NextResponse.json(
+          { error: "Only a Super Admin can override task verification." },
+          { status: 403 },
+        );
+      }
+      overrideReason = String(body.completionVerification.overrideReason ?? "").trim();
+      if (!overrideReason) {
+        return NextResponse.json(
+          { error: "A reason is required to override task verification." },
+          { status: 400 },
+        );
+      }
     }
+    const verifySummary = (summary: string) =>
+      overrideReason ? `${summary} (Super Admin override)` : summary;
+    const verifyDetail = (detail: string) =>
+      overrideReason ? `${detail} Override reason: ${overrideReason}` : detail;
 
     const pendingSubs = pendingSubKpiItemsForVerification(kpiRow);
     const effectiveSubKpiId =
@@ -1694,10 +1724,12 @@ export async function PATCH(req: Request) {
           await logKpiActivity({
             kpiMaintenanceId: id,
             author: auditAuthor,
-            summary: "Task completion verified",
-            detail: `Verified sub-task "${target.title || effectiveSubKpiId}"${
-              nextComplete ? " — task is now Done." : "."
-            }`,
+            summary: verifySummary("Task completion verified"),
+            detail: verifyDetail(
+              `Verified sub-task "${target.title || effectiveSubKpiId}"${
+                nextComplete ? " — task is now Done." : "."
+              }`,
+            ),
           });
         } catch (e) {
           console.error("[kpi-maintenance PATCH] verification approve log failed", e);
@@ -1734,8 +1766,8 @@ export async function PATCH(req: Request) {
         await logKpiActivity({
           kpiMaintenanceId: id,
           author: auditAuthor,
-          summary: "Task completion rejected",
-          detail: `Rejected sub-task "${target.title || effectiveSubKpiId}": ${comment}`,
+          summary: verifySummary("Task completion rejected"),
+          detail: verifyDetail(`Rejected sub-task "${target.title || effectiveSubKpiId}": ${comment}`),
         });
       } catch (e) {
         console.error("[kpi-maintenance PATCH] verification reject log failed", e);
@@ -1766,8 +1798,8 @@ export async function PATCH(req: Request) {
         await logKpiActivity({
           kpiMaintenanceId: id,
           author: auditAuthor,
-          summary: "Task completion verified",
-          detail: "Verifier approved — task is now Done.",
+          summary: verifySummary("Task completion verified"),
+          detail: verifyDetail("Verifier approved — task is now Done."),
         });
       } catch (e) {
         console.error("[kpi-maintenance PATCH] verification approve log failed", e);
@@ -1791,8 +1823,8 @@ export async function PATCH(req: Request) {
       await logKpiActivity({
         kpiMaintenanceId: id,
         author: auditAuthor,
-        summary: "Task completion rejected",
-        detail: comment,
+        summary: verifySummary("Task completion rejected"),
+        detail: verifyDetail(comment),
       });
     } catch (e) {
       console.error("[kpi-maintenance PATCH] verification reject log failed", e);

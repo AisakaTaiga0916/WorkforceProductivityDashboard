@@ -3,7 +3,6 @@
 import { isElevatedPlatformRole } from "@/lib/staff-role";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -19,32 +18,14 @@ import {
   LifeBuoy,
   Loader2,
   Pencil,
-  PlusSquare,
   Ticket,
   UserRound,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { NEW_WORK_PLAN_HREF, workCreateHref } from "@/lib/work-deep-link-params";
-import { COMPANY_CONTEXT_CHANGED_EVENT, CompanySwitcher } from "@/components/CompanySwitcher";
-import { permissionAllows, usePermissions } from "@/modules/platform/rbac/permissions-client";
-
-type SidebarSummary = {
-  open: number;
-  inProgress: number;
-  forConfirmation: number;
-  tasksCurrent: number;
-  tasksDone: number;
-  tasksDelayed: number;
-  onDutyCount: number;
-  onDutyPreview: Array<{ id: string; name: string; companyName: string }>;
-  selfOnDuty: boolean | null;
-  /** When false, Workforce → Activity is hidden — omit On Duty / Status block. */
-  showActivity: boolean;
-  companyDesignation: string | null;
-  departmentDesignation: string | null;
-};
+import { CompanySwitcher } from "@/components/CompanySwitcher";
+import { useSidebarSummary, type SidebarSummary } from "@/lib/sidebar-summary-client";
 
 type ShortcutDef = {
   id: string;
@@ -63,7 +44,10 @@ type Props = {
 
 const MAX_SHORTCUTS = 6;
 
-/** Legacy shortcut ids remapped after catalog changes. */
+/**
+ * Legacy shortcut ids remapped after catalog changes. "create" is gone: the sidebar's
+ * context-aware Create button replaces it, and normalizeIds drops unknown ids.
+ */
 const SHORTCUT_ID_ALIASES: Record<string, string> = {
   metrics: "request-mr",
   reports: "task-mr",
@@ -75,7 +59,6 @@ const SHORTCUT_ID_ALIASES: Record<string, string> = {
 };
 
 const SHORTCUT_CATALOG: ShortcutDef[] = [
-  { id: "create", href: "/tickets/new", label: "Create", icon: PlusSquare },
   { id: "a-board", href: "/admin/manual-assignment", label: "a.board", icon: Kanban, adminOnly: true },
   { id: "c-board", href: "/agent?board=company", label: "Group Board", icon: Building2, adminOnly: true },
   { id: "r-board", href: "/agent?board=ticket", label: "r.board", icon: Ticket },
@@ -94,7 +77,6 @@ const SHORTCUT_CATALOG: ShortcutDef[] = [
 ];
 
 const DEFAULT_ADMIN_IDS = [
-  "create",
   "a-board",
   "c-board",
   "r-board",
@@ -102,7 +84,6 @@ const DEFAULT_ADMIN_IDS = [
   "task-mr",
 ] as const;
 const DEFAULT_PERSONNEL_IDS = [
-  "create",
   "r-board",
   "m-requests",
   "tasks",
@@ -123,6 +104,7 @@ const EMPTY: SidebarSummary = {
   showActivity: true,
   companyDesignation: null,
   departmentDesignation: null,
+  pendingApprovals: 0,
 };
 
 function shortcutsStorageKey(email: string, role: string) {
@@ -135,30 +117,6 @@ function catalogForRole(isAdmin: boolean, isSuperAdmin: boolean): ShortcutDef[] 
     if (item.adminOnly) return isAdmin;
     return true;
   });
-}
-
-/**
- * On a Work tab, Create opens that tab's own create flow (Add Task / Add Project modal,
- * New Work Plan page) instead of
- * a new request. Falls back to the request form where the tab offers no create for this user.
- */
-function contextualCreate(
-  base: ShortcutDef,
-  pathname: string,
-  can: { addTask: boolean; addProject: boolean },
-): ShortcutDef {
-  const onTab = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  if (onTab("/work/tasks") && can.addTask) {
-    return { ...base, href: workCreateHref("/work/tasks"), label: "Add Task" };
-  }
-  if (onTab("/work/projects") && can.addProject) {
-    return { ...base, href: workCreateHref("/work/projects"), label: "Add Project" };
-  }
-  // Any staff member may file a work plan (the create API has no admin-only gate).
-  if (onTab("/work/work-plans")) {
-    return { ...base, href: NEW_WORK_PLAN_HREF, label: "New Work Plan" };
-  }
-  return base;
 }
 
 function defaultIds(isAdmin: boolean): string[] {
@@ -203,10 +161,7 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
   const email = session?.user?.email ?? "";
   const isAdmin = isElevatedPlatformRole(role) || role === "Admin";
   const isSuperAdmin = role === "SuperAdmin";
-  const pathname = usePathname() ?? "";
-  const permissions = usePermissions();
-  const [data, setData] = useState<SidebarSummary | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data, failed } = useSidebarSummary();
   const [editing, setEditing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => defaultIds(isAdmin));
 
@@ -223,71 +178,12 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
     });
   }, [email, role, isAdmin, isSuperAdmin]);
 
-  useEffect(() => {
-    let stopped = false;
-
-    async function refresh() {
-      try {
-        const res = await fetch("/api/dashboard/sidebar-summary", { cache: "no-store" });
-        if (!res.ok) throw new Error("failed");
-        const payload = (await res.json()) as SidebarSummary;
-        if (stopped) return;
-        setData({
-          open: Math.max(0, Number(payload.open) || 0),
-          inProgress: Math.max(0, Number(payload.inProgress) || 0),
-          forConfirmation: Math.max(0, Number(payload.forConfirmation) || 0),
-          tasksCurrent: Math.max(0, Number(payload.tasksCurrent) || 0),
-          tasksDone: Math.max(0, Number(payload.tasksDone) || 0),
-          tasksDelayed: Math.max(0, Number(payload.tasksDelayed) || 0),
-          onDutyCount: Math.max(0, Number(payload.onDutyCount) || 0),
-          onDutyPreview: Array.isArray(payload.onDutyPreview) ? payload.onDutyPreview.slice(0, 2) : [],
-          selfOnDuty:
-            typeof payload.selfOnDuty === "boolean" ? payload.selfOnDuty : null,
-          showActivity: payload.showActivity !== false,
-          companyDesignation:
-            typeof payload.companyDesignation === "string" && payload.companyDesignation.trim()
-              ? payload.companyDesignation.trim()
-              : null,
-          departmentDesignation:
-            typeof payload.departmentDesignation === "string" &&
-            payload.departmentDesignation.trim()
-              ? payload.departmentDesignation.trim()
-              : null,
-        });
-        setFailed(false);
-      } catch {
-        if (!stopped) setFailed(true);
-      }
-    }
-
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void refresh();
-    }, 60_000);
-    const onVisibilityChanged = () => void refresh();
-    window.addEventListener("workforce-view-visibility-changed", onVisibilityChanged);
-    window.addEventListener(COMPANY_CONTEXT_CHANGED_EVENT, onVisibilityChanged);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-      window.removeEventListener("workforce-view-visibility-changed", onVisibilityChanged);
-      window.removeEventListener(COMPANY_CONTEXT_CHANGED_EVENT, onVisibilityChanged);
-    };
-  }, []);
-
-  const addProject = permissions.loaded && permissionAllows(permissions, "projects.create");
   const shortcuts = useMemo(
     () =>
       selectedIds
         .map((id) => availableById.get(id))
-        .filter((item): item is ShortcutDef => Boolean(item))
-        .map((item) =>
-          item.id === "create"
-            ? contextualCreate(item, pathname, { addTask: isAdmin, addProject })
-            : item,
-        ),
-    [selectedIds, availableById, pathname, isAdmin, addProject],
+        .filter((item): item is ShortcutDef => Boolean(item)),
+    [selectedIds, availableById],
   );
 
   const toggleShortcut = useCallback(
@@ -392,19 +288,19 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
           </div>
           <div className="mt-2 grid grid-cols-3 gap-1.5">
             <QueueStat
-              href="/work/tasks"
+              href="/work/tasks?lane=current"
               label="Current"
               value={summary.tasksCurrent}
               tone="sky"
             />
             <QueueStat
-              href="/work/tasks"
+              href="/work/tasks?lane=done"
               label="Done"
               value={summary.tasksDone}
               tone="orange"
             />
             <QueueStat
-              href="/work/tasks"
+              href="/work/tasks?lane=delayed"
               label="Delayed"
               value={summary.tasksDelayed}
               tone="rose"
@@ -448,9 +344,13 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
                   <Users size={11} aria-hidden />
                   On duty
                 </p>
-                <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                <Link
+                  href="/admin/workforce?view=activity"
+                  className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 transition hover:bg-emerald-500/25 dark:text-emerald-300"
+                  title="Open Workforce activity"
+                >
                   {summary.onDutyCount}
-                </span>
+                </Link>
               </div>
 
               {failed && data == null ? (

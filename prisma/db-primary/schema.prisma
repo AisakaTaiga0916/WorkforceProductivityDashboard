@@ -129,6 +129,7 @@ model PortalAccount {
   createdAt                 DateTime               @default(now()) @map("created_at")
   /// Staff notifications bell: items with `at` after this timestamp count as unread.
   notificationsLastReadAt   DateTime?              @map("notifications_last_read_at")
+  dashboardTabViews         DashboardTabView[]
   actionRequests            AccountActionRequest[]
   usernameAliases           PortalUsernameAlias[]
   mergeMapping              PortalMergeMapping?
@@ -194,6 +195,8 @@ model Company {
   departments                 Department[]
   positionAssignments         PositionAssignment[]
   orgChartSections            OrgChartSection[]
+  orgChartLabels              OrgChartLabel[]
+  orgChartPersonParents       OrgChartPersonParent[]
   memberships                 UserCompany[]
 
   @@index([isActive, sortOrder])
@@ -281,6 +284,8 @@ model OrgChartNode {
   section             OrgChartSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   sectionMemberships  OrgChartNodeSectionMembership[]
   headedSections      OrgChartSection[] @relation("OrgChartSectionHead")
+  /// Display-only team labels. Not used for task verification or approvals.
+  displayLedSections  OrgChartSection[] @relation("OrgChartSectionDisplayLead")
   /// Departments that report directly to this person (alongside section nesting).
   reportedDepartments OrgChartSection[] @relation("OrgChartSectionReportsTo")
   eitherOrAsA         OrgChartEitherOrLink[] @relation("EitherOrNodeA")
@@ -335,12 +340,19 @@ model OrgChartSection {
   companyTeamId String?          @map("company_team_id")
   companyTeam   Company?         @relation(fields: [companyTeamId], references: [id], onDelete: SetNull)
   /// Optional department head (must be an org-chart member).
+  /// Task completion verification still reads this. Workforce Manage Chart does not.
   headNodeId    String?          @map("head_node_id")
   headNode      OrgChartNode?    @relation("OrgChartSectionHead", fields: [headNodeId], references: [id], onDelete: SetNull)
+  /// Chart label only. Must not be used to decide who can approve.
+  displayLeadNodeId String?      @map("display_lead_node_id")
+  displayLeadNode   OrgChartNode? @relation("OrgChartSectionDisplayLead", fields: [displayLeadNodeId], references: [id], onDelete: SetNull)
   /// Optional person this department reports to (instead of / in addition to a parent department).
   /// When set, the department chart hangs under that person; parentId should be null.
   reportsToNodeId String?        @map("reports_to_node_id")
   reportsToNode   OrgChartNode?  @relation("OrgChartSectionReportsTo", fields: [reportsToNodeId], references: [id], onDelete: SetNull)
+  /// Workforce chart parent person (merged source user id). Display only and
+  /// exclusive with parentId. The person must hold a membership in companyTeamId.
+  reportsToUserId String?        @map("reports_to_user_id")
   nodes         OrgChartNode[]
   memberships   OrgChartNodeSectionMembership[]
   roles         OrgChartSectionRole[]
@@ -352,8 +364,45 @@ model OrgChartSection {
   @@index([companyTeamId, sortOrder])
   @@index([parentId, sortOrder])
   @@index([headNodeId])
+  @@index([displayLeadNodeId])
   @@index([reportsToNodeId])
+  @@index([reportsToUserId])
   @@map("org_chart_sections")
+}
+
+/// Workforce chart leader chain: within one company, a person reports to another
+/// person (e.g. GM → COO). Display only; approvals keep reading OrgChartNode.parentId.
+/// Both people must hold a membership in companyId.
+model OrgChartPersonParent {
+  id                       String   @id @default(cuid())
+  companyId                String   @map("company_id")
+  company                  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  mergedSourceUserId       String   @map("merged_source_user_id")
+  parentMergedSourceUserId String   @map("parent_merged_source_user_id")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, mergedSourceUserId])
+  @@index([companyId, parentMergedSourceUserId])
+  @@map("org_chart_person_parents")
+}
+
+/// Free-text note on the org chart. Presentation only: not a team, not a person,
+/// and not an approval seat. Edited from Manage Chart.
+model OrgChartLabel {
+  id        String   @id @default(cuid())
+  companyId String   @map("company_id")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title     String   @map("title")
+  body      String?  @map("body")
+  /// Percentage of the chart canvas, 0–100.
+  posX      Float    @default(8) @map("pos_x")
+  posY      Float    @default(8) @map("pos_y")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([companyId])
+  @@map("org_chart_labels")
 }
 
 /// Custom org roles defined for a section (e.g. Deputy, Coordinator, SME).
@@ -904,6 +953,17 @@ model PatchNote {
 
   @@index([releasedAt])
   @@map("PatchNote")
+}
+
+/// When each user last opened each Dashboard tab — items newer than this show as "new".
+model DashboardTabView {
+  portalAccountId String        @map("portal_account_id")
+  tab             String        @map("tab")
+  seenAt          DateTime      @map("seen_at")
+  portalAccount   PortalAccount @relation(fields: [portalAccountId], references: [id], onDelete: Cascade)
+
+  @@id([portalAccountId, tab])
+  @@map("dashboard_tab_views")
 }
 
 /// Tracks which merge-DB users have read a given patch note.

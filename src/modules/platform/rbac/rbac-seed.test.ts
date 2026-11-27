@@ -35,6 +35,10 @@ describe("system role definitions", () => {
     const grants = new Set(defaultGrantsForRoleKey(ADMIN_ROLE_KEY));
     expect(grants.has("users.update")).toBe(true);
     expect(grants.has("requests.assign")).toBe(true);
+    expect(grants.has("hierarchy.manage")).toBe(true);
+    expect(new Set(defaultGrantsForRoleKey(EMPLOYEE_ROLE_KEY)).has("hierarchy.manage")).toBe(
+      false,
+    );
     for (const key of [
       "rbac.read",
       "rbac.manage_permissions",

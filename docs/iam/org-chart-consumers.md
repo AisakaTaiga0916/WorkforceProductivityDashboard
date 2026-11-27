@@ -14,7 +14,7 @@ Company access is **not** derived from the chart anymore (memberships in
 | Reader | Used by | Purpose |
 |---|---|---|
 | `src/modules/hierarchy/org-chart-company-scope.ts` (`scopeOrgChartToCompany`, `loadMergedIdsWithCompanyMembership`) | `src/app/admin/workforce/page.tsx` | Workforce Org. Chart + Activity: current company's teams plus the parent chain; people in those teams or with company membership. |
-| `src/modules/platform/scope/org-chart-section-scope.ts` (`resolveViewerOrgChartSectionScope`) | `src/app/admin/workforce/page.tsx` | Non-elevated Admin read-only view: restrict the chart to the viewer's own team subtree. |
+| `src/modules/platform/scope/org-chart-section-scope.ts` (`resolveViewerOrgChartSectionScope`) | other team-tree readers | Not used to clip Workforce Org Chart. Workforce shows the current company's teams (plus parent chain) for anyone with `hierarchy.read`. |
 | `src/modules/hierarchy/hris-staff-roster.ts` (`loadHrisAssignableStaff`) | assignee pickers, global search, `org-chart-section-roster` | Non-admin people discovery; resolved from the HRIS snapshot, not the chart. |
 
 Rules kept in Phase 1/2 (do not regress while simplifying the chart):
@@ -24,18 +24,37 @@ Rules kept in Phase 1/2 (do not regress while simplifying the chart):
 - The chart does not edit portal roles or company access; both live in
   Settings → User Management.
 
-## 2. Approval / eligibility readers (who may approve)
+## 2. Approval readers (Option A: seats on the document decide)
 
-Approval seats are resolved from **position assignments** with an org-chart
-manager-walk fallback. These readers are workflow-critical:
+Who may approve is decided by the **approver seats stored on each document**
+plus the matching RBAC permission — never by walking the chart at approve time.
+Editing the chart does not change seats on existing documents.
+
+| Document | Seats stored on the document | Approve-time check |
+|---|---|---|
+| RFP | `payment_approval_meta` agent ids | seat + board assignee, `requests.approve` |
+| IRS | `item_requisition_approval_meta` agent ids | seat (board assignee), `requests.approve` |
+| FTR | `fund_transfer_approval_meta` agent ids | seat (board assignee), `requests.approve` |
+| Job Order | `job_order_approval_meta` agent ids | seat (board assignee), `requests.approve`; assistance team = assignee, Noted By / Approved By seat holders, or Admin |
+| Work Plan / Travel Order | `approval_levels`, `confirmation_by_agent_id` | seat only (frozen at create), `work_plans.approve` |
+
+The chart is read only to **suggest** seats when a document is created; the
+suggestion is copied onto the document and can be edited:
 
 | Reader | Used by | Purpose |
 |---|---|---|
-| `src/modules/platform/approvals/approval-position-resolver.ts` | `src/app/api/tickets/route.ts`, `src/modules/requests/*` (RFP, IRS, FTR, JO), `src/modules/work-plans/*`, `src/modules/tasks/task-completion-verification-access.ts` | Active position assignment (company-scoped, else global) → agent id; falls back to the requestor's direct org-chart manager (`org_chart_nodes.parent_id`). |
-| `src/modules/requests/intake-approval-recommendations.ts` | ticket intake | Recommends approvers for new intake using section/member context. |
-| `src/modules/work-plans/travel-order-org-chart-path.ts`, `work-plan-org-chart-path.ts` | Travel Orders / Work Plans | Renders and validates the reporting chain used in approvals. |
-| `src/modules/requests/job-order-approval.ts`, `job-order-execution-service.ts` | Job Orders | Approves with position/seat eligibility. |
-| `src/modules/tasks/department-task-metrics.ts` | Task metrics | Groups task metrics by department/team (reporting only). |
+| `src/modules/platform/approvals/approval-position-resolver.ts` | `src/app/api/tickets/route.ts` (FTR), `item-requisition-service.ts` (IRS Approved By) | Create-time default: active position assignment, else the requestor's org-chart manager. |
+| `src/modules/requests/intake-approval-recommendations.ts` | ticket intake | Suggested approvers for new requests. |
+| `src/modules/work-plans/work-plan-org-chart-path.ts` | Work Plan wizard | Suggested approval chain and confirmer. |
+
+**Exception — task completion verification** (kept on the chart by decision):
+`src/modules/tasks/task-completion-verification-access.ts` allows the task's
+designated verifier or the org-chart team head of the assignee (live). There is
+no role bypass; a Super Admin may override with a required reason, logged as a
+"Super Admin override" in the task activity.
+
+`src/modules/tasks/department-task-metrics.ts` groups task metrics by team
+(reporting only).
 
 Guard added in Phase 2: deleting a team (or any nested team) that still has
 members is rejected (`409`) by `DELETE /api/admin/org-chart-sections` — members
@@ -46,12 +65,35 @@ counts the whole subtree before allowing it.
 
 Until the chart simplification lands, treat these as contracts:
 
-1. `OrgChartSection.parentId` powers both structural nesting and the
-   reports-to manager fallback — do not flatten it in the UI without porting
-   the manager walk.
+1. `OrgChartSection.parentId` is structural nesting; `org_chart_nodes.parent_id`
+   (reports-to) feeds only create-time approver suggestions.
 2. `org_chart_node_section_memberships` is the single source of truth for team
    membership; `org_chart_nodes.section_id` is a primary-team mirror.
-3. Approval eligibility still falls back to `org_chart_nodes.parent_id` when no
-   active position assignment exists.
-4. Edit rights: only holders of `hierarchy.update` (Super Admin by default) may
-   mutate sections/nodes; Admins are read-only on the chart.
+3. `OrgChartSection.headNodeId` still decides task completion verification.
+   Workforce Manage Chart does not write it. The chart "Lead" is
+   `displayLeadNodeId` and is display-only.
+4. Either/or links were removed from the UI and API; the
+   `org_chart_either_or_links` table and `parent_either_or_link_id` column are
+   unused and can be dropped in a later migration.
+5. Edit rights: `hierarchy.manage` (Super Admin and Admin by seed) may mutate
+   teams, membership, the display lead, and label cards, and only inside the
+   current company (Super Admin on All companies may edit any company).
+   `hierarchy.update` stays off the Admin template. Employees hold
+   `hierarchy.read` only. The display lead and label cards are not approval
+   seats. Removing a team clears that team's memberships (those people become
+   Unassigned) and deletes the team. Child teams block removal until they are
+   re-parented or removed. Company membership is unchanged.
+6. Workforce Org Chart follows the sidebar company switcher only. A team's
+   parent is another team in the same company **or** a person
+   (`OrgChartSection.reportsToUserId`, a merged source user id), never both.
+   The person must hold a `user_companies` membership in the team's company;
+   the API rejects anything else. Multi-company leaders appear on each
+   company's chart through a membership in that company. When a membership is
+   removed, teams in that company that reported to the person become top level.
+   `reportsToUserId` is display only; work-plan paths still read
+   `reportsToNodeId` and are unchanged.
+7. Leader chain: `org_chart_person_parents` stores person → person links per
+   company (e.g. GM reports to COO). Both people need a membership in that
+   company; self-links and loops are rejected. Removing a membership drops
+   that person's links in that company. Display only; approval paths keep
+   reading `org_chart_nodes.parent_id`.

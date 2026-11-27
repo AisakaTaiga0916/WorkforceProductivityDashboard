@@ -12,7 +12,11 @@ import { RealtimeRefreshBeacon } from "@/components/RealtimeRefreshBeacon";
 import { CustomerPortalShell } from "@/components/portal/CustomerPortalShell";
 import { SessionLogoutSplash } from "@/components/SessionLogoutSplash";
 import { RedirectLoadingIndicator } from "@/components/ui/redirect-loading-indicator";
-import { isAuthRequiredPath, isSessionExpired } from "@/lib/session-expiry-client";
+import {
+  isAuthRequiredPath,
+  isSessionExpired,
+  sessionEndReasonOf,
+} from "@/lib/session-expiry-client";
 
 type Props = { children: React.ReactNode; initialRole?: string };
 
@@ -127,7 +131,7 @@ export function AppChrome({ children, initialRole }: Props) {
   }
 
   if (isSessionExpired(data)) {
-    return <SessionLogoutSplash reason="midnight" />;
+    return <SessionLogoutSplash reason={sessionEndReasonOf(data)} />;
   }
 
   if (status === "unauthenticated" && isAuthRequiredPath(pathname)) {

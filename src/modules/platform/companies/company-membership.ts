@@ -6,6 +6,7 @@
 
 import type { Prisma } from "@prisma/client/primary";
 import { prisma } from "@/modules/platform/db/prisma";
+import { releaseReportsToForAccount } from "@/modules/hierarchy/org-chart-reports-to";
 
 type Tx = Prisma.TransactionClient;
 
@@ -35,6 +36,7 @@ export async function setUserCompanyMemberships(
       data: { staffDesignatedCompanyId: defaultCompanyId },
     });
   });
+  await releaseReportsToForAccount(portalAccountId);
 }
 
 async function ensureWith(
@@ -91,6 +93,7 @@ export async function clearCompanyMemberships(portalAccountId: string): Promise<
       data: { staffDesignatedCompanyId: null },
     }),
   ]);
+  await releaseReportsToForAccount(portalAccountId);
 }
 
 /** Copy every membership of `fromId` onto `toId` (legacy-conflict merge); keeps `toId`'s default. */

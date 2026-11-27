@@ -23,7 +23,7 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, Crown, FolderKanban, GitCompareArrows, Link2Off, Lock, LockOpen, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, Crown, FolderKanban, Lock, LockOpen, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   OrgChartBulkReportsBar,
@@ -32,7 +32,6 @@ import {
 import type { OrgChartSectionRow } from "./OrgChartSectionsPanel";
 import { resolveExecutiveTitle } from "@/modules/hierarchy/org-chart-executive-titles";
 import {
-  eitherOrLinkLabel,
   encodeReportsToValue,
   formatOrgChartLevelLabel,
   orgChartLayerById,
@@ -59,19 +58,10 @@ const Y_GAP = 72;
 const ORG_STEP_PATH = { borderRadius: 2, offset: 16 } as const;
 /** Department overview: sharp orthogonal bus (shared mid-rank). */
 const ORG_TREE_STEP_PATH = { borderRadius: 0, offset: 10 } as const;
-const ORG_PEER_HANDLE_TOP = "38%";
-const ORG_CHILD_IN_LEFT = "32%";
-const ORG_CHILD_IN_RIGHT = "68%";
 
 const ORG_EDGE_NORMAL: Edge["style"] = {
   stroke: "var(--org-line-strong)",
   strokeWidth: 2,
-};
-
-const ORG_EDGE_SHARED: Edge["style"] = {
-  stroke: "#ea580c",
-  strokeWidth: 2,
-  strokeDasharray: "6 4",
 };
 
 const DEFAULT_ORG_EDGE_OPTIONS = {
@@ -179,7 +169,6 @@ type OrgBoxData = {
   node: OrgChartNode;
   kidsCount: number;
   managersByLayer: ManagersByLayer;
-  eitherOrParentOptions: Array<{ value: string; label: string }>;
   reportsToValue: string;
   nodeLayer: number;
   outline: string;
@@ -191,6 +180,8 @@ type OrgBoxData = {
   /** When > 1, Lock on this card applies to the whole Shift-click selection. */
   selectionLockCount: number;
   sectionLabel: string | null;
+  /** View Chart: no reports-to, lock, reorder, or remove controls. */
+  readOnly?: boolean;
   onReparent: (id: string, parentId: string) => void;
   onMove: (id: string, moveUp: boolean) => void;
   onRemove: (id: string, reports: number) => void;
@@ -248,7 +239,6 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
     node,
     kidsCount,
     managersByLayer,
-    eitherOrParentOptions,
     reportsToValue,
     nodeLayer,
     outline,
@@ -259,6 +249,7 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
     selected,
     selectionLockCount,
     sectionLabel,
+    readOnly = false,
     onReparent,
     onMove,
     onRemove,
@@ -295,48 +286,6 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
         type="target"
         position={Position.Top}
         id="in"
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Top}
-        id="in-left"
-        style={{ left: ORG_CHILD_IN_LEFT }}
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Top}
-        id="in-right"
-        style={{ left: ORG_CHILD_IN_RIGHT }}
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Left}
-        id="peer-left"
-        style={{ top: ORG_PEER_HANDLE_TOP }}
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="peer-right"
-        style={{ top: ORG_PEER_HANDLE_TOP }}
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="peer-in-left"
-        style={{ top: ORG_PEER_HANDLE_TOP }}
-        className="!h-0.5 !w-0.5 !opacity-0"
-      />
-      <Handle
-        type="target"
-        position={Position.Right}
-        id="peer-in-right"
-        style={{ top: ORG_PEER_HANDLE_TOP }}
         className="!h-0.5 !w-0.5 !opacity-0"
       />
       <span
@@ -392,6 +341,7 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
         ) : null}
       </div>
 
+      {readOnly ? null : (
       <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2 dark:border-zinc-800">
         <label className="block">
           <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-500">
@@ -406,15 +356,6 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
             className="h-8 w-full cursor-pointer rounded-lg border border-zinc-300 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-900 outline-none transition focus:border-orange-500/60 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 nodrag nopan"
           >
             <option value="">— Top level ({formatOrgChartLevelLabel(1)}) —</option>
-            {eitherOrParentOptions.length > 0 ? (
-              <optgroup label="Shared either / or">
-                {eitherOrParentOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
             {managersByLayer.map(([level, people]) => (
               <optgroup key={`level-${level}`} label={formatOrgChartLevelLabel(level)}>
                 {people.map((m) => (
@@ -528,6 +469,7 @@ const OrgBox = memo(function OrgBox({ data }: NodeProps<OrgBoxNodeType>) {
           </button>
         </div>
       </div>
+      )}
       <Handle
         type="source"
         position={Position.Bottom}
@@ -586,10 +528,6 @@ function scopeNodesForSectionView(
   return members.map((n) => ({
     ...n,
     parentId: n.parentId && ids.has(n.parentId) ? n.parentId : null,
-    parentEitherOrLinkId:
-      n.parentEitherOrLinkId && n.parentId && ids.has(n.parentId)
-        ? n.parentEitherOrLinkId
-        : null,
   }));
 }
 
@@ -651,12 +589,6 @@ function computeLayout(
   return { positions, childrenOf, roots };
 }
 
-export type OrgChartEitherOrLinkRow = {
-  id: string;
-  nodeAId: string;
-  nodeBId: string;
-};
-
 const SECTION_NODE_W = 248;
 const SECTION_NODE_H = 156;
 const SECTION_X_GAP = 40;
@@ -675,6 +607,7 @@ type SectionBoxData = {
   section: OrgChartSectionRow;
   memberCount: number;
   subsectionCount: number;
+  readOnly?: boolean;
 };
 
 type SectionTreeNodeType = Node<SectionBoxData, "sectionBox"> | OrgBoxNodeType;
@@ -775,14 +708,15 @@ function computeSectionTreeLayout(
 }
 
 const SectionBox = memo(function SectionBox({ data }: NodeProps<Node<SectionBoxData, "sectionBox">>) {
-  const { section, memberCount, subsectionCount } = data;
-  const headLine = section.headName?.trim() || "No head assigned";
-  const headMeta = [section.headRole, section.headCompanyName].filter(Boolean).join(" · ");
+  const { section, memberCount, subsectionCount, readOnly = false } = data;
+  const headLine = section.displayLeadName?.trim() || "No lead";
 
   return (
     <article
       style={{ width: SECTION_NODE_W, minHeight: SECTION_NODE_H }}
-      className="cursor-grab rounded-xl border border-zinc-200/90 bg-white shadow-sm transition hover:border-orange-400/70 hover:shadow-md active:cursor-grabbing dark:border-zinc-700 dark:bg-zinc-900 dark:hover:border-orange-500/50"
+      className={`rounded-xl border border-zinc-200/90 bg-white shadow-sm transition hover:border-orange-400/70 hover:shadow-md dark:border-zinc-700 dark:bg-zinc-900 dark:hover:border-orange-500/50 ${
+        readOnly ? "cursor-default" : "cursor-grab active:cursor-grabbing"
+      }`}
     >
       <Handle type="target" position={Position.Top} id="in" className="!h-0.5 !w-0.5 !opacity-0" />
       <div className="flex h-full w-full flex-col p-3 text-left">
@@ -802,21 +736,18 @@ const SectionBox = memo(function SectionBox({ data }: NodeProps<Node<SectionBoxD
         <div className="mt-2 rounded-lg border border-zinc-100 bg-zinc-50/90 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950/50">
           <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-700 dark:text-amber-300">
             <Crown className="size-3" aria-hidden />
-            Head
+            Lead
           </p>
           <p className="mt-0.5 truncate text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">
             {headLine}
           </p>
-          {headMeta ? (
-            <p className="truncate text-[10px] text-zinc-500 dark:text-zinc-400">{headMeta}</p>
-          ) : null}
         </div>
         <p className="mt-2 text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
           {memberCount} member{memberCount === 1 ? "" : "s"}
           {subsectionCount > 0 ? ` · ${subsectionCount} sub` : ""}
         </p>
         <p className="mt-1 text-[10px] font-semibold text-orange-700 dark:text-orange-300">
-          Drag to nest · Click to open →
+          {readOnly ? "Click to open →" : "Drag to nest · Click to open →"}
         </p>
       </div>
       <Handle type="source" position={Position.Bottom} id="out" className="!h-0.5 !w-0.5 !opacity-0" />
@@ -838,8 +769,8 @@ function SectionTreeCanvas({
   nodes,
   memberCountBySection,
   childrenByParent,
-  eitherOrLinks,
   busy,
+  readOnly = false,
   onOpenSection,
   onReparentSection,
   onSetSectionReportsTo,
@@ -853,8 +784,8 @@ function SectionTreeCanvas({
   nodes: OrgChartDiagramNode[];
   memberCountBySection: Map<string, number>;
   childrenByParent: Map<string | null, OrgChartSectionRow[]>;
-  eitherOrLinks: OrgChartEitherOrLinkRow[];
   busy: boolean;
+  readOnly?: boolean;
   onOpenSection: (sectionId: string) => void;
   onReparentSection: (sectionId: string, newParentId: string | null) => void;
   onSetSectionReportsTo: (sectionId: string, reportsToNodeId: string) => void;
@@ -882,7 +813,6 @@ function SectionTreeCanvas({
     () => orgChartPersonOutlineFromLayout(childrenOf),
     [childrenOf],
   );
-  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const individualNodes = useMemo(() => chartOnlyNodes(nodes), [nodes]);
   const { positions, personParentIds, individualIds } = useMemo(
     () => computeSectionTreeLayout(sections, peopleById, individualNodes),
@@ -913,15 +843,6 @@ function SectionTreeCanvas({
     }
     return info;
   }, [childrenOf, nodes]);
-
-  const sharedKidsByPeer = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const link of eitherOrLinks) {
-      const count = (childrenOf.get(link.nodeAId) ?? []).length;
-      map.set(link.nodeBId, (map.get(link.nodeBId) ?? 0) + count);
-    }
-    return map;
-  }, [eitherOrLinks, childrenOf]);
 
   const sectionTreeDescendants = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -964,12 +885,13 @@ function SectionTreeCanvas({
         position: positions.get(section.id) ?? { x: 0, y: 0 },
         width: SECTION_NODE_W,
         height: SECTION_NODE_H,
-        draggable: !busy,
+        draggable: !busy && !readOnly,
         selectable: true,
         data: {
           section,
           memberCount: memberCountBySection.get(section.id) ?? 0,
           subsectionCount: (childrenByParent.get(section.id) ?? []).length,
+          readOnly,
         },
       };
     });
@@ -986,17 +908,6 @@ function SectionTreeCanvas({
       const managerOptions = nodes.filter(
         (m) => m.id !== personId && !(descendants.get(personId)?.has(m.id) ?? false),
       );
-      const eitherOrParentOptions = eitherOrLinks
-        .filter((link) => {
-          if (link.nodeAId === personId || link.nodeBId === personId) return false;
-          if (descendants.get(personId)?.has(link.nodeAId)) return false;
-          if (descendants.get(personId)?.has(link.nodeBId)) return false;
-          return true;
-        })
-        .map((link) => ({
-          value: encodeReportsToValue({ parentEitherOrLinkId: link.id }),
-          label: eitherOrLinkLabel(link, byId),
-        }));
       return [
         {
           id: personId,
@@ -1009,14 +920,9 @@ function SectionTreeCanvas({
           zIndex: 2,
           data: {
             node: person,
-            kidsCount:
-              (childrenOf.get(personId) ?? []).length + (sharedKidsByPeer.get(personId) ?? 0),
+            kidsCount: (childrenOf.get(personId) ?? []).length,
             managersByLayer: groupManagersByLayer(managerOptions, layerById, outlineById),
-            eitherOrParentOptions,
-            reportsToValue: encodeReportsToValue({
-              parentId: person.parentId,
-              parentEitherOrLinkId: person.parentEitherOrLinkId,
-            }),
+            reportsToValue: encodeReportsToValue({ parentId: person.parentId }),
             nodeLayer: layerById.get(personId) ?? 1,
             outline: outlineById.get(personId) ?? "1",
             outlineById,
@@ -1028,6 +934,7 @@ function SectionTreeCanvas({
             sectionLabel: isIndividual
               ? "Individual (no team)"
               : sectionLabelForNode(person, sectionNameById),
+            readOnly,
             onReparent,
             onMove,
             onRemove,
@@ -1046,16 +953,14 @@ function SectionTreeCanvas({
     individualIds,
     peopleById,
     busy,
+    readOnly,
     outlineById,
     layerById,
     sectionNameById,
     childrenOf,
     descendants,
     siblingInfo,
-    sharedKidsByPeer,
-    eitherOrLinks,
     nodes,
-    byId,
     onReparent,
     onMove,
     onRemove,
@@ -1329,7 +1234,7 @@ function SectionTreeCanvas({
           onNodeDoubleClick={handleNodeClick}
           onNodesChange={onNodesChange}
           onNodeDragStart={(_, node) => {
-            if (node.type !== "sectionBox" || busy) return;
+            if (readOnly || node.type !== "sectionBox" || busy) return;
             draggingIdRef.current = node.id;
             didDragRef.current = false;
             setDropTargetClass(null);
@@ -1372,7 +1277,7 @@ function SectionTreeCanvas({
           minZoom={0.05}
           maxZoom={2.5}
           nodesConnectable={false}
-          nodesDraggable={!busy}
+          nodesDraggable={!busy && !readOnly}
           edgesReconnectable={false}
           deleteKeyCode={null}
           elementsSelectable={false}
@@ -1437,10 +1342,6 @@ export function OrgChartDiagram({
   onSelectionChange,
   highlightId = null,
   sectionNameById,
-  eitherOrLinks = [],
-  onCreateEitherOr,
-  onRemoveEitherOr,
-  onOpenEitherOrPicker,
   onReparentSection,
   onSetSectionReportsTo,
   bulkReportsTo = "",
@@ -1456,6 +1357,7 @@ export function OrgChartDiagram({
   onCurrentSectionChange,
   drillStack: controlledDrillStack,
   onDrillStackChange,
+  readOnly = false,
 }: {
   nodes: OrgChartDiagramNode[];
   /** Org-chart departments — top-level browse shows these (+ heads) instead of every person. */
@@ -1470,10 +1372,6 @@ export function OrgChartDiagram({
   onSelectionChange?: (ids: string[]) => void;
   highlightId?: string | null;
   sectionNameById?: Map<string, string>;
-  eitherOrLinks?: OrgChartEitherOrLinkRow[];
-  onCreateEitherOr?: (nodeAId: string, nodeBId: string) => void;
-  onRemoveEitherOr?: (linkId: string) => void;
-  onOpenEitherOrPicker?: (prefillA?: string, prefillB?: string) => void;
   /** Nest a department under another (or clear parent via Manage departments). */
   onReparentSection?: (sectionId: string, newParentId: string | null) => void;
   /** Point a department at a person on the chart (reports-to). */
@@ -1497,6 +1395,8 @@ export function OrgChartDiagram({
   /** Optional controlled drill path — survives chart remounts (e.g. lock refresh). */
   drillStack?: string[];
   onDrillStackChange?: (stack: string[]) => void;
+  /** Presentation canvas: click to inspect, no drag or edit controls. */
+  readOnly?: boolean;
 }) {
   const [internalDrillStack, setInternalDrillStack] = useState<string[]>([]);
   const drillStack = controlledDrillStack ?? internalDrillStack;
@@ -1562,10 +1462,6 @@ export function OrgChartDiagram({
       return outsideNodes.map((n) => ({
         ...n,
         parentId: n.parentId && ids.has(n.parentId) ? n.parentId : null,
-        parentEitherOrLinkId:
-          n.parentEitherOrLinkId && n.parentId && ids.has(n.parentId)
-            ? n.parentEitherOrLinkId
-            : null,
       }));
     }
     if (!currentSectionId) return [];
@@ -1578,12 +1474,6 @@ export function OrgChartDiagram({
   }, [currentSectionId, childrenByParent]);
 
   const hierarchyLayerById = useMemo(() => orgChartLayerById(nodes), [nodes]);
-
-  const scopedEitherOrLinks = useMemo(() => {
-    if (!currentSectionId) return [];
-    const ids = new Set(scopedNodes.map((n) => n.id));
-    return eitherOrLinks.filter((l) => ids.has(l.nodeAId) && ids.has(l.nodeBId));
-  }, [eitherOrLinks, scopedNodes, currentSectionId]);
 
   const memberCountBySection = useMemo(() => {
     const map = new Map<string, number>();
@@ -1625,14 +1515,16 @@ export function OrgChartDiagram({
     return (
       <div className="space-y-3">
         <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
-          Create teams under <span className="font-semibold">Manage teams</span> to
-          browse by group. Until then, all chart members are shown here.
+          {readOnly
+            ? "No teams yet. People on the chart are shown below."
+            : "Create teams under Manage Chart to browse by group. Until then, all chart members are shown here."}
         </p>
         <ReactFlowProvider>
           <OrgChartCanvas
             nodes={nodes}
             sections={sections}
             busy={busy}
+            readOnly={readOnly}
             onReparent={onReparent}
             onReparentMany={onReparentMany}
             onMove={onMove}
@@ -1642,10 +1534,6 @@ export function OrgChartDiagram({
             onSelectionChange={onSelectionChange}
             highlightId={highlightId}
             sectionNameById={sectionNameById}
-            eitherOrLinks={eitherOrLinks}
-            onCreateEitherOr={onCreateEitherOr}
-            onRemoveEitherOr={onRemoveEitherOr}
-            onOpenEitherOrPicker={onOpenEitherOrPicker}
             bulkReportsTo={bulkReportsTo}
             onBulkReportsToChange={onBulkReportsToChange}
             onBulkApply={onBulkApply}
@@ -1670,7 +1558,7 @@ export function OrgChartDiagram({
           <div className="min-w-0">
             <nav
               className="flex flex-wrap items-center gap-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400"
-              aria-label="Outside teams path"
+              aria-label="Unassigned path"
             >
               <button
                 type="button"
@@ -1684,14 +1572,13 @@ export function OrgChartDiagram({
                 Team chart
               </button>
               <span className="text-zinc-400">/</span>
-              <span className="text-zinc-800 dark:text-zinc-200">Outside teams</span>
+              <span className="text-zinc-800 dark:text-zinc-200">Unassigned</span>
             </nav>
             <h3 className="mt-1 text-base font-semibold text-zinc-900 dark:text-zinc-50">
-              Outside teams
+              Unassigned
             </h3>
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              Members on the chart with no team — reports-to still applies. Assign a
-              team anytime from Manage teams or by re-adding with a team.
+              People on the chart with no team. They stay in the company. Assign a team from Manage Chart.
             </p>
           </div>
           <Button type="button" variant="outline" className="h-9 rounded-xl" onClick={goBack}>
@@ -1709,6 +1596,7 @@ export function OrgChartDiagram({
               nodes={scopedNodes}
               sections={sections}
               busy={busy}
+              readOnly={readOnly}
               onReparent={onReparent}
               onReparentMany={onReparentMany}
               onMove={onMove}
@@ -1718,10 +1606,6 @@ export function OrgChartDiagram({
               onSelectionChange={onSelectionChange}
               highlightId={highlightId}
               sectionNameById={sectionNameById}
-              eitherOrLinks={scopedEitherOrLinks}
-              onCreateEitherOr={onCreateEitherOr}
-              onRemoveEitherOr={onRemoveEitherOr}
-              onOpenEitherOrPicker={onOpenEitherOrPicker}
               bulkReportsTo={bulkReportsTo}
               onBulkReportsToChange={onBulkReportsToChange}
               onBulkApply={onBulkApply}
@@ -1744,14 +1628,14 @@ export function OrgChartDiagram({
     return (
       <div className="space-y-3">
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Team org chart — white team cards in a horizontal row. Nested teams
-          sit under their parent. Drag onto another team to nest. Reports-to is a reporting
-          line, not a nest. Click a department to open its members.
+          {readOnly
+            ? "Structure only. Approvers are set on requests and work plans. People with no team are listed as Unassigned."
+            : "Team org chart — white team cards in a horizontal row. Nested teams sit under their parent. Drag onto another team to nest. Reports-to is a reporting line, not a nest. Click a team to open its members."}
         </p>
         {unassignedCount > 0 ? (
           <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-100">
-            {unassignedCount} individual{unassignedCount === 1 ? "" : "s"} with no department —
-            shown as person cards on the chart. Use Manage teams anytime to assign them.
+            {unassignedCount} {unassignedCount === 1 ? "person" : "people"} with no team —
+            shown on the chart as Unassigned.
           </p>
         ) : null}
         <ReactFlowProvider>
@@ -1760,8 +1644,8 @@ export function OrgChartDiagram({
             nodes={nodes}
             memberCountBySection={memberCountBySection}
             childrenByParent={childrenByParent}
-            eitherOrLinks={eitherOrLinks}
             busy={busy}
+            readOnly={readOnly}
             onOpenSection={handleOpenSection}
             onReparentSection={onReparentSection ?? (() => {})}
             onSetSectionReportsTo={onSetSectionReportsTo ?? (() => {})}
@@ -1821,9 +1705,14 @@ export function OrgChartDiagram({
             {currentSection.name}
           </h3>
           <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
+            <span
+              className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300"
+              title="Display lead only. Approvers are set on requests and work plans."
+            >
               <Crown className="size-3.5" aria-hidden />
-              {currentSection.headName?.trim() || "No head"}
+              {currentSection.displayLeadName?.trim()
+                ? `Lead: ${currentSection.displayLeadName.trim()}`
+                : "No lead"}
             </span>
             {" · "}
             {scopedNodes.length} member{scopedNodes.length === 1 ? "" : "s"}
@@ -1863,8 +1752,9 @@ export function OrgChartDiagram({
         </p>
         {scopedNodes.length === 0 ? (
           <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-700">
-            No members assigned to this team or its sub-teams yet. Use Manage
-            teams to add people.
+            {readOnly
+              ? "No members assigned to this team or its sub-teams yet."
+              : "No members assigned to this team or its sub-teams yet. Use Manage Chart to add people."}
           </p>
         ) : (
           <ReactFlowProvider>
@@ -1872,6 +1762,7 @@ export function OrgChartDiagram({
               nodes={scopedNodes}
               allNodesForOutline={nodes}
               sections={sections}
+              readOnly={readOnly}
               scopeSectionIds={scopedSectionIds}
               scopeRootSectionId={currentSectionId}
               busy={busy}
@@ -1884,10 +1775,6 @@ export function OrgChartDiagram({
               onSelectionChange={onSelectionChange}
               highlightId={highlightId}
               sectionNameById={sectionNameById}
-              eitherOrLinks={scopedEitherOrLinks}
-              onCreateEitherOr={onCreateEitherOr}
-              onRemoveEitherOr={onRemoveEitherOr}
-              onOpenEitherOrPicker={onOpenEitherOrPicker}
               bulkReportsTo={bulkReportsTo}
               onBulkReportsToChange={onBulkReportsToChange}
               onBulkApply={onBulkApply}
@@ -1919,10 +1806,6 @@ function OrgChartCanvas({
   onSelectionChange,
   highlightId,
   sectionNameById,
-  eitherOrLinks,
-  onCreateEitherOr,
-  onRemoveEitherOr,
-  onOpenEitherOrPicker,
   bulkReportsTo = "",
   onBulkReportsToChange,
   onBulkApply,
@@ -1935,6 +1818,7 @@ function OrgChartCanvas({
   hierarchyLayerById,
   scopeSectionIds,
   scopeRootSectionId,
+  readOnly = false,
 }: {
   nodes: OrgChartDiagramNode[];
   /** Full chart members for scoped outline prefix (dept head stays at company 1.n). */
@@ -1945,6 +1829,7 @@ function OrgChartCanvas({
   /** Root department when drilled into a section (drives sub-dept sort order). */
   scopeRootSectionId?: string | null;
   busy: boolean;
+  readOnly?: boolean;
   onReparent: (id: string, parentId: string) => void;
   onReparentMany: (ids: string[], parentId: string) => void;
   onMove: (id: string, moveUp: boolean) => void;
@@ -1954,10 +1839,6 @@ function OrgChartCanvas({
   onSelectionChange?: (ids: string[]) => void;
   highlightId?: string | null;
   sectionNameById?: Map<string, string>;
-  eitherOrLinks: OrgChartEitherOrLinkRow[];
-  onCreateEitherOr?: (nodeAId: string, nodeBId: string) => void;
-  onRemoveEitherOr?: (linkId: string) => void;
-  onOpenEitherOrPicker?: (prefillA?: string, prefillB?: string) => void;
   bulkReportsTo?: string;
   onBulkReportsToChange?: (value: string) => void;
   onBulkApply?: () => void;
@@ -2078,34 +1959,12 @@ function OrgChartCanvas({
     [hierarchyLayerById, nodes],
   );
   const layoutNodes = useMemo<DiagramNode[]>(() => {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    const sharedKidsByPeer = new Map<string, number>();
-    for (const link of eitherOrLinks) {
-      const count = nodes.filter((c) => c.parentEitherOrLinkId === link.id).length;
-      if (count === 0) continue;
-      // Layout parent (nodeA) already counted via childrenOf; credit nodeB only.
-      sharedKidsByPeer.set(
-        link.nodeBId,
-        (sharedKidsByPeer.get(link.nodeBId) ?? 0) + count,
-      );
-    }
     const personNodes: OrgBoxNodeType[] = nodes.map((n) => {
       const sibling = siblingInfo.get(n.id) ?? { index: 0, count: 1 };
       const selected = selectedIds.has(n.id);
       const managerOptions = nodes.filter(
         (m) => m.id !== n.id && !(descendants.get(n.id)?.has(m.id) ?? false),
       );
-      const eitherOrParentOptions = eitherOrLinks
-        .filter((link) => {
-          if (link.nodeAId === n.id || link.nodeBId === n.id) return false;
-          if (descendants.get(n.id)?.has(link.nodeAId)) return false;
-          if (descendants.get(n.id)?.has(link.nodeBId)) return false;
-          return true;
-        })
-        .map((link) => ({
-          value: encodeReportsToValue({ parentEitherOrLinkId: link.id }),
-          label: eitherOrLinkLabel(link, byId),
-        }));
       return {
         id: n.id,
         type: "orgBox",
@@ -2113,19 +1972,14 @@ function OrgChartCanvas({
         width: NODE_W,
         height: NODE_H,
         selectable: true,
-        draggable: !n.parentLocked,
+        draggable: !readOnly && !n.parentLocked,
         selected,
         zIndex: 1,
         data: {
           node: n,
-          kidsCount:
-            (childrenOf.get(n.id) ?? []).length + (sharedKidsByPeer.get(n.id) ?? 0),
+          kidsCount: (childrenOf.get(n.id) ?? []).length,
           managersByLayer: groupManagersByLayer(managerOptions, layerById, outlineById),
-          eitherOrParentOptions,
-          reportsToValue: encodeReportsToValue({
-            parentId: n.parentId,
-            parentEitherOrLinkId: n.parentEitherOrLinkId,
-          }),
+          reportsToValue: encodeReportsToValue({ parentId: n.parentId }),
           nodeLayer: layerById.get(n.id) ?? 1,
           outline: outlineById.get(n.id) ?? "1",
           outlineById,
@@ -2135,6 +1989,7 @@ function OrgChartCanvas({
           selected,
           selectionLockCount: selected ? selectedIds.size : 1,
           sectionLabel: sectionLabelForNode(n, sectionNameById),
+          readOnly,
           onReparent,
           onMove,
           onRemove,
@@ -2152,9 +2007,9 @@ function OrgChartCanvas({
     layerById,
     outlineById,
     busy,
+    readOnly,
     selectedIds,
     sectionNameById,
-    eitherOrLinks,
     onReparent,
     onMove,
     onRemove,
@@ -2188,87 +2043,20 @@ function OrgChartCanvas({
   }, [layoutNodes]);
 
   const rfEdges = useMemo<Edge[]>(() => {
-    const linkById = new Map(eitherOrLinks.map((l) => [l.id, l]));
-    const hierarchy = nodes
+    return nodes
       .filter((n) => n.parentId && positions.has(n.parentId))
-      .flatMap((n) => {
-        const shared = n.parentEitherOrLinkId
-          ? linkById.get(n.parentEitherOrLinkId)
-          : undefined;
-
-        // Shared either/or parent: clean V from both peers into the child top.
-        if (shared) {
-          const peers = [shared.nodeAId, shared.nodeBId]
-            .filter((id) => positions.has(id))
-            .sort((a, b) => (positions.get(a)!.x - positions.get(b)!.x));
-          if (peers.length >= 2) {
-            return peers.map((sourceId, i) =>
-              orgStepEdge(
-                {
-                  id: `edge-shared-${n.id}-${sourceId}`,
-                  source: sourceId,
-                  target: n.id,
-                  sourceHandle: "out",
-                  targetHandle: i === 0 ? "in-left" : "in-right",
-                  style: ORG_EDGE_SHARED,
-                  zIndex: 0,
-                },
-                { borderRadius: 10, offset: i === 0 ? 28 : 28 },
-              ),
-            );
-          }
-          const sourceId = peers[0] ?? n.parentId!;
-          return [
-            orgStepEdge({
-              id: `edge-shared-${n.id}-${sourceId}`,
-              source: sourceId,
-              target: n.id,
-              sourceHandle: "out",
-              targetHandle: "in",
-              style: ORG_EDGE_SHARED,
-              zIndex: 0,
-            }),
-          ];
-        }
-
-        return [
-          orgStepEdge({
-            id: `edge-${n.id}`,
-            source: n.parentId!,
-            target: n.id,
-            sourceHandle: "out",
-            targetHandle: "in",
-            style: ORG_EDGE_NORMAL,
-            zIndex: 0,
-          }),
-        ];
-      });
-
-    const peers: Edge[] = [];
-    for (const link of eitherOrLinks) {
-      if (!positions.has(link.nodeAId) || !positions.has(link.nodeBId)) continue;
-      const a = positions.get(link.nodeAId)!;
-      const b = positions.get(link.nodeBId)!;
-      const aIsLeft = a.x <= b.x;
-      const sameRow = Math.abs(a.y - b.y) < 12;
-      peers.push({
-        id: `either-or-${link.id}`,
-        source: link.nodeAId,
-        target: link.nodeBId,
-        sourceHandle: aIsLeft ? "peer-right" : "peer-left",
-        targetHandle: aIsLeft ? "peer-in-left" : "peer-in-right",
-        type: sameRow ? "straight" : "smoothstep",
-        pathOptions: sameRow ? undefined : { borderRadius: 8, offset: 16 },
-        style: {
-          ...ORG_EDGE_SHARED,
-          strokeWidth: 1.5,
-        },
-        zIndex: 1,
-        data: { linkId: link.id, kind: "either-or" },
-      } as Edge);
-    }
-    return [...hierarchy, ...peers];
-  }, [nodes, positions, eitherOrLinks]);
+      .map((n) =>
+        orgStepEdge({
+          id: `edge-${n.id}`,
+          source: n.parentId!,
+          target: n.id,
+          sourceHandle: "out",
+          targetHandle: "in",
+          style: ORG_EDGE_NORMAL,
+          zIndex: 0,
+        }),
+      );
+  }, [nodes, positions]);
 
   const layoutKey = useMemo(
     () =>
@@ -2276,7 +2064,7 @@ function OrgChartCanvas({
         .map(
           (n) =>
             // Omit parentLocked — toggling lock must not refit/reset the viewport.
-            `${n.id}:${n.parentId}:${n.parentEitherOrLinkId ?? ""}:${n.sortOrder}`,
+            `${n.id}:${n.parentId}:${n.sortOrder}`,
         )
         .join("|")}`,
     [nodes, sectionsLayoutKey],
@@ -2406,26 +2194,9 @@ function OrgChartCanvas({
     setLiveNodes((current) => applyNodeChanges(positionChanges, current));
   }, []);
 
-  const selectedPair = useMemo(() => {
-    if (selectedIds.size !== 2) return null;
-    const [a, b] = [...selectedIds];
-    return a && b ? ([a, b] as const) : null;
-  }, [selectedIds]);
-
-  const existingPairLink = useMemo(() => {
-    if (!selectedPair) return null;
-    const [a, b] = selectedPair;
-    return (
-      eitherOrLinks.find(
-        (l) =>
-          (l.nodeAId === a && l.nodeBId === b) || (l.nodeAId === b && l.nodeBId === a),
-      ) ?? null
-    );
-  }, [eitherOrLinks, selectedPair]);
-
   return (
     <div className="relative h-[640px] w-full min-h-[640px] org-chart-flow">
-      {selectedIds.size >= 1 && onRemoveSelected ? (
+      {selectedIds.size >= 1 && onRemoveSelected && !readOnly ? (
         <div
           className={`absolute left-3 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-rose-300/90 bg-white/95 px-3 py-2 shadow-md backdrop-blur-sm dark:border-rose-800 dark:bg-zinc-900/95 ${
             selectedIds.size >= 2 && bulkReportsToOptions && onBulkApply && onBulkReportsToChange
@@ -2452,7 +2223,7 @@ function OrgChartCanvas({
           </Button>
         </div>
       ) : null}
-      {selectedIds.size >= 2 && bulkReportsToOptions && onBulkApply && onBulkReportsToChange ? (
+      {!readOnly && selectedIds.size >= 2 && bulkReportsToOptions && onBulkApply && onBulkReportsToChange ? (
         <div
           className="absolute inset-x-3 top-3 z-20 rounded-xl border border-orange-300/90 bg-white/95 px-3 py-2.5 shadow-md backdrop-blur-sm dark:border-orange-800 dark:bg-zinc-900/95"
           onMouseDown={(e) => e.stopPropagation()}
@@ -2471,53 +2242,6 @@ function OrgChartCanvas({
             onLockSelected={onBulkLock}
             onUnlockSelected={onBulkUnlock}
           />
-        </div>
-      ) : null}
-      {selectedPair && (onOpenEitherOrPicker || onCreateEitherOr || onRemoveEitherOr) ? (
-        <div
-          className={`absolute right-3 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-300/90 bg-white/95 px-3 py-2 shadow-md backdrop-blur-sm dark:border-zinc-700 dark:bg-zinc-900/95 ${
-            selectedIds.size >= 2 && bulkReportsToOptions && onBulkApply && onBulkReportsToChange
-              ? "top-[4.75rem]"
-              : "top-3"
-          }`}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {existingPairLink ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-9 rounded-lg px-3 text-xs"
-              disabled={busy}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onRemoveEitherOr?.(existingPairLink.id);
-              }}
-            >
-              <Link2Off className="mr-1.5 h-3.5 w-3.5" />
-              Unlink either / or
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              className="h-9 rounded-lg bg-orange-600 px-3 text-xs text-white hover:bg-orange-500"
-              disabled={busy || (!onOpenEitherOrPicker && !onCreateEitherOr)}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (onOpenEitherOrPicker) {
-                  onOpenEitherOrPicker(selectedPair[0], selectedPair[1]);
-                  return;
-                }
-                onCreateEitherOr?.(selectedPair[0], selectedPair[1]);
-              }}
-            >
-              <GitCompareArrows className="mr-1.5 h-3.5 w-3.5" />
-              Link either / or
-            </Button>
-          )}
         </div>
       ) : null}
       <div
@@ -2541,6 +2265,7 @@ function OrgChartCanvas({
         minZoom={0.05}
         maxZoom={2.5}
         nodesConnectable={false}
+        nodesDraggable={!readOnly}
         edgesReconnectable={false}
         deleteKeyCode={null}
         elementsSelectable={false}
@@ -2557,7 +2282,7 @@ function OrgChartCanvas({
         onNodesChange={onNodesChange}
         onNodeClick={(event, node) => handleNodeClick(event, node)}
         onNodeDragStart={(_, node) => {
-          if (node.type !== "orgBox") return;
+          if (readOnly || node.type !== "orgBox") return;
           if (!("node" in node.data) || node.data.node.parentLocked) return;
           const dragSet = new Set(selectedIdsRef.current);
           if (!dragSet.has(node.id)) {

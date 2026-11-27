@@ -1,24 +1,50 @@
 import { NextResponse } from "next/server";
+import type { Session } from "next-auth";
 import { requireSession } from "@/lib/access";
-import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
 import { resolvePortalTechnicalRolesByMergedSourceUserIds } from "@/modules/platform/scope/org-chart-section-scope";
 import { isActiveCompanyId } from "@/modules/platform/companies/company-directory";
+import { getCompanyAccess } from "@/modules/platform/scope/company-access";
+import { scopeOrgChartToCompany } from "@/modules/hierarchy/org-chart-company-scope";
+import {
+  denyUnlessCompanyMutable,
+  denyUnlessNodesMutable,
+  denyUnlessSectionsMutable,
+  hierarchyChartReadDenied,
+  hierarchyManageDenied,
+} from "@/modules/hierarchy/hierarchy-manage-access";
+import {
+  mergedUserHasCompanyMembership,
+  parseReportsToUserId,
+  teamParentConflict,
+} from "@/modules/hierarchy/org-chart-reports-to";
 
-/** SuperAdmin-only guard. Writes additionally require the given RBAC permission. */
-async function guardSuperAdmin(permissionKey?: string) {
+const REPORTS_TO_OUTSIDE_COMPANY =
+  "That person has no access to this team's company. Give them a membership in this company first.";
+const PARENT_OUTSIDE_COMPANY = "The parent team must belong to the same company.";
+
+async function requireChartReader(): Promise<
+  { ok: true; session: Session } | { ok: false; response: NextResponse }
+> {
   const session = await requireSession();
   if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return { ok: false, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
-  if (session.user.role !== "SuperAdmin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const denied = await hierarchyChartReadDenied(session);
+  if (denied) return { ok: false, response: denied };
+  return { ok: true, session };
+}
+
+async function requireChartManager(): Promise<
+  { ok: true; session: Session } | { ok: false; response: NextResponse }
+> {
+  const session = await requireSession();
+  if (!session?.user) {
+    return { ok: false, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
-  if (permissionKey) {
-    const denied = await permissionDenied(session, permissionKey);
-    if (denied) return denied;
-  }
-  return null;
+  const denied = await hierarchyManageDenied(session);
+  if (denied) return { ok: false, response: denied };
+  return { ok: true, session };
 }
 
 function serializeSection(s: {
@@ -30,7 +56,9 @@ function serializeSection(s: {
   parentId: string | null;
   companyTeamId: string | null;
   headNodeId: string | null;
+  displayLeadNodeId?: string | null;
   reportsToNodeId?: string | null;
+  reportsToUserId?: string | null;
   companyTeam: { id: string; name: string } | null;
   headNode: {
     id: string;
@@ -38,6 +66,12 @@ function serializeSection(s: {
     personRole: string | null;
     companyName: string | null;
     mergedSourceUserId?: string;
+  } | null;
+  displayLeadNode?: {
+    id: string;
+    personName: string;
+    personRole: string | null;
+    companyName: string | null;
   } | null;
   reportsToNode?: {
     id: string;
@@ -64,11 +98,14 @@ function serializeSection(s: {
     companyTeamId: s.companyTeamId,
     companyName: s.companyTeam?.name ?? null,
     headNodeId: s.headNodeId,
+    displayLeadNodeId: s.displayLeadNodeId ?? null,
+    displayLeadName: s.displayLeadNode?.personName ?? null,
     headName: s.headNode?.personName ?? null,
     // Prefer portal Admin/Personnel over HRIS personRole snapshot on the node.
     headRole: headPortalRole ?? s.headNode?.personRole ?? null,
     headCompanyName: s.headNode?.companyName ?? null,
     reportsToNodeId: s.reportsToNodeId ?? null,
+    reportsToUserId: s.reportsToUserId ?? null,
     reportsToName: s.reportsToNode?.personName ?? null,
     reportsToRole: s.reportsToNode?.personRole ?? null,
     reportsToCompanyName: s.reportsToNode?.companyName ?? null,
@@ -100,6 +137,14 @@ const sectionInclude = {
       personRole: true,
       companyName: true,
       mergedSourceUserId: true,
+    },
+  },
+  displayLeadNode: {
+    select: {
+      id: true,
+      personName: true,
+      personRole: true,
+      companyName: true,
     },
   },
   reportsToNode: {
@@ -258,11 +303,15 @@ async function clearHeadsForNodes(nodeIds: string[]) {
     where: { headNodeId: { in: nodeIds } },
     data: { headNodeId: null },
   });
+  await prismaPrimary.orgChartSection.updateMany({
+    where: { displayLeadNodeId: { in: nodeIds } },
+    data: { displayLeadNodeId: null },
+  });
 }
 
 export async function GET() {
-  const denied = await guardSuperAdmin();
-  if (denied) return denied;
+  const gate = await requireChartReader();
+  if (!gate.ok) return gate.response;
 
   const sections = await prismaPrimary.orgChartSection.findMany({
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -275,14 +324,30 @@ export async function GET() {
   const portalRoleByMergedId =
     await resolvePortalTechnicalRolesByMergedSourceUserIds(headMergedIds);
 
+  const access = await getCompanyAccess(gate.session);
+  let visible = sections;
+  if (!(access.global && !access.currentCompanyId)) {
+    if (!access.currentCompanyId) {
+      visible = [];
+    } else {
+      const { sectionIds } = scopeOrgChartToCompany({
+        companyId: access.currentCompanyId,
+        sections,
+        nodes: [],
+        companyMemberMergedIds: new Set(),
+      });
+      visible = sections.filter((s) => sectionIds.has(s.id));
+    }
+  }
+
   return NextResponse.json(
-    sections.map((s) => serializeSection(s as any, portalRoleByMergedId)),
+    visible.map((s) => serializeSection(s as any, portalRoleByMergedId)),
   );
 }
 
 export async function POST(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const body = (await req.json()) as Record<string, unknown>;
   const name = String(body.name ?? "").trim();
@@ -292,6 +357,15 @@ export async function POST(req: Request) {
 
   const descriptionRaw = String(body.description ?? "").trim();
   const description = descriptionRaw ? descriptionRaw.slice(0, 500) : null;
+
+  const parentConflict = teamParentConflict(body);
+  if (parentConflict) {
+    return NextResponse.json({ error: parentConflict }, { status: 400 });
+  }
+  const reportsToUserId = parseReportsToUserId(body.reportsToUserId);
+  if (body.reportsToUserId && !reportsToUserId) {
+    return NextResponse.json({ error: "Reports-to person not found." }, { status: 400 });
+  }
 
   const parentResolved = await resolveParentId(body.parentId);
   if (parentResolved && "error" in parentResolved) {
@@ -325,6 +399,14 @@ export async function POST(req: Request) {
   if (!(await isActiveCompanyId(companyTeamId))) {
     return NextResponse.json({ error: "Company not found or archived." }, { status: 400 });
   }
+  const companyDenied = await denyUnlessCompanyMutable(gate.session, companyTeamId);
+  if (companyDenied) return companyDenied;
+  if (parentResolved && parentResolved.companyTeamId !== companyTeamId) {
+    return NextResponse.json({ error: PARENT_OUTSIDE_COMPANY }, { status: 400 });
+  }
+  if (reportsToUserId && !(await mergedUserHasCompanyMembership(reportsToUserId, companyTeamId))) {
+    return NextResponse.json({ error: REPORTS_TO_OUTSIDE_COMPANY }, { status: 400 });
+  }
 
   const [max] = await prismaPrimary.orgChartSection.findMany({
     where: { parentId },
@@ -344,6 +426,7 @@ export async function POST(req: Request) {
       companyTeamId,
       parentId,
       reportsToNodeId,
+      reportsToUserId,
       sortOrder,
     },
     include: sectionIncludeArgs,
@@ -355,8 +438,8 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const body = (await req.json()) as Record<string, unknown>;
 
@@ -405,6 +488,8 @@ export async function PATCH(req: Request) {
         { status: 400 },
       );
     }
+    const reorderDenied = await denyUnlessSectionsMutable(gate.session, orderedIds);
+    if (reorderDenied) return reorderDenied;
     await prismaPrimary.$transaction(
       orderedIds.map((sectionId, index) =>
         prismaPrimary.orgChartSection.update({
@@ -470,6 +555,15 @@ export async function PATCH(req: Request) {
       );
     }
 
+    if (sectionId) {
+      const membershipDenied = await denyUnlessSectionsMutable(gate.session, [sectionId]);
+      if (membershipDenied) return membershipDenied;
+    }
+    if (clearAll) {
+      const clearDenied = await denyUnlessNodesMutable(gate.session, nodeIds);
+      if (clearDenied) return clearDenied;
+    }
+
     if (clearAll) {
       await clearHeadsForNodes(nodeIds);
       await prismaPrimary.orgChartNodeSectionMembership.deleteMany({
@@ -479,6 +573,10 @@ export async function PATCH(req: Request) {
       await prismaPrimary.orgChartSection.updateMany({
         where: { id: sectionId!, headNodeId: { in: nodeIds } },
         data: { headNodeId: null },
+      });
+      await prismaPrimary.orgChartSection.updateMany({
+        where: { id: sectionId!, displayLeadNodeId: { in: nodeIds } },
+        data: { displayLeadNodeId: null },
       });
       await prismaPrimary.orgChartNodeSectionMembership.deleteMany({
         where: { nodeId: { in: nodeIds }, sectionId: sectionId! },
@@ -508,6 +606,8 @@ export async function PATCH(req: Request) {
   if (!existing) {
     return NextResponse.json({ error: "Section not found." }, { status: 404 });
   }
+  const existingDenied = await denyUnlessCompanyMutable(gate.session, existing.companyTeamId);
+  if (existingDenied) return existingDenied;
 
   // Set or clear the section / sub-department head.
   if (body.headNodeId !== undefined) {
@@ -519,6 +619,20 @@ export async function PATCH(req: Request) {
     const updated = await prismaPrimary.orgChartSection.update({
       where: { id },
       data: { headNodeId: resolved.headNodeId },
+      include: sectionIncludeArgs,
+    });
+    return NextResponse.json(await serializeSectionWithHeadPortalRole(updated as any));
+  }
+
+  // Display lead only. Does not write headNodeId, so task verification is unchanged.
+  if (body.displayLeadNodeId !== undefined) {
+    const resolved = await resolveHeadNodeId(id, body.displayLeadNodeId);
+    if ("error" in resolved) {
+      return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+    }
+    const updated = await prismaPrimary.orgChartSection.update({
+      where: { id },
+      data: { displayLeadNodeId: resolved.headNodeId },
       include: sectionIncludeArgs,
     });
     return NextResponse.json(await serializeSectionWithHeadPortalRole(updated as any));
@@ -627,12 +741,32 @@ export async function PATCH(req: Request) {
     companyTeamId?: string;
     parentId?: string | null;
     reportsToNodeId?: string | null;
+    reportsToUserId?: string | null;
     isActive?: boolean;
   } = {};
+
+  const parentConflict = teamParentConflict(body);
+  if (parentConflict) {
+    return NextResponse.json({ error: parentConflict }, { status: 400 });
+  }
 
   if (body.isActive !== undefined) {
     if (typeof body.isActive !== "boolean") {
       return NextResponse.json({ error: "isActive must be true or false." }, { status: 400 });
+    }
+    if (body.isActive === false) {
+      const memberCount = await prismaPrimary.orgChartNodeSectionMembership.count({
+        where: { sectionId: id },
+      });
+      if (memberCount > 0) {
+        return NextResponse.json(
+          {
+            error: `Archive is for empty teams. This team has ${memberCount} member${memberCount === 1 ? "" : "s"}. Use Remove team to move them to Unassigned.`,
+            memberCount,
+          },
+          { status: 409 },
+        );
+      }
     }
     data.isActive = body.isActive;
   }
@@ -666,10 +800,39 @@ export async function PATCH(req: Request) {
         { status: parentResolved.status },
       );
     }
+    const targetCompanyId = body.companyTeamId
+      ? String(body.companyTeamId).trim()
+      : existing.companyTeamId;
+    if (parentResolved && parentResolved.companyTeamId !== targetCompanyId) {
+      return NextResponse.json({ error: PARENT_OUTSIDE_COMPANY }, { status: 400 });
+    }
     data.parentId = parentResolved?.parentId ?? null;
     // Nesting under a department owns the tree edge. Setting reportsToNodeId must
     // NOT clear parentId, and must not reparent people-chart nodes.
     data.reportsToNodeId = null;
+    if (data.parentId) data.reportsToUserId = null;
+  }
+
+  if (body.reportsToUserId !== undefined) {
+    const reportsToUserId = parseReportsToUserId(body.reportsToUserId);
+    if (body.reportsToUserId && !reportsToUserId) {
+      return NextResponse.json({ error: "Reports-to person not found." }, { status: 400 });
+    }
+    data.reportsToUserId = reportsToUserId;
+    if (reportsToUserId) data.parentId = null;
+  }
+
+  const nextReportsTo =
+    data.reportsToUserId !== undefined ? data.reportsToUserId : existing.reportsToUserId;
+  const nextCompanyId = body.companyTeamId
+    ? String(body.companyTeamId).trim()
+    : existing.companyTeamId;
+  if (
+    nextReportsTo &&
+    (data.reportsToUserId !== undefined || body.companyTeamId !== undefined) &&
+    (!nextCompanyId || !(await mergedUserHasCompanyMembership(nextReportsTo, nextCompanyId)))
+  ) {
+    return NextResponse.json({ error: REPORTS_TO_OUTSIDE_COMPANY }, { status: 400 });
   }
 
   if (body.reportsToNodeId !== undefined) {
@@ -694,6 +857,8 @@ export async function PATCH(req: Request) {
     if (!(await isActiveCompanyId(companyTeamId))) {
       return NextResponse.json({ error: "Company not found or archived." }, { status: 400 });
     }
+    const nextCompanyDenied = await denyUnlessCompanyMutable(gate.session, companyTeamId);
+    if (nextCompanyDenied) return nextCompanyDenied;
     data.companyTeamId = companyTeamId;
   }
 
@@ -711,8 +876,8 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id")?.trim();
@@ -729,34 +894,63 @@ export async function DELETE(req: Request) {
   if (!existing) {
     return NextResponse.json({ error: "Section not found." }, { status: 404 });
   }
+  const deleteDenied = await denyUnlessCompanyMutable(gate.session, existing.companyTeamId);
+  if (deleteDenied) return deleteDenied;
 
-  // Deleting a team cascades to nested teams and memberships, so count the
-  // whole subtree: teams with members must be emptied (reassigned) first.
-  const subtreeMembershipRows = await prismaPrimary.$queryRaw<Array<{ count: bigint }>>`
-    WITH RECURSIVE subtree AS (
-      SELECT id FROM "org_chart_sections" WHERE id = ${id}
-      UNION ALL
-      SELECT s.id FROM "org_chart_sections" s JOIN subtree t ON s.parent_id = t.id
-    )
-    SELECT COUNT(*)::bigint AS count
-    FROM "org_chart_node_section_memberships" m
-    JOIN subtree t ON t.id = m.section_id
-  `;
-  const memberCount = Number(subtreeMembershipRows[0]?.count ?? 0);
-  if (memberCount > 0) {
+  if (existing._count.children > 0) {
+    const childCount = existing._count.children;
     return NextResponse.json(
       {
-        error: `This team still has ${memberCount} member${memberCount === 1 ? "" : "s"}. Move them to another team before deleting.`,
-        memberCount,
+        error: `This team has ${childCount} child team${childCount === 1 ? "" : "s"}. Re-parent or remove them before removing this team.`,
+        childCount,
       },
       { status: 409 },
     );
   }
 
-  await prismaPrimary.orgChartSection.delete({ where: { id } });
+  // Members stay in the company and stay on the chart with no team.
+  // Child teams are blocked above so this delete cannot cascade into them.
+  const unassignedCount = await prismaPrimary.$transaction(async (tx) => {
+    const memberships = await tx.orgChartNodeSectionMembership.findMany({
+      where: { sectionId: id },
+      select: { nodeId: true },
+    });
+    const nodeIds = [...new Set(memberships.map((row) => row.nodeId))];
+    await tx.orgChartSection.update({
+      where: { id },
+      data: { headNodeId: null, displayLeadNodeId: null, reportsToNodeId: null },
+    });
+    await tx.orgChartNodeSectionMembership.deleteMany({ where: { sectionId: id } });
+    if (nodeIds.length > 0) {
+      const remaining = await tx.orgChartNodeSectionMembership.findMany({
+        where: { nodeId: { in: nodeIds } },
+        select: { nodeId: true, sectionId: true },
+        orderBy: { createdAt: "asc" },
+      });
+      const nextPrimary = new Map<string, string>();
+      for (const row of remaining) {
+        if (!nextPrimary.has(row.nodeId)) nextPrimary.set(row.nodeId, row.sectionId);
+      }
+      for (const nodeId of nodeIds) {
+        await tx.orgChartNode.update({
+          where: { id: nodeId },
+          data: { sectionId: nextPrimary.get(nodeId) ?? null },
+        });
+      }
+    }
+    await tx.orgChartNode.updateMany({
+      where: { sectionId: id },
+      data: { sectionId: null },
+    });
+    await tx.orgChartSection.delete({ where: { id } });
+    return nodeIds.length;
+  });
+
   return NextResponse.json({
     removed: id,
-    removedMemberships: 0,
-    removedSubsections: existing._count.children,
+    teamName: existing.name,
+    movedCount: unassignedCount,
+    removedMemberships: unassignedCount,
+    removedSubsections: 0,
   });
 }

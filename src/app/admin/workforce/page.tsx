@@ -3,18 +3,15 @@ import { requireSession } from "@/lib/access";
 import { loadPersonnelAccountsPayload } from "@/lib/personnel-accounts-data";
 import { loadOnDutySnapshot } from "@/lib/load-on-duty-snapshot";
 import { prisma } from "@/modules/platform/db/prisma";
-import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
 import { hasPermission, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
+import { ensureHierarchyManageSeeded } from "@/modules/hierarchy/hierarchy-manage-access";
 import { resolveViewerOnDutyCompanyFilter } from "@/modules/platform/scope/staff-company-scope";
 import {
   loadMergedIdsWithCompanyMembership,
   scopeOrgChartToCompany,
 } from "@/modules/hierarchy/org-chart-company-scope";
-import {
-  resolvePortalTechnicalRolesByMergedSourceUserIds,
-  resolveViewerOrgChartSectionScope,
-} from "@/modules/platform/scope/org-chart-section-scope";
+import { resolvePortalTechnicalRolesByMergedSourceUserIds } from "@/modules/platform/scope/org-chart-section-scope";
 import { WorkforceClient } from "./ui";
 import type { OrgChartSectionRow } from "../superadmin-settings/OrgChartSectionsPanel";
 import {
@@ -25,6 +22,8 @@ import { getWorkforceViewVisibility } from "@/modules/platform/settings/workforc
 import { parsePersonnelKpiRange } from "@/modules/workforce/personnel-kpi-range";
 import { loadPersonnelKpiOverview } from "@/modules/workforce/personnel-kpi-server";
 import type { PersonnelKpiOverview } from "@/modules/workforce/personnel-kpi";
+import type { OrgChartLabelRow } from "@/modules/hierarchy/org-chart-label";
+import type { OrgChartPersonParentRow } from "@/modules/hierarchy/org-chart-person-parent";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +39,7 @@ export default async function WorkforcePage({
 }: {
   searchParams: Promise<{
     view?: string | string[];
+    tab?: string | string[];
     q?: string | string[];
     role?: string | string[];
     onDutyCompany?: string | string[];
@@ -50,17 +50,51 @@ export default async function WorkforcePage({
 }) {
   const session = await requireSession();
   if (!session?.user) redirect("/signin");
-  if (!["SuperAdmin", "HighAdmin", "Admin"].includes(session.user.role)) redirect("/");
+
+  await ensureHierarchyManageSeeded();
+  const subject = permissionSubjectFromSession(session);
+  const [canReadHierarchy, canManageHierarchy] = await Promise.all([
+    hasPermission(subject, "hierarchy.read"),
+    hasPermission(subject, "hierarchy.manage"),
+  ]);
+  const isWorkforceAdmin = ["SuperAdmin", "HighAdmin", "Admin"].includes(session.user.role);
+  if (!isWorkforceAdmin && !canReadHierarchy) redirect("/");
 
   const params = await searchParams;
-  const isSuperAdmin = session.user.role === "SuperAdmin";
   const viewVisibility = await getWorkforceViewVisibility();
   const visibleViews = {
-    activity: isWorkforceViewVisible(viewVisibility, "activity"),
-    sections: isWorkforceViewVisible(viewVisibility, "sections"),
+    activity: isWorkforceAdmin && isWorkforceViewVisible(viewVisibility, "activity"),
+    sections:
+      (isWorkforceAdmin || canReadHierarchy) &&
+      isWorkforceViewVisible(viewVisibility, "sections"),
   };
+  if (!visibleViews.activity && !visibleViews.sections) redirect("/");
   const viewParam = firstQuery(params.view);
-  const initialView = firstVisibleWorkforceView(viewVisibility, viewParam);
+  const tabParam = firstQuery(params.tab);
+  const canonicalView = viewParam === "org-chart" ? "sections" : viewParam;
+  const initialView = firstVisibleWorkforceView(
+    {
+      hiddenViews: [
+        ...(visibleViews.activity ? [] : ["activity" as const]),
+        ...(visibleViews.sections ? [] : ["sections" as const]),
+        ...viewVisibility.hiddenViews,
+      ],
+    },
+    canonicalView,
+  );
+  if (initialView === "sections" && tabParam === "manage" && !canManageHierarchy) {
+    const next = new URLSearchParams();
+    next.set("view", "org-chart");
+    next.set("tab", "view");
+    const q = firstQuery(params.q)?.trim();
+    const role = firstQuery(params.role)?.trim();
+    const onDutyCompany = firstQuery(params.onDutyCompany)?.trim();
+    if (q) next.set("q", q);
+    if (role) next.set("role", role);
+    if (onDutyCompany) next.set("onDutyCompany", onDutyCompany);
+    redirect(`/admin/workforce?${next.toString()}`);
+  }
+  const initialOrgTab = tabParam === "manage" && canManageHierarchy ? "manage" : "view";
   const initialSearchQuery = firstQuery(params.q)?.trim() ?? "";
   const initialRoleFilter = firstQuery(params.role)?.trim() ?? "";
   const initialKpiRange = parsePersonnelKpiRange({
@@ -78,9 +112,8 @@ export default async function WorkforcePage({
     access.companies.find((c) => c.id === currentCompanyId)?.name ?? null;
   const initialOnDutyCompanyFilter = firstQuery(params.onDutyCompany)?.trim() ?? "";
 
-  const [payload, orderedCompanies, onDuty, orgPayload, companyMemberMergedIds] = await Promise.all([
+  const [payload, onDuty, orgPayload, companyMemberMergedIds] = await Promise.all([
     loadPersonnelAccountsPayload({ role: session.user.role, currentCompanyId }),
-    listActiveCompanies(),
     // Activity reads attendance from the merged DB; the rest of Workforce must render without it.
     loadOnDutySnapshot({
       page: 1,
@@ -121,6 +154,12 @@ export default async function WorkforcePage({
                   mergedSourceUserId: true,
                 },
               },
+              displayLeadNode: {
+                select: {
+                  id: true,
+                  personName: true,
+                },
+              },
               reportsToNode: {
                 select: {
                   id: true,
@@ -135,9 +174,6 @@ export default async function WorkforcePage({
               },
               _count: { select: { memberships: true } },
             },
-          }),
-          prisma.orgChartEitherOrLink.findMany({
-            orderBy: { createdAt: "asc" },
           }),
         ])
       : Promise.resolve(null),
@@ -170,39 +206,8 @@ export default async function WorkforcePage({
     }
   }
 
-  /** Admins (and non-elevated heads): org chart is read-only and limited to their team tree. */
-  const scopeOrgChartToViewer =
-    Boolean(orgPayload) &&
-    !isSuperAdmin &&
-    session.user.role === "Admin";
-  const viewerSectionScope = scopeOrgChartToViewer
-    ? await resolveViewerOrgChartSectionScope(session.user.email)
-    : null;
-  const allowedSectionIdSet =
-    viewerSectionScope && viewerSectionScope.sectionIds.length > 0
-      ? new Set(viewerSectionScope.sectionIds)
-      : scopeOrgChartToViewer
-        ? new Set<string>()
-        : null;
-
   let scopedOrgNodes = orgPayload?.[0] ?? [];
   let scopedOrgSections = orgPayload?.[1] ?? [];
-  let scopedEitherOr = orgPayload?.[2] ?? [];
-
-  if (allowedSectionIdSet) {
-    scopedOrgSections = scopedOrgSections.filter((s) => allowedSectionIdSet.has(s.id));
-    // Keep parent links only when parent is also in scope; otherwise treat as root.
-    scopedOrgSections = scopedOrgSections.map((s) =>
-      s.parentId && !allowedSectionIdSet.has(s.parentId) ? { ...s, parentId: null } : s,
-    );
-    scopedOrgNodes = scopedOrgNodes.filter((n) =>
-      (n.sectionMemberships ?? []).some((m) => allowedSectionIdSet.has(m.sectionId)),
-    );
-    const nodeIdSet = new Set(scopedOrgNodes.map((n) => n.id));
-    scopedEitherOr = scopedEitherOr.filter(
-      (l) => nodeIdSet.has(l.nodeAId) && nodeIdSet.has(l.nodeBId),
-    );
-  }
 
   // Company context: the current company's teams + their parent chain (structure context),
   // and the people in those teams or with access to the company + their reports-to chain.
@@ -215,9 +220,6 @@ export default async function WorkforcePage({
     });
     scopedOrgSections = scopedOrgSections.filter((s) => scoped.sectionIds.has(s.id));
     scopedOrgNodes = scopedOrgNodes.filter((n) => scoped.nodeIds.has(n.id));
-    scopedEitherOr = scopedEitherOr.filter(
-      (l) => scoped.nodeIds.has(l.nodeAId) && scoped.nodeIds.has(l.nodeBId),
-    );
   }
 
   const headMergedIds = scopedOrgSections
@@ -246,10 +248,13 @@ export default async function WorkforcePage({
           companyTeamId: s.companyTeamId,
           companyName: s.companyTeam?.name ?? null,
           headNodeId: s.headNodeId,
+          displayLeadNodeId: s.displayLeadNodeId,
+          displayLeadName: s.displayLeadNode?.personName ?? null,
           headName: s.headNode?.personName ?? null,
           headRole: portalRole ?? s.headNode?.personRole ?? null,
           headCompanyName: s.headNode?.companyName ?? null,
           reportsToNodeId: s.reportsToNodeId,
+          reportsToUserId: s.reportsToUserId,
           reportsToName: s.reportsToNode?.personName ?? null,
           reportsToRole: s.reportsToNode?.personRole ?? null,
           reportsToCompanyName: s.reportsToNode?.companyName ?? null,
@@ -258,13 +263,35 @@ export default async function WorkforcePage({
         };
       })
     : undefined;
-  const initialOrgEitherOrLinks = scopedEitherOr.map((l) => ({
-    id: l.id,
-    nodeAId: l.nodeAId,
-    nodeBId: l.nodeBId,
-  }));
 
-  const initialPortalRoleByMergedId = Object.fromEntries(portalRoleByMergedId);
+  const labelRows = visibleViews.sections
+    ? await prisma.orgChartLabel.findMany({
+        where: currentCompanyId
+          ? { companyId: currentCompanyId }
+          : access.global
+            ? {}
+            : { companyId: { in: access.companies.map((company) => company.id) } },
+        orderBy: [{ title: "asc" }],
+        include: { company: { select: { name: true } } },
+      })
+    : [];
+  const initialOrgPersonParents: OrgChartPersonParentRow[] =
+    visibleViews.sections && currentCompanyId
+      ? await prisma.orgChartPersonParent.findMany({
+          where: { companyId: currentCompanyId },
+          select: { companyId: true, mergedSourceUserId: true, parentMergedSourceUserId: true },
+          orderBy: { createdAt: "asc" },
+        })
+      : [];
+  const initialOrgLabels: OrgChartLabelRow[] = labelRows.map((label) => ({
+    id: label.id,
+    companyId: label.companyId,
+    companyName: label.company?.name ?? null,
+    title: label.title,
+    body: label.body,
+    posX: label.posX,
+    posY: label.posY,
+  }));
 
   return (
     <WorkforceClient
@@ -287,15 +314,21 @@ export default async function WorkforcePage({
       lockedCompanyFilter={lockedCompanyFilter}
       userEmail={session.user.email}
       visibleViews={visibleViews}
-      canManageSections={isSuperAdmin}
-      canEditAssignmentColor
+      canManageChart={canManageHierarchy}
+      initialOrgTab={initialOrgTab}
       currentCompanyName={currentCompanyName}
       currentCompanyId={currentCompanyId}
       initialOrgSections={initialOrgSections}
       initialOrgNodes={orgPayload ? scopedOrgNodes : undefined}
-      initialOrgEitherOrLinks={orgPayload ? initialOrgEitherOrLinks : undefined}
-      initialPortalRoleByMergedId={initialPortalRoleByMergedId}
-      sectionCompanyOptions={orderedCompanies}
+      initialOrgLabels={initialOrgLabels}
+      initialOrgPersonParents={initialOrgPersonParents}
+      sectionCompanyOptions={
+        currentCompanyId
+          ? access.companies
+              .filter((company) => company.id === currentCompanyId)
+              .map((company) => ({ id: company.id, name: company.name }))
+          : []
+      }
       initialKpiOverview={initialKpiOverview}
       initialKpiError={initialKpiError}
       initialKpiRange={initialKpiRange}

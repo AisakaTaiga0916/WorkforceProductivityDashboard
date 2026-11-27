@@ -25,6 +25,18 @@ export type JobOrderApprovalAssignees = {
   approvedBy2AgentId: string | null;
 };
 
+/** True when the agent holds a Noted By / Approved By seat stored on this Job Order. */
+export function isJobOrderApprovalSeatHolder(
+  meta: JobOrderApprovalAssignees,
+  agentId: string | null | undefined,
+): boolean {
+  const id = agentId?.trim();
+  if (!id) return false;
+  return [meta.notedByAgentId, meta.approvedByAgentId, meta.approvedBy2AgentId].some(
+    (seat) => seat?.trim() === id,
+  );
+}
+
 export type JobOrderApprovalMeta = JobOrderApprovalAssignees & {
   proceduralStep: JobOrderProceduralStep;
   /** ISO timestamps when each step was completed. */

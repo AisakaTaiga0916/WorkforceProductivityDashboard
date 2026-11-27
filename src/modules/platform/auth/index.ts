@@ -13,9 +13,19 @@ import { compactSessionPicture, SESSION_PROFILE_IMAGE_ROUTE } from "@/lib/sessio
 import { sanitizeCallbackUrl } from "@/lib/session-expiry";
 import { rateLimit } from "@/lib/rate-limit";
 import {
-  SESSION_JWT_MAX_AGE_SECONDS,
-  computeSessionExpiresAt,
-} from "@/lib/session-expiry-policy";
+  SESSION_MAX_AGE_SECONDS,
+  maxAgeExpiresAt,
+  nextSlidingExpiresAt,
+  sessionEndReason,
+  sessionExpiresAt,
+} from "@/modules/platform/auth/session-policy";
+
+/** `useSession().update({ activity: true })` — the only update that extends the idle window. */
+function isActivityUpdate(data: unknown): boolean {
+  return (
+    typeof data === "object" && data !== null && (data as { activity?: unknown }).activity === true
+  );
+}
 import { cookies } from "next/headers";
 import { CURRENT_COMPANY_COOKIE } from "@/modules/platform/scope/company-access-core";
 
@@ -133,13 +143,14 @@ if (!googleReady) {
 }
 
 export const authOptions: NextAuthOptions = {
+  // Cookie / JWT ceiling = absolute max age; idle + max-age are enforced from token fields.
   session: {
     strategy: "jwt",
-    maxAge: SESSION_JWT_MAX_AGE_SECONDS,
+    maxAge: SESSION_MAX_AGE_SECONDS,
     updateAge: 60,
   },
   jwt: {
-    maxAge: SESSION_JWT_MAX_AGE_SECONDS,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   },
   logger: {
     error(code, metadata) {
@@ -254,7 +265,7 @@ export const authOptions: NextAuthOptions = {
       }
       return true;
     },
-    async jwt({ token, profile, user, account }) {
+    async jwt({ token, profile, user, account, trigger, session: updateData }) {
       const now = Math.floor(Date.now() / 1000);
       const isNewLogin = Boolean(user);
 
@@ -273,6 +284,22 @@ export const authOptions: NextAuthOptions = {
 
       if (isNewLogin) {
         delete token.error;
+        delete token.sessionEndReason;
+        token.loginAt = now;
+        token.idleExpiresAt = nextSlidingExpiresAt(now, now);
+      } else {
+        if (typeof token.loginAt !== "number") {
+          // Cookie issued before the sliding policy: start its clock now (one fresh idle window).
+          token.loginAt = now;
+          token.idleExpiresAt = nextSlidingExpiresAt(now, now);
+        }
+        const ended = sessionEndReason(token, now);
+        if (ended) {
+          return { ...token, error: "SessionExpired", sessionEndReason: ended, exp: now - 1 };
+        }
+        if (trigger === "update" && isActivityUpdate(updateData)) {
+          token.idleExpiresAt = nextSlidingExpiresAt(now, token.loginAt);
+        }
       }
 
       if (account?.provider) {
@@ -344,18 +371,10 @@ export const authOptions: NextAuthOptions = {
         else delete token.picture;
       }
 
-      const finalRole =
-        roleFromJwt(token) ?? roleFromEmail(typeof token.email === "string" ? token.email : null);
-      const expiresAt = computeSessionExpiresAt({
-        role: finalRole,
-        nowUnixSeconds: now,
-        existingSessionExpiresAt:
-          typeof token.sessionExpiresAt === "number" ? token.sessionExpiresAt : undefined,
-        isNewLogin,
+      const expiresAt = sessionExpiresAt({
+        loginAt: token.loginAt ?? now,
+        idleExpiresAt: token.idleExpiresAt,
       });
-      if (now >= expiresAt) {
-        return { ...token, error: "SessionExpired", exp: now - 1 };
-      }
       token.sessionExpiresAt = expiresAt;
       token.exp = expiresAt;
 
@@ -364,12 +383,17 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (token.error === "SessionExpired") {
         session.error = "SessionExpired";
+        if (token.sessionEndReason) session.sessionEndReason = token.sessionEndReason;
         return session;
       }
 
       if (typeof token.sessionExpiresAt === "number") {
         session.sessionExpiresAt = token.sessionExpiresAt;
         session.expires = new Date(token.sessionExpiresAt * 1000).toISOString();
+      }
+      if (typeof token.idleExpiresAt === "number") session.idleExpiresAt = token.idleExpiresAt;
+      if (typeof token.loginAt === "number") {
+        session.maxAgeExpiresAt = maxAgeExpiresAt(token.loginAt);
       }
 
       const role = roleFromJwt(token) ?? roleFromEmail(typeof token.email === "string" ? token.email : null);

@@ -19,6 +19,7 @@ import {
 import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import { countTaskBoardLanes } from "@/modules/tasks/task-board-lane-counts";
 import { withTtlCache } from "@/lib/ttl-cache";
+import { countViewerPendingApprovals } from "@/lib/dashboard-home";
 import { getWorkforceViewVisibility } from "@/modules/platform/settings/workforce-view-visibility-db";
 import { isWorkforceViewVisible } from "@/modules/platform/settings/workforce-view-visibility";
 
@@ -42,6 +43,8 @@ type SidebarSummary = {
   companyDesignation: string | null;
   /** Org-chart department scope label for the sidebar. */
   departmentDesignation: string | null;
+  /** Dashboard badge: items waiting on the viewer's approval. */
+  pendingApprovals: number;
 };
 
 async function resolveDesignations(input: {
@@ -102,7 +105,7 @@ async function buildSidebarSummary(input: {
   currentCompanyId: string | null;
   currentCompanyName: string | null;
   onDutyCompanyFilter: string | null;
-}): Promise<Omit<SidebarSummary, "showActivity">> {
+}): Promise<Omit<SidebarSummary, "showActivity" | "pendingApprovals">> {
   const isSuperAdmin = input.role === "SuperAdmin";
   const isPersonnel = input.role === "Personnel";
   const usesSectionBoardScope =
@@ -230,17 +233,21 @@ export async function GET() {
     access.companies.find((c) => c.id === currentCompanyId)?.name ?? null;
   const cacheKey = `sidebar-summary:${role}:${email.toLowerCase()}:company=${currentCompanyId ?? "all"}:activity=${showActivity ? "1" : "0"}`;
 
-  const result = await withTtlCache(cacheKey, 30_000, () =>
-    buildSidebarSummary({
-      role,
-      email: session.user.email,
-      name: session.user.name,
-      showActivity,
-      currentCompanyId,
-      currentCompanyName,
-      onDutyCompanyFilter,
-    }),
-  );
+  const result = await withTtlCache(cacheKey, 30_000, async () => {
+    const [summary, pendingApprovals] = await Promise.all([
+      buildSidebarSummary({
+        role,
+        email: session.user.email,
+        name: session.user.name,
+        showActivity,
+        currentCompanyId,
+        currentCompanyName,
+        onDutyCompanyFilter,
+      }),
+      countViewerPendingApprovals(session).catch(() => 0),
+    ]);
+    return { ...summary, pendingApprovals };
+  });
 
   return NextResponse.json(
     { ...result, showActivity },

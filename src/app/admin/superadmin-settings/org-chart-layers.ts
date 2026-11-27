@@ -645,37 +645,14 @@ export function orgChartOptionLabel(
   return company ? `${base} · ${company}` : base;
 }
 
-const EITHER_OR_PARENT_PREFIX = "eitherOr:";
-
-/** Select value for a person parent, shared either/or link, or top level. */
-export function encodeReportsToValue(opts: {
-  parentId?: string | null;
-  parentEitherOrLinkId?: string | null;
-}): string {
-  if (opts.parentEitherOrLinkId) return `${EITHER_OR_PARENT_PREFIX}${opts.parentEitherOrLinkId}`;
+/** Select value for a person parent, or empty for top level. */
+export function encodeReportsToValue(opts: { parentId?: string | null }): string {
   return opts.parentId ?? "";
 }
 
-export function parseReportsToValue(value: string): {
-  parentId: string | null;
-  parentEitherOrLinkId: string | null;
-} {
+export function parseReportsToValue(value: string): { parentId: string | null } {
   const raw = value.trim();
-  if (!raw) return { parentId: null, parentEitherOrLinkId: null };
-  if (raw.startsWith(EITHER_OR_PARENT_PREFIX)) {
-    const linkId = raw.slice(EITHER_OR_PARENT_PREFIX.length).trim();
-    return { parentId: null, parentEitherOrLinkId: linkId || null };
-  }
-  return { parentId: raw, parentEitherOrLinkId: null };
-}
-
-export function eitherOrLinkLabel(
-  link: { id: string; nodeAId: string; nodeBId: string },
-  byId: Map<string, Pick<OrgChartNode, "personName">>,
-): string {
-  const a = byId.get(link.nodeAId)?.personName ?? "Unknown";
-  const b = byId.get(link.nodeBId)?.personName ?? "Unknown";
-  return `${a} / ${b} (either/or)`;
+  return { parentId: raw || null };
 }
 
 /** Descendant ids for each node (direct + indirect reports). */
@@ -702,15 +679,13 @@ export function orgChartDescendantsById(nodes: OrgChartLayerNode[]): Map<string,
   return out;
 }
 
-/** Manager / either-or options valid for reparenting the given excluded node ids. */
+/** Manager options valid for reparenting the given excluded node ids. */
 export function orgChartReportsToOptions(
   nodes: OrgChartNode[],
   excludeNodeIds: string[],
-  eitherOrLinks: Array<{ id: string; nodeAId: string; nodeBId: string }>,
   sections: OrgChartSectionOutlineNode[] = [],
 ): {
   managersByLayer: Array<[number, OrgChartNode[]]>;
-  eitherOrParentOptions: Array<{ value: string; label: string }>;
   outlineById: Map<string, string>;
 } {
   const layerById = orgChartLayerById(nodes);
@@ -720,17 +695,7 @@ export function orgChartReportsToOptions(
   for (const id of excludeNodeIds) {
     for (const d of descendants.get(id) ?? []) excluded.add(d);
   }
-  const byId = new Map(nodes.map((n) => [n.id, n]));
   const managerOptions = nodes.filter((m) => !excluded.has(m.id));
-  const eitherOrParentOptions = eitherOrLinks
-    .filter((link) => {
-      if (excluded.has(link.nodeAId) || excluded.has(link.nodeBId)) return false;
-      return true;
-    })
-    .map((link) => ({
-      value: encodeReportsToValue({ parentEitherOrLinkId: link.id }),
-      label: eitherOrLinkLabel(link, byId),
-    }));
   const sorted = sortOrgNodesByLayer(managerOptions, layerById, outlineById);
   const groups = new Map<number, OrgChartNode[]>();
   for (const m of sorted) {
@@ -741,7 +706,6 @@ export function orgChartReportsToOptions(
   }
   return {
     managersByLayer: [...groups.entries()].sort(([a], [b]) => a - b),
-    eitherOrParentOptions,
     outlineById,
   };
 }

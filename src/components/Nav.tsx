@@ -4,7 +4,8 @@ import { isElevatedPlatformRole } from "@/lib/staff-role";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Search, SlidersHorizontal } from "lucide-react";
+import { Bell, Menu, Search, SlidersHorizontal } from "lucide-react";
+import { openStaffMobileNav } from "@/lib/staff-mobile-nav";
 import { useSession } from "next-auth/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -284,6 +285,18 @@ export function Nav() {
               <PhilippineTimeClock className="shrink-0" />
             </div>
           </div>
+        ) : null}
+
+        {data?.user ? (
+          <button
+            type="button"
+            onClick={openStaffMobileNav}
+            className="relative z-[2] mr-2 inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:bg-zinc-100 lg:hidden dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            aria-label="Open navigation menu"
+            title="Menu"
+          >
+            <Menu size={16} aria-hidden />
+          </button>
         ) : null}
 
         <div

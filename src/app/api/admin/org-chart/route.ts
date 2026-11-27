@@ -1,30 +1,48 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 import { requireSession } from "@/lib/access";
-import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
 import {
   canonicalCompanyName,
   loadCompanyDirectory,
 } from "@/modules/platform/companies/company-directory";
 import { mapHrisToPortalRole } from "@/modules/platform/auth/role-mapping";
+import { getCompanyAccess } from "@/modules/platform/scope/company-access";
+import {
+  loadMergedIdsWithCompanyMembership,
+  scopeOrgChartToCompany,
+} from "@/modules/hierarchy/org-chart-company-scope";
+import {
+  denyChartOnlyMutation,
+  denyUnlessNodesMutable,
+  denyUnlessSectionsMutable,
+  hierarchyChartReadDenied,
+  hierarchyManageDenied,
+} from "@/modules/hierarchy/hierarchy-manage-access";
 
-/** SuperAdmin-only guard. Note: hasRole() intentionally lets HighAdmin pass
- *  elevated gates, so the org chart must be explicitly limited to SuperAdmin.
- *  Writes additionally require the given RBAC permission. */
-async function guardSuperAdmin(permissionKey?: string) {
+async function requireChartReader(): Promise<
+  { ok: true; session: Session } | { ok: false; response: NextResponse }
+> {
   const session = await requireSession();
   if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return { ok: false, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
-  if (session.user.role !== "SuperAdmin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const denied = await hierarchyChartReadDenied(session);
+  if (denied) return { ok: false, response: denied };
+  return { ok: true, session };
+}
+
+async function requireChartManager(): Promise<
+  { ok: true; session: Session } | { ok: false; response: NextResponse }
+> {
+  const session = await requireSession();
+  if (!session?.user) {
+    return { ok: false, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
-  if (permissionKey) {
-    const denied = await permissionDenied(session, permissionKey);
-    if (denied) return denied;
-  }
-  return null;
+  const denied = await hierarchyManageDenied(session);
+  if (denied) return { ok: false, response: denied };
+  return { ok: true, session };
 }
 
 async function snapshotPerson(mergedSourceUserId: string) {
@@ -97,43 +115,13 @@ async function isDescendantOf(nodeId: string, ancestorId: string): Promise<boole
   return false;
 }
 
-/**
- * Resolve parent assignment from either a person node or a shared either/or link.
- * Layout always hangs under one concrete parentId; the link id marks shared parenting.
- */
-async function resolveParentAssignment(opts: {
-  parentId?: unknown;
-  parentEitherOrLinkId?: unknown;
-}): Promise<
-  | { parentId: string | null; parentEitherOrLinkId: string | null }
-  | { error: string; status: number }
-> {
-  const linkRaw =
-    opts.parentEitherOrLinkId !== undefined &&
-    opts.parentEitherOrLinkId !== null &&
-    opts.parentEitherOrLinkId !== ""
-      ? String(opts.parentEitherOrLinkId).trim()
-      : "";
-
-  if (linkRaw) {
-    const link = await prismaPrimary.orgChartEitherOrLink.findUnique({
-      where: { id: linkRaw },
-      select: { id: true, nodeAId: true, nodeBId: true },
-    });
-    if (!link) {
-      return { error: "Either/or link not found.", status: 400 };
-    }
-    // Canonical layout parent is nodeA (lexicographically smaller id from create).
-    return { parentId: link.nodeAId, parentEitherOrLinkId: link.id };
-  }
-
-  if (opts.parentId === undefined) {
-    return { parentId: null, parentEitherOrLinkId: null };
-  }
-
-  const parentId = opts.parentId ? String(opts.parentId).trim() : null;
+/** Resolve a reports-to person node (or null for top level). */
+async function resolveParentAssignment(
+  rawParentId: unknown,
+): Promise<{ parentId: string | null } | { error: string; status: number }> {
+  const parentId = rawParentId ? String(rawParentId).trim() : null;
   if (!parentId) {
-    return { parentId: null, parentEitherOrLinkId: null };
+    return { parentId: null };
   }
   const parent = await prismaPrimary.orgChartNode.findUnique({
     where: { id: parentId },
@@ -142,12 +130,12 @@ async function resolveParentAssignment(opts: {
   if (!parent) {
     return { error: "Parent node not found.", status: 400 };
   }
-  return { parentId: parent.id, parentEitherOrLinkId: null };
+  return { parentId: parent.id };
 }
 
 export async function GET() {
-  const denied = await guardSuperAdmin();
-  if (denied) return denied;
+  const gate = await requireChartReader();
+  if (!gate.ok) return gate.response;
   const nodes = await prismaPrimary.orgChartNode.findMany({
     include: {
       sectionMemberships: {
@@ -162,9 +150,37 @@ export async function GET() {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
 
+  const access = await getCompanyAccess(gate.session);
+  let visible = nodes;
+  if (!(access.global && !access.currentCompanyId)) {
+    if (!access.currentCompanyId) {
+      visible = [];
+    } else {
+      const [sections, companyMemberMergedIds] = await Promise.all([
+        prismaPrimary.orgChartSection.findMany({
+          select: {
+            id: true,
+            parentId: true,
+            companyTeamId: true,
+            headNodeId: true,
+            reportsToNodeId: true,
+          },
+        }),
+        loadMergedIdsWithCompanyMembership(access.currentCompanyId),
+      ]);
+      const { nodeIds } = scopeOrgChartToCompany({
+        companyId: access.currentCompanyId,
+        sections,
+        nodes,
+        companyMemberMergedIds,
+      });
+      visible = nodes.filter((node) => nodeIds.has(node.id));
+    }
+  }
+
   // Keep node labels in sync: company = default membership, else HRIS company.
   const mergedIds = [
-    ...new Set(nodes.map((n) => n.mergedSourceUserId.trim()).filter(Boolean)),
+    ...new Set(visible.map((n) => n.mergedSourceUserId.trim()).filter(Boolean)),
   ]
     .map((id) => Number(id))
     .filter((id) => Number.isInteger(id) && id > 0);
@@ -209,7 +225,7 @@ export async function GET() {
     );
 
     const refreshOps: Prisma.PrismaPromise<unknown>[] = [];
-    for (const node of nodes) {
+    for (const node of visible) {
       const snap = byMerged.get(node.mergedSourceUserId.trim());
       if (!snap) continue;
       const nextCompany = snap.companyName ?? null;
@@ -236,12 +252,12 @@ export async function GET() {
     }
   }
 
-  return NextResponse.json(nodes);
+  return NextResponse.json(visible);
 }
 
 export async function POST(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const body = (await req.json()) as Record<string, unknown>;
   const fromList = Array.isArray(body.mergedSourceUserIds)
@@ -254,14 +270,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "At least one roster member is required." }, { status: 400 });
   }
 
-  const parentResolved = await resolveParentAssignment({
-    parentId: body.parentId,
-    parentEitherOrLinkId: body.parentEitherOrLinkId,
-  });
+  const parentResolved = await resolveParentAssignment(body.parentId);
   if ("error" in parentResolved) {
     return NextResponse.json({ error: parentResolved.error }, { status: parentResolved.status });
   }
-  const { parentId, parentEitherOrLinkId } = parentResolved;
+  const { parentId } = parentResolved;
 
   const alreadyOnChart = await prismaPrimary.orgChartNode.findMany({
     where: { mergedSourceUserId: { in: mergedSourceUserIds } },
@@ -282,6 +295,13 @@ export async function POST(req: Request) {
     if (!section) {
       return NextResponse.json({ error: "Section not found." }, { status: 400 });
     }
+  }
+  if (sectionId) {
+    const sectionDenied = await denyUnlessSectionsMutable(gate.session, [sectionId]);
+    if (sectionDenied) return sectionDenied;
+  } else {
+    const chartOnlyDenied = await denyChartOnlyMutation(gate.session);
+    if (chartOnlyDenied) return chartOnlyDenied;
   }
 
   // Adding straight into a department: people already on the chart just get
@@ -325,7 +345,6 @@ export async function POST(req: Request) {
                 personRole: person.personRole,
                 companyName: person.companyName,
                 parentId,
-                parentEitherOrLinkId,
                 sectionId,
                 sectionMemberships:
                   sectionId != null
@@ -378,8 +397,8 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const body = await req.json();
 
@@ -387,8 +406,7 @@ export async function PATCH(req: Request) {
   if (
     body.ids !== undefined &&
     body.parentLocked !== undefined &&
-    body.parentId === undefined &&
-    body.parentEitherOrLinkId === undefined
+    body.parentId === undefined
   ) {
     const rawIds: unknown = body.ids;
     const ids = Array.isArray(rawIds)
@@ -397,6 +415,8 @@ export async function PATCH(req: Request) {
     if (ids.length === 0) {
       return NextResponse.json({ error: "At least one node id is required." }, { status: 400 });
     }
+    const lockDenied = await denyUnlessNodesMutable(gate.session, ids);
+    if (lockDenied) return lockDenied;
     const parentLocked = Boolean(body.parentLocked);
     const result = await prismaPrimary.orgChartNode.updateMany({
       where: { id: { in: ids } },
@@ -420,15 +440,14 @@ export async function PATCH(req: Request) {
     if (ids.length === 0) {
       return NextResponse.json({ error: "At least one node id is required." }, { status: 400 });
     }
+    const moveDenied = await denyUnlessNodesMutable(gate.session, ids);
+    if (moveDenied) return moveDenied;
 
-    const parentResolved = await resolveParentAssignment({
-      parentId: body.parentId,
-      parentEitherOrLinkId: body.parentEitherOrLinkId,
-    });
+    const parentResolved = await resolveParentAssignment(body.parentId);
     if ("error" in parentResolved) {
       return NextResponse.json({ error: parentResolved.error }, { status: parentResolved.status });
     }
-    const { parentId, parentEitherOrLinkId } = parentResolved;
+    const { parentId } = parentResolved;
 
     if (parentId && ids.includes(parentId)) {
       return NextResponse.json(
@@ -436,27 +455,9 @@ export async function PATCH(req: Request) {
         { status: 400 },
       );
     }
-    const peerIdsToCheck = new Set<string>();
-    if (parentId) peerIdsToCheck.add(parentId);
-    if (parentEitherOrLinkId) {
-      const link = await prismaPrimary.orgChartEitherOrLink.findUnique({
-        where: { id: parentEitherOrLinkId },
-        select: { nodeAId: true, nodeBId: true },
-      });
-      if (link) {
-        peerIdsToCheck.add(link.nodeAId);
-        peerIdsToCheck.add(link.nodeBId);
-      }
-    }
-    for (const peerId of peerIdsToCheck) {
-      if (ids.includes(peerId)) {
-        return NextResponse.json(
-          { error: "A member cannot report to themselves." },
-          { status: 400 },
-        );
-      }
+    if (parentId) {
       for (const nodeId of ids) {
-        if (await isDescendantOf(nodeId, peerId)) {
+        if (await isDescendantOf(nodeId, parentId)) {
           return NextResponse.json(
             { error: "A member cannot report to one of their own reports." },
             { status: 400 },
@@ -522,7 +523,7 @@ export async function PATCH(req: Request) {
         ops.push(
           prismaPrimary.orgChartNode.update({
             where: { id: siblingId },
-            data: { parentId: oldParentId, sortOrder: i },
+            data: { parentId: oldParentId, parentEitherOrLinkId: null, sortOrder: i },
           }),
         );
       });
@@ -534,7 +535,7 @@ export async function PATCH(req: Request) {
       ops.push(
         prismaPrimary.orgChartNode.update({
           where: { id: n.id },
-          data: { parentId, parentEitherOrLinkId, sortOrder: order++ },
+          data: { parentId, parentEitherOrLinkId: null, sortOrder: order++ },
         }),
       );
     }
@@ -554,6 +555,8 @@ export async function PATCH(req: Request) {
     include: { children: { select: { id: true } } },
   });
   if (!node) return NextResponse.json({ error: "Node not found." }, { status: 404 });
+  const nodeDenied = await denyUnlessNodesMutable(gate.session, [node.id]);
+  if (nodeDenied) return nodeDenied;
 
   // Reorder within the current parent (swap sortOrder with the neighbour).
   if (body.moveUp === true || body.moveDown === true) {
@@ -594,6 +597,8 @@ export async function PATCH(req: Request) {
       if (!section) {
         return NextResponse.json({ error: "Section not found." }, { status: 400 });
       }
+      const sectionDenied = await denyUnlessSectionsMutable(gate.session, [sectionId]);
+      if (sectionDenied) return sectionDenied;
     }
     const updated = await prismaPrimary.orgChartNode.update({
       where: { id: node.id },
@@ -638,25 +643,21 @@ export async function PATCH(req: Request) {
     return NextResponse.json(updated);
   }
 
-  // Reparent: move this node individually under a new manager, shared either/or
-  // link, or root. Unlocked direct reports re-attach to the former parent; locked
-  // children stay under this node and move with it. Sending only parentId (drag/drop)
-  // clears any shared-link assignment on the moved node itself.
-  if (body.parentId !== undefined || body.parentEitherOrLinkId !== undefined) {
+  // Reparent: move this node individually under a new manager or root. Unlocked
+  // direct reports re-attach to the former parent; locked children stay under this
+  // node and move with it. Any legacy shared-pair reference is cleared.
+  if (body.parentId !== undefined) {
     if (node.parentLocked) {
       return NextResponse.json(
         { error: "This member is locked to their current manager. Unlock before changing reports-to." },
         { status: 400 },
       );
     }
-    const resolved = await resolveParentAssignment({
-      parentId: body.parentEitherOrLinkId ? undefined : body.parentId,
-      parentEitherOrLinkId: body.parentEitherOrLinkId,
-    });
+    const resolved = await resolveParentAssignment(body.parentId);
     if ("error" in resolved) {
       return NextResponse.json({ error: resolved.error }, { status: resolved.status });
     }
-    const { parentId, parentEitherOrLinkId } = resolved;
+    const { parentId } = resolved;
 
     if (parentId === node.id) {
       return NextResponse.json(
@@ -664,30 +665,21 @@ export async function PATCH(req: Request) {
         { status: 400 },
       );
     }
-    const peerIdsToCheck = new Set<string>();
-    if (parentId) peerIdsToCheck.add(parentId);
-    if (parentEitherOrLinkId) {
-      const link = await prismaPrimary.orgChartEitherOrLink.findUnique({
-        where: { id: parentEitherOrLinkId },
-        select: { nodeAId: true, nodeBId: true },
-      });
-      if (link) {
-        peerIdsToCheck.add(link.nodeAId);
-        peerIdsToCheck.add(link.nodeBId);
-      }
-    }
-    for (const peerId of peerIdsToCheck) {
-      if (peerId === node.id || (await isDescendantOf(node.id, peerId))) {
-        return NextResponse.json(
-          { error: "A member cannot report to one of their own reports." },
-          { status: 400 },
-        );
-      }
+    if (parentId && (await isDescendantOf(node.id, parentId))) {
+      return NextResponse.json(
+        { error: "A member cannot report to one of their own reports." },
+        { status: 400 },
+      );
     }
 
     const oldParentId = node.parentId;
-    if (parentId === oldParentId && parentEitherOrLinkId === (node.parentEitherOrLinkId ?? null)) {
-      return NextResponse.json(node);
+    if (parentId === oldParentId) {
+      if (node.parentEitherOrLinkId == null) return NextResponse.json(node);
+      const cleared = await prismaPrimary.orgChartNode.update({
+        where: { id: node.id },
+        data: { parentEitherOrLinkId: null },
+      });
+      return NextResponse.json(cleared);
     }
 
     const ops: Prisma.PrismaPromise<unknown>[] = [];
@@ -708,7 +700,7 @@ export async function PATCH(req: Request) {
         ops.push(
           prismaPrimary.orgChartNode.update({
             where: { id: siblingId },
-            data: { parentId: oldParentId, sortOrder: i },
+            data: { parentId: oldParentId, parentEitherOrLinkId: null, sortOrder: i },
           }),
         );
       });
@@ -719,7 +711,7 @@ export async function PATCH(req: Request) {
         where: { id: node.id },
         data: {
           parentId,
-          parentEitherOrLinkId,
+          parentEitherOrLinkId: null,
           sortOrder: await nextSortOrder(parentId),
         },
       }),
@@ -732,8 +724,8 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const denied = await guardSuperAdmin("hierarchy.update");
-  if (denied) return denied;
+  const gate = await requireChartManager();
+  if (!gate.ok) return gate.response;
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
@@ -745,6 +737,8 @@ export async function DELETE(req: Request) {
       include: { children: { select: { id: true } } },
     });
     if (!node) return NextResponse.json({ error: "Node not found." }, { status: 404 });
+    const deleteDenied = await denyUnlessNodesMutable(gate.session, [node.id]);
+    if (deleteDenied) return deleteDenied;
 
     // Collect the full descendant tree and delete deepest-first so hierarchy FKs
     // never block removal (works even if the DB cascade differs from the schema).

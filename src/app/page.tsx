@@ -9,11 +9,21 @@ import {
   customerPendingTicketHref,
 } from "@/modules/requests/customer-pending-resolution";
 import { loadStaffDashboardHome } from "@/lib/dashboard-home";
+import { parseDashboardPage, resolveDashboardTab } from "@/modules/dashboard/dashboard-tabs";
+import {
+  loadDashboardTabPage,
+  loadDashboardTabSummaries,
+  resolveDashboardViewer,
+} from "@/modules/dashboard/dashboard-tabs-server";
 import { safeGetServerSession } from "@/lib/server-session";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const session = await safeGetServerSession();
 
   if (isPersonnelGuardPortalRole(session?.user?.role)) {
@@ -48,10 +58,28 @@ export default async function Home() {
       day: "numeric",
       year: "numeric",
     })} · ${now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
-    const data = await loadStaffDashboardHome(session!);
+    const params = await searchParams;
+    const firstParam = (value: string | string[] | undefined) =>
+      Array.isArray(value) ? value[0] : value;
+    const [data, viewer] = await Promise.all([
+      loadStaffDashboardHome(session!),
+      resolveDashboardViewer(session!),
+    ]);
+    const activeTab = resolveDashboardTab(firstParam(params.tab), viewer.allowed);
+    const tabs = activeTab
+      ? await Promise.all([
+          loadDashboardTabSummaries(viewer),
+          loadDashboardTabPage(viewer, activeTab, parseDashboardPage(firstParam(params.page))),
+        ]).then(([summaries, page]) => ({ summaries, page }))
+      : null;
 
     return (
-      <PersonalizedStaffDashboard data={data} role={user.role ?? "Personnel"} nowLabel={nowLabel} />
+      <PersonalizedStaffDashboard
+        data={data}
+        role={user.role ?? "Personnel"}
+        nowLabel={nowLabel}
+        tabs={tabs}
+      />
     );
   }
 

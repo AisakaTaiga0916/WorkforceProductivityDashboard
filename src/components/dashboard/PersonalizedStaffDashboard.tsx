@@ -3,21 +3,24 @@ import { BarChart3, SlidersHorizontal } from "lucide-react";
 import type { StaffDashboardHome } from "@/lib/dashboard-home";
 import { BRAND_TITLE } from "@/lib/brand";
 import {
-  DashboardActionList,
   DashboardFilterPills,
-  DashboardRecentActivity,
   DashboardSummaryCards,
   type SummaryCard,
 } from "@/components/dashboard/DashboardHomeSections";
+import { DashboardTabs } from "@/components/dashboard/DashboardTabs";
+import type { DashboardTabPage, DashboardTabSummary } from "@/modules/dashboard/dashboard-tabs";
 
 type Props = {
   data: StaffDashboardHome;
   role: string;
   nowLabel: string;
+  /** Null when the viewer holds no dashboard tab. */
+  tabs: { summaries: DashboardTabSummary[]; page: DashboardTabPage } | null;
 };
 
-export function PersonalizedStaffDashboard({ data, nowLabel }: Props) {
+export function PersonalizedStaffDashboard({ data, nowLabel, tabs }: Props) {
   const { summary } = data;
+  const needsActionTab = tabs?.summaries.find((tab) => tab.id === "needs_action") ?? null;
 
   const projectsAtRiskCard: SummaryCard[] =
     summary.projectsAtRisk > 0
@@ -60,13 +63,17 @@ export function PersonalizedStaffDashboard({ data, nowLabel }: Props) {
 
   const adminSummaryCards: SummaryCard[] = data.isAdminView
     ? [
-        {
-          id: "needs-action",
-          label: "Needs your action",
-          value: data.needsAction.length,
-          href: "#needs-action",
-          tone: data.needsAction.length > 0 ? "warning" : "default",
-        },
+        ...(needsActionTab
+          ? [
+              {
+                id: "needs-action",
+                label: "Needs your action",
+                value: needsActionTab.total,
+                href: "/?tab=needs_action",
+                tone: needsActionTab.total > 0 ? "warning" : "default",
+              } satisfies SummaryCard,
+            ]
+          : []),
         {
           id: "open-unassigned",
           label: "Open / Unassigned",
@@ -75,11 +82,11 @@ export function PersonalizedStaffDashboard({ data, nowLabel }: Props) {
           tone: summary.unassigned > 0 ? "warning" : "default",
         },
         {
-          id: "pending-approvals",
-          label: "Pending approvals",
-          value: summary.pendingApprovals,
+          id: "overdue-requests",
+          label: "Overdue requests",
+          value: summary.slaBreached,
           href: "/agent",
-          tone: summary.pendingApprovals > 0 ? "warning" : "default",
+          tone: summary.slaBreached > 0 ? "danger" : "default",
         },
         {
           id: "tasks-due",
@@ -151,48 +158,42 @@ export function PersonalizedStaffDashboard({ data, nowLabel }: Props) {
           ) : null}
         </div>
 
-        {data.isPersonnelView ? (
-          <section className="grid items-start gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <div className="min-w-0 space-y-4 self-start sm:space-y-5">
-              <DashboardActionList
-                title="Assigned to me"
-                emptyMessage="No active assignments."
-                items={data.assignedPreview}
-                viewAllHref="/agent"
-              />
-              <DashboardRecentActivity items={data.recentActivity} />
-            </div>
-            <div className="space-y-4 sm:space-y-5">
-              <DashboardActionList
-                id="needs-action"
-                title="Needs your action"
-                emptyMessage="You're caught up — nothing is waiting on you right now."
-                items={data.needsAction}
-                viewAllHref="/agent"
-              />
-              <DashboardActionList
-                title="Tasks assigned to me"
-                emptyMessage="No tasks assigned to you yet."
-                items={data.overdueItems}
-                viewAllHref="/work/tasks"
-              />
-            </div>
-          </section>
+        {tabs ? (
+          <DashboardTabs
+            key={`${tabs.page.tab}:${tabs.page.page}`}
+            initialTabs={tabs.summaries}
+            initialPage={tabs.page}
+          />
         ) : (
-          <section className="grid items-start gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <DashboardActionList
-              id="needs-action"
-              title="Needs your action"
-              emptyMessage="No urgent items in your scope right now."
-              items={data.needsAction}
-              viewAllHref="/agent"
-            />
-            <div className="min-w-0">
-              <DashboardRecentActivity items={data.recentActivity} />
-            </div>
-          </section>
+          <DashboardNoTabs />
         )}
       </div>
     </main>
+  );
+}
+
+function DashboardNoTabs() {
+  return (
+    <section className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-center sm:rounded-2xl dark:border-zinc-700 dark:bg-zinc-900">
+      <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">No dashboard queues for your role</h2>
+      <p className="mx-auto mt-1 max-w-md text-xs text-zinc-600 dark:text-zinc-400">
+        Your role doesn&apos;t include any Dashboard permissions. Ask an administrator to grant them in Roles &amp;
+        permissions, or go straight to your work.
+      </p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {[
+          { href: "/agent", label: "Requests" },
+          { href: "/work/tasks", label: "Tasks" },
+        ].map((link) => (
+          <Link
+            key={link.href}
+            href={link.href}
+            className="inline-flex items-center rounded-full border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-orange-400 dark:border-zinc-700 dark:text-zinc-300"
+          >
+            {link.label}
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

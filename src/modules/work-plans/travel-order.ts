@@ -52,7 +52,7 @@ export type TravelOrderApprovalLevelDraft = {
    * must still approve.
    */
   optional?: boolean;
-  /** Either/or peers — any one of agentId or these may approve this seat. */
+  /** Alternate approvers stored on this seat — any one of agentId or these may approve. */
   alternateAgentIds?: string[];
 };
 
@@ -209,7 +209,7 @@ export type TravelOrderApprovalLevelDto = {
   approvedByAgent: TravelOrderAgentRef | null;
   /** Optional levels can early-complete the chain and do not block later required levels. */
   optional?: boolean;
-  /** Either/or peers who may also approve this seat. */
+  /** Alternate approvers stored on this seat who may also approve it. */
   alternateAgentIds?: string[];
   alternateAgents?: TravelOrderAgentRef[];
   /** Work Plan seat role (COO / CEO). */
@@ -537,7 +537,7 @@ export type TravelOrderOrgChartPathSeat = {
   agentId: string | null;
   agentName: string | null;
   mergedSourceUserId: string | null;
-  /** Either/or peers linked on the org chart — any one may approve this seat. */
+  /** Alternate approvers to copy onto this seat (none are derived from the org chart). */
   alternateAgents: Array<{
     agentId: string | null;
     agentName: string | null;

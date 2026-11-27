@@ -35,8 +35,8 @@ export function WorkPlanApprovalRecommendationGuide({
     confirmation?.agentName?.trim() || (confirmation?.agentId ? "Assigned personnel" : null);
 
   const helpText = usedFallback
-    ? "Recommended path walks your managers up the org chart, then the team head confirms. The top of the chart is excluded. Fill any missing seat below."
-    : "Recommended path walks your managers up the org chart, then the team head confirms. The top of the chart is excluded. You can still override any seat.";
+    ? "Suggested approvers, taken from the org chart as a starting point. Only the people saved on this work plan can approve. Fill any missing seat below."
+    : "Suggested approvers, taken from the org chart as a starting point. Only the people saved on this work plan can approve. You can change any seat.";
 
   return (
     <div className="rounded-xl border border-orange-200/80 bg-orange-50/40 p-3 dark:border-orange-500/25 dark:bg-orange-950/15 sm:p-4">
@@ -71,7 +71,7 @@ export function WorkPlanApprovalRecommendationGuide({
       {loading ? (
         <p className="mt-3 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
           <Loader2 className="size-3.5 animate-spin" aria-hidden />
-          Loading org-chart recommendations…
+          Loading suggested approvers…
         </p>
       ) : error ? (
         <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{error}</p>
@@ -190,7 +190,7 @@ export function WorkPlanApprovalRecommendationGuide({
         </div>
       ) : (
         <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-          No recommendations yet. Assign approvers from the org chart below.
+          No suggestions yet. Pick each approver below.
         </p>
       )}
     </div>

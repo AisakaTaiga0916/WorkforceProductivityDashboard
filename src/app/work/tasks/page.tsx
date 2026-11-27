@@ -8,10 +8,17 @@ import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-sectio
 import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
 import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
 import { TASK_FREQUENCY_DONUT_KEYS } from "@/modules/tasks/task-metrics-task-type";
-import { AgentKpiKanbanFlow } from "../../agent/kpi-kanban-flow";
+import Link from "next/link";
+import { AgentKpiKanbanFlow, type TaskBoardLane } from "../../agent/kpi-kanban-flow";
 import { TaskBoardFilterBar } from "./task-board-filter-bar";
 
 export const dynamic = "force-dynamic";
+
+const LANE_LABELS: Record<TaskBoardLane, string> = {
+  CURRENT: "Current",
+  DONE: "Done",
+  DELAYED: "Delayed",
+};
 
 function firstQuery(v: string | string[] | undefined) {
   return Array.isArray(v) ? v[0] : v;
@@ -34,6 +41,7 @@ export default async function WorkTasksPage({
     frequency?: string | string[];
     company?: string | string[];
     department?: string | string[];
+    lane?: string | string[];
   }>;
 }) {
   const session = await requireSession();
@@ -44,6 +52,19 @@ export default async function WorkTasksPage({
   const params = await searchParams;
   const focusTaskId = firstQuery(params.task)?.trim() || null;
   const searchQuery = (firstQuery(params.q) ?? "").replace(/^#/, "").trim();
+  const laneFilter = (() => {
+    const v = (firstQuery(params.lane) ?? "").trim().toUpperCase();
+    return v === "CURRENT" || v === "DONE" || v === "DELAYED" ? (v as TaskBoardLane) : null;
+  })();
+  const allLanesHref = (() => {
+    const qs = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      const v = firstQuery(value);
+      if (key !== "lane" && v) qs.set(key, v);
+    }
+    const s = qs.toString();
+    return s ? `/work/tasks?${s}` : "/work/tasks";
+  })();
   const categoryFilter = (() => {
     const v = firstQuery(params.category) ?? "all";
     return v === "task" || v === "project" || v === "field" ? v : "all";
@@ -146,7 +167,19 @@ export default async function WorkTasksPage({
           }}
         />
       </div>
+      {laneFilter ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-orange-300/60 bg-orange-50 px-3 py-2 text-xs text-orange-900 dark:border-orange-500/30 dark:bg-orange-950/20 dark:text-orange-200">
+          <span>
+            Showing <strong>{LANE_LABELS[laneFilter]}</strong> tasks only.
+          </span>
+          <Link href={allLanesHref} className="font-semibold underline-offset-2 hover:underline">
+            Show all lanes
+          </Link>
+        </div>
+      ) : null}
       <AgentKpiKanbanFlow
+        key={laneFilter ?? "all"}
+        laneFilter={laneFilter}
         companyFilterTeamId={companyFilterTeamId}
         orgChartSectionFilterId={departmentFilterSectionId}
         sessionRole={session.user.role}

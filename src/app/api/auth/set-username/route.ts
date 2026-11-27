@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/modules/platform/auth";
+import { safeGetServerSession } from "@/lib/server-session";
 import { findPortalByEmailOnly, findPortalByUsername } from "@/lib/portal-account";
 import { ensureAgentRowForPortalStaff } from "@/lib/admin-roster";
 import { ensureCompanyMembership } from "@/modules/platform/companies/company-membership";
@@ -12,7 +11,7 @@ const USERNAME_RE = /^[a-zA-Z0-9._-]{3,32}$/;
 const VALID_ORG_ROLES = ["Customer", "Personnel"] as const;
 
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
+  const session = await safeGetServerSession();
   if (!session?.user?.email) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }

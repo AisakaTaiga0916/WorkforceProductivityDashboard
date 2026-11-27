@@ -14,6 +14,7 @@
  */
 
 export const PERMISSION_RESOURCES = [
+  "dashboard",
   "requests",
   "tasks",
   "projects",
@@ -28,6 +29,7 @@ export const PERMISSION_RESOURCES = [
 export type PermissionResource = (typeof PERMISSION_RESOURCES)[number];
 
 export const PERMISSION_RESOURCE_LABELS: Record<PermissionResource, string> = {
+  dashboard: "Dashboard",
   requests: "Requests",
   tasks: "Tasks",
   projects: "Projects",
@@ -51,7 +53,14 @@ export const PERMISSION_ACTIONS = [
   "submit",
   "export",
   "archive",
+  "manage",
   "manage_permissions",
+  // Dashboard tabs (one permission per home queue).
+  "needs_action",
+  "assigned_to_me",
+  "tasks_assigned_to_me",
+  "team_queue",
+  "recent_activity",
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -63,6 +72,38 @@ export type PermissionDefinition = {
 };
 
 const CATALOG = [
+  // Dashboard home tabs (data scope and approval seats are enforced separately)
+  {
+    key: "dashboard.needs_action",
+    resource: "dashboard",
+    action: "needs_action",
+    description: "Dashboard tab: approvals, confirmations, and verifications waiting on you.",
+  },
+  {
+    key: "dashboard.assigned_to_me",
+    resource: "dashboard",
+    action: "assigned_to_me",
+    description: "Dashboard tab: active requests assigned to you.",
+  },
+  {
+    key: "dashboard.tasks_assigned_to_me",
+    resource: "dashboard",
+    action: "tasks_assigned_to_me",
+    description: "Dashboard tab: unfinished tasks assigned to you.",
+  },
+  {
+    key: "dashboard.team_queue",
+    resource: "dashboard",
+    action: "team_queue",
+    description: "Dashboard tab: active requests across your company / team scope.",
+  },
+  {
+    key: "dashboard.recent_activity",
+    resource: "dashboard",
+    action: "recent_activity",
+    description:
+      "Dashboard tab: recent request activity (your scope with the team queue, otherwise requests assigned to you).",
+  },
   // Requests (tickets)
   {
     key: "requests.create",
@@ -242,6 +283,13 @@ const CATALOG = [
     resource: "hierarchy",
     action: "update",
     description: "Edit organization-chart nodes, sections, and reporting lines.",
+  },
+  {
+    key: "hierarchy.manage",
+    resource: "hierarchy",
+    action: "manage",
+    description:
+      "Create, rename, and archive teams, assign members, and set a display lead. Does not assign approvers. Company scope is enforced separately.",
   },
 
   // Users / portal accounts

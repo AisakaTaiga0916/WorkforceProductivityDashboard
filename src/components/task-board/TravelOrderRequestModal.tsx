@@ -935,10 +935,11 @@ export function TravelOrderRequestModal({
               }
             />
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Approvals are sequential along the org chart from your manager up. The top of
-              the chart is excluded. After every required approver signs, the confirmer
-              closes the travel order. With 3+ seats, middle approvers can be marked
-              optional via the checkbox. You can override any recommended seat.
+              Approvals go in the order listed above, and only the people saved here can
+              approve — changing the org chart later does not change them. After every
+              required approver signs, the confirmer closes the travel order. With 3+ seats,
+              middle approvers can be marked optional via the checkbox. You can change any
+              suggested seat.
             </p>
           </div>
         ) : null}

@@ -1,15 +1,7 @@
 import { prisma } from "@/modules/platform/db/prisma";
 import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
-import {
-  FTR_STEP_POSITION_CODES,
-  JO_STEP_POSITION_CODES,
-  RFP_STEP_POSITION_CODES,
-  RS_STEP_POSITION_CODES,
-} from "@/modules/hierarchy/position-catalog";
-import type { PaymentApprovalStep } from "@/modules/requests/request-for-payment-approval";
-import type { ItemRequisitionApprovalStep } from "@/modules/requests/item-requisition-approval";
+import { FTR_STEP_POSITION_CODES } from "@/modules/hierarchy/position-catalog";
 import type { FundTransferApprovalStep } from "@/modules/requests/fund-transfer-approval";
-import type { JobOrderApprovalStep } from "@/modules/requests/job-order-approval";
 
 function isAssignmentActive(now: Date, effectiveFrom: Date | null, effectiveTo: Date | null): boolean {
   if (effectiveFrom && effectiveFrom.getTime() > now.getTime()) return false;
@@ -48,8 +40,9 @@ async function listActiveAssignments(positionId: string, companyTeamId?: string 
 }
 
 /**
- * Resolve a single agent id for a position code.
- * Prefers company-scoped assignment, then global; falls back to org-chart manager walk.
+ * Resolve a single agent id for a position code — a create-time default only.
+ * Prefers company-scoped assignment, then global; falls back to the org-chart manager.
+ * Callers copy the result onto the document; it is never used to decide who may approve.
  */
 export async function resolveAgentIdForPositionCode(opts: {
   code: string;
@@ -148,42 +141,10 @@ export type PositionResolutionContext = {
   requestorMergedSourceUserId?: string | null;
 };
 
-export async function resolveRfpAssigneesFromPositions(
-  ctx: PositionResolutionContext,
-): Promise<Partial<Record<PaymentApprovalStep, string>>> {
-  const entries = await Promise.all(
-    (Object.entries(RFP_STEP_POSITION_CODES) as Array<[PaymentApprovalStep, string]>).map(
-      async ([step, code]) => {
-        const agentId = await resolveAgentIdForPositionCode({
-          code,
-          companyTeamId: ctx.companyTeamId,
-          requestorMergedSourceUserId: ctx.requestorMergedSourceUserId,
-        });
-        return [step, agentId] as const;
-      },
-    ),
-  );
-  const out: Partial<Record<PaymentApprovalStep, string>> = {};
-  for (const [step, agentId] of entries) {
-    if (agentId) out[step] = agentId;
-  }
-  return out;
-}
-
-export async function resolveRsAssigneesFromPositions(
-  ctx: PositionResolutionContext,
-): Promise<Partial<Record<ItemRequisitionApprovalStep, string>>> {
-  // Canvassed By is driven by Assignment Board assignee — only resolve Approved By here.
-  const approvedByAgentId = await resolveAgentIdForPositionCode({
-    code: RS_STEP_POSITION_CODES.APPROVED_BY,
-    companyTeamId: ctx.companyTeamId,
-    requestorMergedSourceUserId: ctx.requestorMergedSourceUserId,
-  });
-  const out: Partial<Record<ItemRequisitionApprovalStep, string>> = {};
-  if (approvedByAgentId) out.APPROVED_BY = approvedByAgentId;
-  return out;
-}
-
+/**
+ * Create-time default for FTR seats: position holder, else the requestor's org-chart manager.
+ * The result is copied onto the request; approve-time eligibility uses only the stored seats.
+ */
 export async function resolveFtrAssigneesFromPositions(
   ctx: PositionResolutionContext,
 ): Promise<Partial<Record<FundTransferApprovalStep, string>>> {
@@ -206,25 +167,4 @@ export async function resolveFtrAssigneesFromPositions(
   return out;
 }
 
-export async function resolveJoAssigneesFromPositions(
-  ctx: PositionResolutionContext,
-): Promise<Partial<Record<JobOrderApprovalStep, string>>> {
-  const entries = await Promise.all(
-    (Object.entries(JO_STEP_POSITION_CODES) as Array<[JobOrderApprovalStep, string]>).map(
-      async ([step, code]) => {
-        const agentId = await resolveAgentIdForPositionCode({
-          code,
-          companyTeamId: ctx.companyTeamId,
-          requestorMergedSourceUserId: ctx.requestorMergedSourceUserId,
-        });
-        return [step, agentId] as const;
-      },
-    ),
-  );
-  const out: Partial<Record<JobOrderApprovalStep, string>> = {};
-  for (const [step, agentId] of entries) {
-    if (agentId) out[step] = agentId;
-  }
-  return out;
-}
 

@@ -32,6 +32,10 @@ export type RbacRoleDefinition = {
 };
 
 const EMPLOYEE_GRANTS: readonly PermissionKey[] = [
+  "dashboard.needs_action",
+  "dashboard.assigned_to_me",
+  "dashboard.tasks_assigned_to_me",
+  "dashboard.recent_activity",
   "requests.create",
   "requests.read",
   "requests.update",
@@ -53,6 +57,7 @@ const EMPLOYEE_GRANTS: readonly PermissionKey[] = [
 
 const ADMIN_GRANTS: readonly PermissionKey[] = [
   ...EMPLOYEE_GRANTS,
+  "dashboard.team_queue",
   "requests.assign",
   "tasks.create",
   "tasks.assign",
@@ -64,6 +69,7 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
   "users.update",
   "settings.read",
   "reports.export",
+  "hierarchy.manage",
 ];
 
 /**
@@ -71,6 +77,8 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
  *   short-circuited in `getEffectivePermissions`).
  * - Admin replaces legacy HighAdmin + Admin. No `rbac.*`, `settings.update`,
  *   `hierarchy.update`, or role assignment — company scope still applies.
+ *   Admin does hold `hierarchy.manage` (Workforce → Manage Chart: teams,
+ *   membership, display lead) inside companies they can access.
  * - Employee replaces legacy Personnel. `approve`/`verify` still require the
  *   workflow seat / org-chart eligibility check.
  */

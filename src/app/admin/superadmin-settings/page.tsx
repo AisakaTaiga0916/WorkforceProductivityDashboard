@@ -20,7 +20,7 @@ export default async function SuperAdminSettingsPage({
   // Legacy ?tab=orgchart / ?tab=sections / ?tab=positions → Workforce → Org.
   // Chart, which now owns the chart, sectioning, and positions UI.
   if (tabParam === "orgchart" || tabParam === "sections" || tabParam === "positions") {
-    redirect("/admin/workforce?view=sections");
+    redirect("/admin/workforce?view=org-chart&tab=view");
   }
   const initialTab = parseSuperAdminSettingsTab(tabParam);
 

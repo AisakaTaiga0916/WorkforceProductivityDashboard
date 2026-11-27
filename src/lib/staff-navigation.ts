@@ -56,13 +56,11 @@ const BOARDS: StaffNavSection = {
 const MANAGEMENT: StaffNavSection = {
   id: "management",
   label: "Management",
-  adminOnly: true,
   items: [
     {
       id: "workforce",
       href: "/admin/workforce",
       label: "Workforce",
-      adminOnly: true,
     },
   ],
 };

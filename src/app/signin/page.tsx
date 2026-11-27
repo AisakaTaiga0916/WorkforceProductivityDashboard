@@ -13,7 +13,26 @@ import {
   launchPadOutlineButtonClass,
   launchPadPrimaryButtonClass,
 } from "@/components/auth/SignInLaunchPadShell";
-import { isSessionExpired, logoutExpiredSession } from "@/lib/session-expiry-client";
+import {
+  isSessionExpired,
+  logoutExpiredSession,
+  sessionEndReasonOf,
+} from "@/lib/session-expiry-client";
+import { isSessionEndReason } from "@/modules/platform/auth/session-policy";
+
+/** Banner after an automatic sign-out (`?reason=` set by the proxy / client). */
+function sessionEndedMessage(reason: string | null): string | null {
+  if (reason === "idle") {
+    return "You were signed out after 15 minutes without activity. Please sign in again.";
+  }
+  if (reason === "max_age") {
+    return "Your session reached its 12-hour limit. Please sign in again.";
+  }
+  if (reason === "session-expired" || reason === "session-expired-midnight") {
+    return "Your session expired. Please sign in again.";
+  }
+  return null;
+}
 import { sanitizeCallbackUrl } from "@/lib/session-expiry";
 import { RedirectLoadingIndicator } from "@/components/ui/redirect-loading-indicator";
 
@@ -67,19 +86,13 @@ function SignInForm() {
   const { data: session, status } = useSession();
   const registered = searchParams.get("registered") === "1";
   const sessionExpiredReason = searchParams.get("reason");
-  const sessionExpiredMidnight = sessionExpiredReason === "session-expired-midnight";
-  const sessionExpiredIdle = sessionExpiredReason === "session-expired";
   const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
   const oauthError = oauthErrorMessage(searchParams.get("error"));
   const wantsGoogle = searchParams.get("google") === "1";
   const googleRedirectStarted = useRef(false);
   const banner = registered
     ? "Account created. Sign in with your username and password."
-    : sessionExpiredMidnight
-      ? "Your session ended at midnight. Please sign in again."
-      : sessionExpiredIdle
-        ? "Your session ended after 30 minutes. Please sign in again."
-        : oauthError;
+    : (sessionEndedMessage(sessionExpiredReason) ?? oauthError);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -119,7 +132,7 @@ function SignInForm() {
     if (status !== "authenticated" || !session) return;
     if (isSessionExpired(session)) {
       logoutExpiredSession(
-        sessionExpiredReason === "session-expired-midnight" ? "midnight" : "idle",
+        isSessionEndReason(sessionExpiredReason) ? sessionExpiredReason : sessionEndReasonOf(session),
       );
       return;
     }

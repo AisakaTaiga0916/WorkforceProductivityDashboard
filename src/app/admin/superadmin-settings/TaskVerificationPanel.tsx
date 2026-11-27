@@ -64,7 +64,7 @@ export function TaskVerificationPanel() {
       setSavedEnabled(next);
       setMessage(
         next
-          ? "Task verification is on. Completing work waits for team-head approval."
+          ? "Task verification is on. Completed work waits for the task's verifier or the assignee's team lead."
           : "Task verification is off. Completing work goes straight to Done.",
       );
       window.dispatchEvent(new Event("task-verification-settings-changed"));
@@ -92,8 +92,10 @@ export function TaskVerificationPanel() {
             Task verification
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-            When on, assignees submit completed work for team-head verification before it
-            counts as Done. Turn off to skip that gate platform-wide.
+            When on, assignees submit completed work for verification before it counts as
+            Done. The task&apos;s designated verifier, or else the assignee&apos;s team lead on the
+            org chart, verifies it; a Super Admin can override with a logged reason. Turn off to
+            skip that gate platform-wide.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -181,7 +183,7 @@ export function TaskVerificationPanel() {
             </span>
             <span className="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">
               {enabled
-                ? "Checklist / task completion waits in For verification until a head approves."
+                ? "Checklist / task completion waits in For verification until the verifier or team lead approves."
                 : "Completion marks work Done immediately — no pending verification lane."}
             </span>
           </span>

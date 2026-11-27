@@ -31,6 +31,83 @@ export type PatchNoteSeed = {
 
 export const PATCH_NOTE_SEEDS: PatchNoteSeed[] = [
   {
+    version: "0.7.3",
+    title: "Dashboard queues in tabs",
+    releasedAt: "2026-10-28T00:00:00.000Z",
+    content: {
+      improvements: [
+        {
+          title: "One tab per queue",
+          description:
+            "The Dashboard now shows Needs your action, Assigned to me, My tasks, Team / company, and Activity as tabs below the summary cards. Each tab lists every item, ten per page, and the open tab and page stay in the address bar.",
+        },
+        {
+          title: "Counts and new items",
+          description:
+            "Each tab shows how many items it holds, and a dot marks tabs with items added or changed since you last opened them. Counts refresh when you return to the window. Needs your action matches the Dashboard badge in the sidebar.",
+        },
+        {
+          title: "Tabs follow your role",
+          description:
+            "Administrators choose which tabs a role sees under Roles & permissions (Dashboard group). Employees see their personal queues; Admins also see the Team / company queue. Without any Dashboard permission, the Dashboard link is hidden.",
+        },
+      ],
+    },
+  },
+  {
+    version: "0.7.2",
+    title: "Sign-in sessions: 15-minute idle timeout, 12-hour limit",
+    releasedAt: "2026-10-27T00:00:00.000Z",
+    content: {
+      improvements: [
+        {
+          title: "Idle timeout",
+          description:
+            "You are signed out after 15 minutes without activity (navigating, clicking, or typing). Two minutes before that, a notice offers Stay signed in. Activity in any open tab keeps you signed in.",
+        },
+        {
+          title: "12-hour limit",
+          description:
+            "A session lasts at most 12 hours from sign-in, even while you are active; you will be warned two minutes before. The old end-of-day (midnight) sign-out is gone.",
+        },
+        {
+          title: "Clear sign-in message",
+          description:
+            "After an automatic sign-out the sign-in page says why (inactivity or the 12-hour limit) and returns you to the page you were on.",
+        },
+      ],
+    },
+  },
+  {
+    version: "0.7.1",
+    title: "Approvers come from the document, not the org chart",
+    releasedAt: "2026-10-26T00:00:00.000Z",
+    content: {
+      improvements: [
+        {
+          title: "Approvals follow the people saved on each request or work plan",
+          description:
+            "Payment, requisition, fund transfer, Job Order, and Work Plan approvals are decided only by the approvers saved on that document (plus the matching approve permission). Editing the org chart later never changes who approves an existing request or work plan. Suggested approvers from the org chart are still offered when you create one — you can change any of them.",
+        },
+        {
+          title: "Org chart is structure only",
+          description:
+            "The org chart shows companies, teams, and people. Either/or approval links were removed (they never affected approvals). A team's head is now shown as its Team lead.",
+        },
+        {
+          title: "Job Order assistance team",
+          description:
+            "The Job Order's assignee, its Noted By / Approved By approvers, and Admins manage the assistance team. Being head of the Send-to team no longer grants this on its own.",
+        },
+        {
+          title: "Task verification",
+          description:
+            "Completed tasks are still verified by the task's designated verifier or the assignee's team lead. Super Admin and High Admin no longer verify silently: a Super Admin can override with a required reason, recorded in the task activity log as a Super Admin override.",
+        },
+      ],
+    },
+  },
+  {
     version: "0.7.0",
     title: "Work area: Tasks & Projects split, Job Orders stay requests",
     releasedAt: "2026-10-19T00:00:00.000Z",

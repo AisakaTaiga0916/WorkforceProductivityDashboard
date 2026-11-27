@@ -10,7 +10,6 @@ export type BulkReportsToOptions = {
   managersByLayer: Array<
     [number, { id: string; personName: string; personRole: string | null; companyName: string | null }[]]
   >;
-  eitherOrParentOptions: Array<{ value: string; label: string }>;
   outlineById?: Map<string, string>;
 };
 
@@ -56,15 +55,6 @@ export function OrgChartBulkReportsBar({
           className="h-9 w-full rounded-lg border border-orange-300/80 bg-white px-2 text-xs font-medium text-zinc-900 outline-none focus:border-orange-500/60 disabled:opacity-50 dark:border-orange-800 dark:bg-zinc-950 dark:text-zinc-100"
         >
           <option value="">— Top level ({formatOrgChartLevelLabel(1)}) —</option>
-          {options.eitherOrParentOptions.length > 0 ? (
-            <optgroup label="Shared either / or">
-              {options.eitherOrParentOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
           {options.managersByLayer.map(([level, people]) => (
             <optgroup key={`bulk-level-${level}`} label={formatOrgChartLevelLabel(level)}>
               {people.map((n) => (

@@ -1098,6 +1098,97 @@ html.dark .org-chart-flow {
   box-shadow: 0 0 0 3px rgb(249 115 22 / 0.55);
 }
 
+/* Workforce → View Chart: top-down team tree connectors (teams only). */
+.org-tree {
+  --org-tree-connector: #d4d4d8;
+}
+
+html.dark .org-tree {
+  --org-tree-connector: #52525b;
+}
+
+.org-tree ul {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  padding: 1.25rem 0 0;
+  list-style: none;
+}
+
+.org-tree li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.25rem 0.5rem 0;
+}
+
+.org-tree li::before,
+.org-tree li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 1.25rem;
+  border-top: 2px solid var(--org-tree-connector);
+}
+
+.org-tree li::after {
+  right: auto;
+  left: 50%;
+  border-left: 2px solid var(--org-tree-connector);
+}
+
+.org-tree li:only-child::before,
+.org-tree li:only-child::after {
+  display: none;
+}
+
+.org-tree li:only-child {
+  padding-top: 0;
+}
+
+.org-tree li:first-child::before,
+.org-tree li:last-child::after {
+  border: 0 none;
+}
+
+.org-tree li:last-child::before {
+  border-right: 2px solid var(--org-tree-connector);
+  border-radius: 0 6px 0 0;
+}
+
+.org-tree li:first-child::after {
+  border-radius: 6px 0 0 0;
+}
+
+.org-tree ul ul::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  height: 1.25rem;
+  border-left: 2px solid var(--org-tree-connector);
+}
+
+/* Separate root teams sit side by side without a shared bar. */
+.org-tree > ul {
+  gap: 2rem;
+  padding-top: 0;
+}
+
+.org-tree > ul > li {
+  padding-top: 0;
+}
+
+.org-tree > ul > li::before,
+.org-tree > ul > li::after {
+  display: none;
+}
+
 .jo-job-order-section.jo-section-highlight {
   animation: jo-section-pulse 2.2s ease-out;
   box-shadow: 0 0 0 3px rgb(16 185 129 / 0.45);

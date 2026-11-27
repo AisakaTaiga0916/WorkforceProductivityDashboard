@@ -375,7 +375,7 @@ export function WorkPlanOrderCard({
         </div>
         {approved && isApprovalHierarchySatisfied(levels) && !order.confirmationByAgentId ? (
           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-            Fully approved along the org-chart path.
+            Fully approved.
           </p>
         ) : null}
       </Section>

@@ -9,12 +9,19 @@ export type WorkforceViewVisibility = {
 };
 
 export const WORKFORCE_VIEW_LABELS: Record<WorkforceViewId, string> = {
-  activity: "Activity",
-  sections: "Org. Chart",
+  activity: "Activities",
+  sections: "Org Chart",
 };
 
 export function isWorkforceViewId(value: unknown): value is WorkforceViewId {
   return value === "activity" || value === "sections";
+}
+
+/** `org-chart` is the public query value; stored visibility still uses `sections`. */
+export function canonicalWorkforceView(value: string | null | undefined): WorkforceViewId | null {
+  if (value === "org-chart" || value === "sections") return "sections";
+  if (value === "activity") return "activity";
+  return null;
 }
 
 export function parseWorkforceViewVisibility(raw: unknown): WorkforceViewVisibility {
@@ -49,8 +56,9 @@ export function firstVisibleWorkforceView(
   visibility: WorkforceViewVisibility,
   preferred?: string | null,
 ): WorkforceViewId {
-  if (preferred && isWorkforceViewId(preferred) && isWorkforceViewVisible(visibility, preferred)) {
-    return preferred;
+  const canonical = canonicalWorkforceView(preferred);
+  if (canonical && isWorkforceViewVisible(visibility, canonical)) {
+    return canonical;
   }
   for (const id of WORKFORCE_VIEW_IDS) {
     if (isWorkforceViewVisible(visibility, id)) return id;
