@@ -96,14 +96,15 @@ function BareStaffShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function StaffAppShell({
+function StaffAppShellContent({
   children,
   initialRole,
+  bare,
 }: {
   children: React.ReactNode;
   initialRole?: string;
+  bare: boolean;
 }) {
-  const bare = useBareStaffChrome();
   const isLg = useIsDesktopLg();
   useLockDocumentScroll(isLg || bare);
 
@@ -137,6 +138,43 @@ function StaffAppShell({
         </div>
       </BreadcrumbProvider>
     </GlobalSearchProvider>
+  );
+}
+
+function StaffAppShellWithSearchParams({
+  children,
+  initialRole,
+}: {
+  children: React.ReactNode;
+  initialRole?: string;
+}) {
+  const bare = useBareStaffChrome();
+  return (
+    <StaffAppShellContent bare={bare} initialRole={initialRole}>
+      {children}
+    </StaffAppShellContent>
+  );
+}
+
+function StaffAppShell({
+  children,
+  initialRole,
+}: {
+  children: React.ReactNode;
+  initialRole?: string;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <StaffAppShellContent bare={false} initialRole={initialRole}>
+          {children}
+        </StaffAppShellContent>
+      }
+    >
+      <StaffAppShellWithSearchParams initialRole={initialRole}>
+        {children}
+      </StaffAppShellWithSearchParams>
+    </Suspense>
   );
 }
 
@@ -191,9 +229,5 @@ export function AppChrome({ children, initialRole }: Props) {
     return <CustomerPortalShell>{children}</CustomerPortalShell>;
   }
 
-  return (
-    <Suspense fallback={<StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>}>
-      <StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>
-    </Suspense>
-  );
+  return <StaffAppShell initialRole={initialRole}>{children}</StaffAppShell>;
 }
