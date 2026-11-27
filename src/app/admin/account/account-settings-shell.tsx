@@ -3,7 +3,7 @@
 import { isElevatedPlatformRole, portalRoleDisplayLabel } from "@/lib/staff-role";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import {
   CreditCard,
@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DEFAULT_PASSWORD_RESET } from "@/lib/default-reset-password";
 import { cn } from "@/lib/cn";
 import { MAX_PROFILE_IMAGE_FILE_BYTES } from "@/lib/profile-image-limits";
+import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 
 const BIO_KEY = "admin-account-bio-draft";
 const MAX_BIO = 250;
@@ -66,7 +67,6 @@ const tabs: { id: TabId; label: string; icon: typeof User }[] = [
 
 export function AccountSettingsShell() {
   const { data, status, update: updateSession } = useSession();
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<TabId>("profile");
   const [details, setDetails] = useState<AccountDetails | null>(null);
   const [bio, setBio] = useState("");
@@ -250,7 +250,6 @@ export function AccountSettingsShell() {
     setImagePosY(50);
     setIsFramingEditMode(false);
     setProfileImageMessage("Profile image removed.");
-    if (imageInputRef.current) imageInputRef.current.value = "";
     await updateSession();
     window.dispatchEvent(new Event("profile-image-updated"));
   }
@@ -560,20 +559,18 @@ export function AccountSettingsShell() {
                   <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-600 dark:text-zinc-500">
                     Profile image
                   </p>
-                  <input
-                    ref={imageInputRef}
-                    type="file"
+                  <ClipboardFileDropZone
                     accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple={false}
                     disabled={profileImageBusy}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
+                    busy={profileImageBusy}
+                    browseLabel={profileImageBusy ? "Uploading…" : "Browse"}
+                    hint="Paste (Ctrl+V), drop an image, or browse · PNG, JPG, WEBP, GIF · up to 10 MB"
+                    onFiles={(files) => {
+                      const file = files[0];
                       if (file) void uploadProfileImage(file);
                     }}
-                    className="block w-full text-xs text-zinc-700 file:mr-3 file:rounded-full file:border file:border-zinc-300 file:bg-zinc-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-zinc-800 hover:file:bg-zinc-200 dark:text-zinc-300 dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-200"
                   />
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    PNG, JPG, WEBP, or GIF — up to 10 MB.
-                  </p>
                   <div className="flex items-center gap-2">
                     <Button
                       type="button"

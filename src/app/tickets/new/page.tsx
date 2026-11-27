@@ -6,7 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useState, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -65,13 +65,14 @@ import {
 import { isTicketRequestorRole } from "@/modules/requests/ticket-requestor";
 import { DatePickerField } from "@/components/ui/DatePickerField";
 import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
-import { FileText, Paperclip, Plus, Trash2 } from "lucide-react";
+import { FileText, Plus, Trash2 } from "lucide-react";
 import {
   findOrgChartSectionByName,
   orgChartIntakeSendToDepartments,
   type OrgChartSectionOption,
 } from "@/modules/hierarchy/org-chart-section-display";
 import { IntakeApprovalRecommendationGuide } from "@/components/tickets/IntakeApprovalRecommendationGuide";
+import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 
 function pickImageFiles(list: File[]) {
   return list.filter((f) => isIntakeImageMimeOrName(f.type || "", f.name));
@@ -148,7 +149,6 @@ function NewTicketPageInner({
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status: sessionStatus } = useSession();
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [screenshots, setScreenshots] = useState<File[]>([]);
@@ -729,10 +729,10 @@ function NewTicketPageInner({
         const f = item.getAsFile();
         if (f) files.push(f);
       }
-      const images = pickImageFiles(files);
-      if (images.length === 0) return;
+      const allowed = pickAttachmentFiles(files);
+      if (allowed.length === 0) return;
       e.preventDefault();
-      mergeScreenshotFiles(images);
+      mergeScreenshotFiles(allowed);
     }
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
@@ -741,48 +741,28 @@ function NewTicketPageInner({
   function renderOptionalFieldAttachments(inputId: string) {
     return (
       <div className="mt-2 space-y-2">
-        {/*
-          Do not use Tailwind `sr-only` (clip-path) on file inputs — Chromium/Windows
-          paints a large dark focus block when the native picker opens. Keep the input
-          off-layout and open it via button.click() from a user gesture instead.
-        */}
-        <input
-          ref={attachmentInputRef}
-          id={inputId}
-          type="file"
+        <ClipboardFileDropZone
+          inputId={inputId}
           accept={INTAKE_ATTACHMENT_ACCEPT}
           multiple
-          onChange={(e) => {
-            mergeScreenshotFiles(pickAttachmentFiles(Array.from(e.target.files ?? [])));
-            e.target.value = "";
-          }}
-          className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0"
-          tabIndex={-1}
-          aria-hidden
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => attachmentInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 shadow-sm transition hover:border-orange-500/60 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
-            <Paperclip className="size-3.5 shrink-0" aria-hidden />
-            {screenshots.length === 0 ? "Attach documents / images" : "Add more attachments"}
-          </button>
+          browseLabel={screenshots.length === 0 ? "Attach documents / images" : "Add more"}
+          hint={`Paste (Ctrl+V), drop files, or browse · up to ${MAX_SCREENSHOT_COUNT} files, 5MB each · PDF, Word, Excel, images${
+            screenshots.length > 0 ? ` · ${screenshots.length} attached` : ""
+          }`}
+          onFiles={(files) => mergeScreenshotFiles(pickAttachmentFiles(files))}
+        >
           {screenshots.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setScreenshots([])}
-              className="rounded-md border border-zinc-300 bg-transparent px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
-            >
-              Remove all
-            </button>
+            <div className="mb-2">
+              <button
+                type="button"
+                onClick={() => setScreenshots([])}
+                className="rounded-md border border-zinc-300 bg-transparent px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              >
+                Remove all
+              </button>
+            </div>
           ) : null}
-          <span className="text-[11px] text-zinc-500 dark:text-zinc-500">
-            Optional · up to {MAX_SCREENSHOT_COUNT} files, 5MB each · PDF, Word, Excel, images
-            {screenshots.length > 0 ? ` · ${screenshots.length} attached` : ""}
-          </span>
-        </div>
+        </ClipboardFileDropZone>
         {screenshotPreviews.length > 0 ? (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {screenshotPreviews.map((s, index) => {
@@ -975,17 +955,22 @@ function NewTicketPageInner({
 
       if (canSetIntakeAssignees) {
         if (isPaymentRequest) {
-          const { notedByAgentId, approvedByAgentId, accountingAgentId } = paymentAssignees;
+          const { notedByAgentId, approvedByAgentId, accountingAgentId, financeAgentId } =
+            paymentAssignees;
+          const needsSendToTeamLeader =
+            sendToMode === "department" && Boolean(selectedSendToOrgChartSectionId.trim());
           if (
             (!skipPaymentNotedBy && !notedByAgentId) ||
             (!skipPaymentApprovedBy && !approvedByAgentId) ||
-            (!letAccountingHandlePaymentMode && !accountingAgentId)
+            (!letAccountingHandlePaymentMode && !accountingAgentId) ||
+            (needsSendToTeamLeader && !financeAgentId)
           ) {
             setError(
               [
                 skipPaymentNotedBy ? null : "Noted By",
                 skipPaymentApprovedBy ? null : "Approved By",
                 letAccountingHandlePaymentMode ? null : "Prepared by Bookkeeper",
+                needsSendToTeamLeader ? "Approved By Accounting" : null,
               ]
                 .filter(Boolean)
                 .join(", ") + " are required.",
@@ -997,6 +982,7 @@ function NewTicketPageInner({
             ...(skipPaymentNotedBy ? [] : [notedByAgentId]),
             ...(skipPaymentApprovedBy ? [] : [approvedByAgentId]),
             ...(letAccountingHandlePaymentMode ? [] : [accountingAgentId]),
+            ...(needsSendToTeamLeader ? [financeAgentId] : []),
           ].filter(Boolean);
           if (new Set(roleIds).size !== roleIds.length) {
             setError("Each approval role must be a different person.");
@@ -1181,8 +1167,13 @@ function NewTicketPageInner({
           Object.entries(assignees).filter(([key, v]) => {
             if (typeof v !== "string" || !v.trim()) return false;
             if (isPaymentRequest) {
-              if (key === "financeAgentId") return false;
               if (key === "accountingAgentId" && letAccountingHandlePaymentMode) return false;
+              if (
+                key === "financeAgentId" &&
+                (sendToMode !== "department" || !selectedSendToOrgChartSectionId.trim())
+              ) {
+                return false;
+              }
             }
             return true;
           }),
@@ -1613,6 +1604,7 @@ function NewTicketPageInner({
                         onClick={() => {
                           setSendToMode("company");
                           setSelectedSendToOrgChartSectionId("");
+                          setPaymentAssignees((prev) => ({ ...prev, financeAgentId: "" }));
                         }}
                         className={
                           sendToMode === "company"
@@ -1865,8 +1857,8 @@ function NewTicketPageInner({
                     <span className="mt-0.5 block text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       Hides Mode of payment. After Noted By
                       {skipPaymentApprovedBy ? "" : " and Approved By"} are done, the bookkeeper sets mode of
-                      payment on the ticket. Prepared by Bookkeeper and Approved By Accounting are
-                      assigned on the ticket instead of at intake.
+                      payment on the ticket. Prepared by Bookkeeper is assigned on the ticket; Approved By
+                      Accounting stays locked to the send-to team leader.
                     </span>
                   </span>
                 </label>
@@ -2378,12 +2370,25 @@ function NewTicketPageInner({
                     isPaymentRequest ? skipPaymentApprovedBy : skipJobOrderApprovedBy
                   }
                   deferBookkeeper={letAccountingHandlePaymentMode}
+                  onLockedAssignees={(assignees, people = []) => {
+                    if (!isPaymentRequest) return;
+                    if (people.length > 0) {
+                      setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
+                    }
+                    setPaymentAssignees((prev) => ({
+                      ...prev,
+                      financeAgentId: assignees.financeAgentId ?? "",
+                    }));
+                  }}
                   onApply={(assignees, people = []) => {
                     if (isPaymentRequest) {
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      setPaymentAssignees((prev) => ({ ...prev, ...assignees }));
+                      // Keep financeAgentId locked to send-to team leader (not from recommendations).
+                      const { financeAgentId: _ignoredFinance, ...rest } = assignees;
+                      void _ignoredFinance;
+                      setPaymentAssignees((prev) => ({ ...prev, ...rest }));
                       return;
                     }
                     if (isFundTransferRequest) {
@@ -2473,6 +2478,7 @@ function NewTicketPageInner({
                             ...(letAccountingHandlePaymentMode
                               ? []
                               : [paymentAssignees.accountingAgentId]),
+                            paymentAssignees.financeAgentId,
                           ] as string[]
                         ).filter((id) => id && id !== paymentAssignees[key]),
                       );
@@ -2491,6 +2497,24 @@ function NewTicketPageInner({
                         />
                       );
                     })}
+                    {sendToMode === "department" ? (
+                      <CompanyUserSearchField
+                        label="Approved By Accounting"
+                        required
+                        disabled
+                        users={approvalAgents}
+                        value={paymentAssignees.financeAgentId}
+                        excludedIds={[]}
+                        placeholder={
+                          selectedSendToOrgChartSectionId.trim()
+                            ? paymentAssignees.financeAgentId
+                              ? "Locked to send-to team leader"
+                              : "No team leader found for send-to team"
+                            : "Select Send request to (team) first"
+                        }
+                        onChange={() => undefined}
+                      />
+                    ) : null}
                   </>
                 ) : null}
                 {isFundTransferRequest

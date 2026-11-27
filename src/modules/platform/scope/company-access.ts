@@ -14,6 +14,8 @@ import type { Session } from "next-auth";
 import { prisma } from "@/modules/platform/db/prisma";
 import { isElevatedPlatformRole } from "@/lib/staff-role";
 import { loadCompanyDirectory } from "@/modules/platform/companies/company-directory";
+import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
+import { loadOrgChartRoleCompanyIdsForMergedUser } from "@/modules/platform/scope/org-chart-switchable-teams";
 import {
   CURRENT_COMPANY_COOKIE,
   canAccessCompany,
@@ -75,6 +77,14 @@ const loadCompanyAccessCached = cache(
       ? await loadCompanyMemberships(account.id, account.staffDesignatedCompanyId)
       : [];
     const memberIds = new Set(memberships.map((m) => m.companyId));
+    // Org-chart leads/parents can switch into companies of teams they head or parent,
+    // even without a user_companies row (parent across companies).
+    if (!global && email) {
+      const mergedId = await resolveMergedSourceUserIdForSessionEmail(email);
+      for (const companyId of await loadOrgChartRoleCompanyIdsForMergedUser(mergedId)) {
+        memberIds.add(companyId);
+      }
+    }
     const defaultRow = memberships.find((m) => m.isDefault);
 
     const companies: AccessibleCompany[] = directory.active

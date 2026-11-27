@@ -468,16 +468,33 @@ export async function resolveViewerOrgChartSectionScope(
     resolveOrgChartDownlineScopeForMergedUser(mergedId),
   ]);
   const fromMembership = await expandOrgChartSectionIdsWithDescendants(membershipIds);
-  const sectionIds = [...new Set([...fromMembership, ...downline.sectionIds])];
+  let sectionIds = [...new Set([...fromMembership, ...downline.sectionIds])];
   if (sectionIds.length === 0 && downline.agentIds.length === 0) {
     return { sectionIds: [], agentIds: [] };
+  }
+
+  // Multi-team lead / parent focus: narrow to the active team + its descendants.
+  const { resolveViewerTeamIdForEmail } = await import("@/modules/platform/scope/team-access");
+  const activeTeamId = await resolveViewerTeamIdForEmail(email);
+  if (activeTeamId && sectionIds.includes(activeTeamId)) {
+    const focused = await expandOrgChartSectionIdsWithDescendants([activeTeamId]);
+    const allowed = new Set(focused);
+    sectionIds = sectionIds.filter((id) => allowed.has(id));
+  } else if (activeTeamId) {
+    // Focused team is still valid for the lead/parent even if membership union
+    // omitted it (e.g. parent-only). Scope to that team tree alone.
+    sectionIds = await expandOrgChartSectionIdsWithDescendants([activeTeamId]);
+  }
+
+  if (sectionIds.length === 0 && !activeTeamId) {
+    return { sectionIds: [], agentIds: downline.agentIds };
   }
   const agentIdSets = await Promise.all(
     sectionIds.map((id) => resolveAgentIdsForOrgChartSection(id)),
   );
-  const agentIds = [
-    ...new Set([...agentIdSets.flat(), ...downline.agentIds]),
-  ];
+  const agentIds = activeTeamId
+    ? [...new Set(agentIdSets.flat())]
+    : [...new Set([...agentIdSets.flat(), ...downline.agentIds])];
   return { sectionIds, agentIds };
 }
 
@@ -587,6 +604,16 @@ export async function ticketInViewerSectionScope(input: {
 export async function resolveViewerDepartmentScopeLabel(
   email: string | null | undefined,
 ): Promise<string | null> {
+  const { resolveViewerTeamIdForEmail } = await import("@/modules/platform/scope/team-access");
+  const activeTeamId = await resolveViewerTeamIdForEmail(email);
+  if (activeTeamId) {
+    const focused = await prisma.orgChartSection.findUnique({
+      where: { id: activeTeamId },
+      select: { name: true },
+    });
+    const name = focused?.name?.trim();
+    if (name) return name;
+  }
   const scope = await resolveViewerOrgChartSectionScope(email);
   if (scope.sectionIds.length === 0) return null;
   const sections = await prisma.orgChartSection.findMany({

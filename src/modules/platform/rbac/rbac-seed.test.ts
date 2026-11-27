@@ -93,8 +93,10 @@ describe("system role definitions", () => {
   it("Employee keeps legacy Personnel behaviour", () => {
     const grants = new Set(defaultGrantsForRoleKey(EMPLOYEE_ROLE_KEY));
     expect(grants.has("requests.create")).toBe(true);
+    expect(grants.has("tasks.create")).toBe(true);
     expect(grants.has("tasks.submit")).toBe(true);
     expect(grants.has("tasks.verify")).toBe(true);
+    expect(grants.has("tasks.assign")).toBe(false);
     expect(grants.has("work_plans.approve")).toBe(true);
     expect(grants.has("users.read")).toBe(false);
     expect(grants.has("settings.read")).toBe(false);

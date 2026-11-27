@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Lightbulb, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -19,6 +19,11 @@ type Props = {
     assignees: Record<string, string>,
     people: Array<{ key: string; id: string; name: string }>,
   ) => void;
+  /** Locked / auto-prefilled seats (not shown in the recommendation list). */
+  onLockedAssignees?: (
+    assignees: Record<string, string>,
+    people: Array<{ key: string; id: string; name: string }>,
+  ) => void;
 };
 
 export function IntakeApprovalRecommendationGuide({
@@ -30,10 +35,13 @@ export function IntakeApprovalRecommendationGuide({
   skipApprovedBy = false,
   deferBookkeeper = false,
   onApply,
+  onLockedAssignees,
 }: Props) {
   const [guide, setGuide] = useState<IntakeApprovalRecommendationGuide | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const onLockedAssigneesRef = useRef(onLockedAssignees);
+  onLockedAssigneesRef.current = onLockedAssignees;
 
   const queryKey = useMemo(
     () =>
@@ -82,11 +90,28 @@ export function IntakeApprovalRecommendationGuide({
           throw new Error(body.error ?? "Could not load approval recommendations.");
         }
         const data = (await res.json()) as IntakeApprovalRecommendationGuide;
-        if (!cancelled) setGuide(data);
+        if (!cancelled) {
+          setGuide(data);
+          const locked = (data.lockedAssignees ?? []).filter((seat) => seat.agentId);
+          const assignees: Record<string, string> = {};
+          const people: Array<{ key: string; id: string; name: string }> = [];
+          for (const seat of locked) {
+            if (!seat.agentId) continue;
+            assignees[seat.key] = seat.agentId;
+            people.push({
+              key: seat.key,
+              id: seat.agentId,
+              name: seat.agentName?.trim() || seat.agentId,
+            });
+          }
+          // Always notify (including empty) so the form can clear a stale lock.
+          onLockedAssigneesRef.current?.(assignees, people);
+        }
       } catch (err) {
         if (!cancelled) {
           setGuide(null);
           setError(err instanceof Error ? err.message : "Could not load approval recommendations.");
+          onLockedAssigneesRef.current?.({}, []);
         }
       } finally {
         if (!cancelled) setLoading(false);

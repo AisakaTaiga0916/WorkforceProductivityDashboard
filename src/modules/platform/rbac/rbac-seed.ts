@@ -41,6 +41,7 @@ const EMPLOYEE_GRANTS: readonly PermissionKey[] = [
   "requests.update",
   "requests.submit",
   "requests.approve",
+  "tasks.create",
   "tasks.read",
   "tasks.update",
   "tasks.submit",

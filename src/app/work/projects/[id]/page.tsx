@@ -29,5 +29,10 @@ export default async function WorkProjectDetailPage({
   const project = await getProjectDtoForViewer(viewer, id);
   if (!project) notFound();
 
-  return <ProjectDetailClient initialProject={project} />;
+  const canMultiAssign =
+    session.user.role === "SuperAdmin" ||
+    session.user.role === "HighAdmin" ||
+    session.user.role === "Admin";
+
+  return <ProjectDetailClient initialProject={project} canMultiAssign={canMultiAssign} />;
 }

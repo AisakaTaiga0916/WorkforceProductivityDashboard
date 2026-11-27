@@ -237,6 +237,7 @@ model Agent {
   projectLeadProjects      Project[]      @relation("ProjectLead")
   assignedProjectPhases    ProjectPhase[] @relation("ProjectPhaseAssignee")
   assignedProjectItems     ProjectItem[]  @relation("ProjectItemAssignee")
+  projectItemAssigneeRows  ProjectItemAssignee[] @relation("ProjectItemAssigneeMember")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([teamId, name])
@@ -1163,8 +1164,10 @@ model ProjectItem {
   status          ProjectStatus   @default(PENDING) @map("status")
   priority        ProjectPriority? @map("priority")
   dueDate         DateTime?       @map("due_date") @db.Date
+  /// Primary assignee (first of `assignees`); kept for backward-compatible filters.
   assignedAgentId String?         @map("assigned_agent_id")
   assignedAgent   Agent?          @relation("ProjectItemAssignee", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  assignees       ProjectItemAssignee[]
   sortOrder       Int             @default(0) @map("sort_order")
   /// When the item Start button was pressed.
   startedAt       DateTime?       @map("started_at")
@@ -1172,6 +1175,8 @@ model ProjectItem {
   endedAt         DateTime?       @map("ended_at")
   /// Flat checklist steps under this item (not nested work items).
   checklist       Json?           @map("checklist")
+  /// Item attachments: [{ storedFileName, originalName, mimeType, size, uploadedAt }]
+  attachments     Json?           @map("attachments")
   /// Cutover carry-over of legacy envelope item fields not yet modeled (screenshots, completion modes).
   migratedMeta    Json?           @map("migrated_meta")
   createdAt       DateTime        @default(now()) @map("created_at")
@@ -1179,4 +1184,20 @@ model ProjectItem {
 
   @@index([phaseId, sortOrder])
   @@map("project_items")
+}
+
+/// Extra assignees on a project item (Admin/SA multi-assign). Primary also lives on ProjectItem.assignedAgentId.
+model ProjectItemAssignee {
+  id            String      @id @default(cuid())
+  projectItemId String      @map("project_item_id")
+  projectItem   ProjectItem @relation(fields: [projectItemId], references: [id], onDelete: Cascade)
+  agentId       String      @map("agent_id")
+  agent         Agent       @relation("ProjectItemAssigneeMember", fields: [agentId], references: [id], onDelete: Cascade)
+  sortOrder     Int         @default(0) @map("sort_order")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@unique([projectItemId, agentId])
+  @@index([agentId])
+  @@index([projectItemId, sortOrder])
+  @@map("project_item_assignees")
 }

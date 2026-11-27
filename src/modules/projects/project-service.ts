@@ -17,6 +17,14 @@ import {
   toggleProjectItemChecklistStep,
 } from "@/modules/projects/project-item-checklist";
 import type { SubTaskChecklistItem } from "@/modules/tasks/subtask-checklist-model";
+import {
+  deleteProjectItemAttachmentFile,
+  MAX_PROJECT_ATTACHMENTS_PER_ITEM,
+  parseProjectItemAttachments,
+  persistProjectItemAttachment,
+  validateProjectAttachmentFile,
+  type ProjectItemAttachmentMeta,
+} from "@/modules/projects/project-item-attachments";
 
 export type ProjectViewer = {
   role: string;
@@ -53,9 +61,19 @@ export function projectWhereForViewer(viewer: ProjectViewer): Prisma.ProjectWher
     ors.push({ leadAgentId: viewer.operatorAgentId });
     ors.push({ phases: { some: { assignedAgentId: viewer.operatorAgentId } } });
     ors.push({ phases: { some: { items: { some: { assignedAgentId: viewer.operatorAgentId } } } } });
+    ors.push({
+      phases: {
+        some: { items: { some: { assignees: { some: { agentId: viewer.operatorAgentId } } } } },
+      },
+    });
   }
   return ors.length > 0 ? { OR: ors } : { id: "__none__" };
 }
+
+export type ProjectItemAssigneeDto = {
+  id: string;
+  name: string;
+};
 
 export type ProjectItemDto = {
   id: string;
@@ -65,9 +83,12 @@ export type ProjectItemDto = {
   dueDate: string | null;
   assignedAgentId: string | null;
   assignedAgentName: string | null;
+  /** All assignees on the item (primary first). Admin/SA may set multiple. */
+  assignees: ProjectItemAssigneeDto[];
   startedAt: string | null;
   endedAt: string | null;
   checklist: SubTaskChecklistItem[];
+  attachments: ProjectItemAttachmentMeta[];
 };
 
 export type ProjectActivityDto = {
@@ -112,7 +133,13 @@ const PROJECT_INCLUDE = {
       assignedAgent: { select: { name: true } },
       items: {
         orderBy: { sortOrder: "asc" },
-        include: { assignedAgent: { select: { name: true } } },
+        include: {
+          assignedAgent: { select: { name: true } },
+          assignees: {
+            orderBy: { sortOrder: "asc" },
+            include: { agent: { select: { id: true, name: true } } },
+          },
+        },
       },
     },
   },
@@ -147,19 +174,73 @@ function mapProjectRow(row: ProjectRow, companyNames: Map<string, string>): Proj
       dueDate: toYmd(phase.dueDate),
       assignedAgentId: phase.assignedAgentId,
       assignedAgentName: phase.assignedAgent?.name ?? null,
-      items: phase.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        status: item.status as ProjectStatusValue,
-        priority: item.priority ?? null,
-        dueDate: toYmd(item.dueDate),
-        assignedAgentId: item.assignedAgentId,
-        assignedAgentName: item.assignedAgent?.name ?? null,
-        startedAt: item.startedAt?.toISOString() ?? null,
-        endedAt: item.endedAt?.toISOString() ?? null,
-        checklist: readProjectItemChecklist(item.checklist),
-      })),
+      items: phase.items.map((item) => {
+        const assignees: ProjectItemAssigneeDto[] = item.assignees.map((row) => ({
+          id: row.agent.id,
+          name: row.agent.name,
+        }));
+        if (
+          item.assignedAgentId &&
+          item.assignedAgent &&
+          !assignees.some((a) => a.id === item.assignedAgentId)
+        ) {
+          assignees.unshift({ id: item.assignedAgentId, name: item.assignedAgent.name });
+        }
+        const primary = assignees[0] ?? null;
+        return {
+          id: item.id,
+          title: item.title,
+          status: item.status as ProjectStatusValue,
+          priority: item.priority ?? null,
+          dueDate: toYmd(item.dueDate),
+          assignedAgentId: primary?.id ?? item.assignedAgentId,
+          assignedAgentName: primary?.name ?? item.assignedAgent?.name ?? null,
+          assignees,
+          startedAt: item.startedAt?.toISOString() ?? null,
+          endedAt: item.endedAt?.toISOString() ?? null,
+          checklist: readProjectItemChecklist(item.checklist),
+          attachments: parseProjectItemAttachments(item.attachments),
+        };
+      }),
     })),
+  };
+}
+
+async function replaceProjectItemAssignees(itemId: string, agentIds: string[]) {
+  const uniqueIds = [...new Set(agentIds.map((id) => id.trim()).filter(Boolean))];
+  const agents =
+    uniqueIds.length > 0
+      ? await prisma.agent.findMany({
+          where: { id: { in: uniqueIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+  if (agents.length !== uniqueIds.length) {
+    return { ok: false as const, error: "One or more assignees were not found" };
+  }
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const ordered = uniqueIds.map((id) => byId.get(id)!);
+  await prisma.$transaction([
+    prisma.projectItemAssignee.deleteMany({ where: { projectItemId: itemId } }),
+    ...(ordered.length > 0
+      ? [
+          prisma.projectItemAssignee.createMany({
+            data: ordered.map((agent, index) => ({
+              projectItemId: itemId,
+              agentId: agent.id,
+              sortOrder: index,
+            })),
+          }),
+        ]
+      : []),
+    prisma.projectItem.update({
+      where: { id: itemId },
+      data: { assignedAgentId: ordered[0]?.id ?? null },
+    }),
+  ]);
+  return {
+    ok: true as const,
+    assignees: ordered.map((a) => ({ id: a.id, name: a.name })),
   };
 }
 
@@ -238,6 +319,118 @@ export async function getProjectDtoForViewer(
     loadCompanyNames(),
   ]);
   return row ? mapProjectRow(row, companyNames) : null;
+}
+
+export async function findProjectItemForViewer(
+  viewer: ProjectViewer,
+  projectId: string,
+  itemId: string,
+): Promise<{ projectId: string; itemId: string; title: string; attachments: unknown } | null> {
+  const project = await prisma.project.findFirst({
+    where: { AND: [projectWhereForViewer(viewer), { id: projectId }] },
+    select: { id: true },
+  });
+  if (!project) return null;
+  const item = await prisma.projectItem.findFirst({
+    where: { id: itemId, phase: { projectId } },
+    select: { id: true, title: true, attachments: true },
+  });
+  if (!item) return null;
+  return {
+    projectId: project.id,
+    itemId: item.id,
+    title: item.title,
+    attachments: item.attachments,
+  };
+}
+
+export async function appendProjectItemAttachments(
+  viewer: ProjectViewer,
+  projectId: string,
+  itemId: string,
+  files: File[],
+  author: string,
+): Promise<
+  | { ok: true; project: ProjectDto; attachments: ProjectItemAttachmentMeta[] }
+  | { ok: false; status: number; error: string }
+> {
+  const item = await findProjectItemForViewer(viewer, projectId, itemId);
+  if (!item) return { ok: false, status: 404, error: "Item not found" };
+
+  const current = parseProjectItemAttachments(item.attachments);
+  if (current.length >= MAX_PROJECT_ATTACHMENTS_PER_ITEM) {
+    return {
+      ok: false,
+      status: 400,
+      error: `You can upload up to ${MAX_PROJECT_ATTACHMENTS_PER_ITEM} attachments per item.`,
+    };
+  }
+  const remaining = MAX_PROJECT_ATTACHMENTS_PER_ITEM - current.length;
+  const batch = files.slice(0, remaining);
+  if (batch.length === 0) return { ok: false, status: 400, error: "No files provided" };
+
+  const uploaded: ProjectItemAttachmentMeta[] = [];
+  for (const file of batch) {
+    const validated = validateProjectAttachmentFile(file);
+    if (!validated.ok) {
+      for (const meta of uploaded) {
+        await deleteProjectItemAttachmentFile(projectId, itemId, meta.storedFileName);
+      }
+      return { ok: false, status: 400, error: validated.error };
+    }
+    uploaded.push(
+      await persistProjectItemAttachment(projectId, itemId, file, validated.mimeType),
+    );
+  }
+
+  const next = [...current, ...uploaded];
+  await prisma.projectItem.update({
+    where: { id: itemId },
+    data: { attachments: next as never },
+  });
+  await recordProjectActivity(
+    projectId,
+    author,
+    uploaded.length === 1 ? "Attachment added" : "Attachments added",
+    `${item.title}: ${uploaded.map((a) => a.originalName).join(", ")}`,
+  );
+  const project = await getProjectDtoForViewer(viewer, projectId);
+  if (!project) return { ok: false, status: 404, error: "Project not found" };
+  return { ok: true, project, attachments: next };
+}
+
+export async function removeProjectItemAttachment(
+  viewer: ProjectViewer,
+  projectId: string,
+  itemId: string,
+  storedFileName: string,
+  author: string,
+): Promise<
+  | { ok: true; project: ProjectDto; attachments: ProjectItemAttachmentMeta[] }
+  | { ok: false; status: number; error: string }
+> {
+  const item = await findProjectItemForViewer(viewer, projectId, itemId);
+  if (!item) return { ok: false, status: 404, error: "Item not found" };
+
+  const current = parseProjectItemAttachments(item.attachments);
+  const target = current.find((a) => a.storedFileName === storedFileName);
+  if (!target) return { ok: false, status: 404, error: "Attachment not found" };
+
+  const next = current.filter((a) => a.storedFileName !== storedFileName);
+  await prisma.projectItem.update({
+    where: { id: itemId },
+    data: { attachments: next.length > 0 ? (next as never) : Prisma.DbNull },
+  });
+  await deleteProjectItemAttachmentFile(projectId, itemId, storedFileName);
+  await recordProjectActivity(
+    projectId,
+    author,
+    "Attachment removed",
+    `${item.title}: ${target.originalName}`,
+  );
+  const project = await getProjectDtoForViewer(viewer, projectId);
+  if (!project) return { ok: false, status: 404, error: "Project not found" };
+  return { ok: true, project, attachments: next };
 }
 
 export type CreateProjectInput = {
@@ -542,6 +735,7 @@ async function applyProjectActionInner(
     case "setItemStatus":
     case "setItemDueDate":
     case "setItemAssignee":
+    case "setItemAssignees":
     case "removeItem": {
       const itemId = trimmedString(body.itemId, 64);
       if (!itemId) return ERROR_BAD_REQUEST("Unknown item");
@@ -582,6 +776,27 @@ async function applyProjectActionInner(
         }`;
         break;
       }
+      if (action === "setItemAssignees") {
+        if (!(viewer.role === "SuperAdmin" || viewer.role === "HighAdmin" || viewer.role === "Admin")) {
+          return { status: 403, body: { error: "Only Admin or Super Admin can assign multiple people" } };
+        }
+        const rawIds = Array.isArray(body.assignedAgentIds)
+          ? body.assignedAgentIds.map((id) => String(id ?? "").trim()).filter(Boolean)
+          : [];
+        const replaced = await replaceProjectItemAssignees(itemId, rawIds);
+        if (!replaced.ok) return ERROR_BAD_REQUEST(replaced.error);
+        activitySummary =
+          replaced.assignees.length === 0
+            ? "Item assignees cleared"
+            : replaced.assignees.length === 1
+              ? "Item assignee updated"
+              : "Item assignees updated";
+        activityDetail =
+          replaced.assignees.length === 0
+            ? item.title
+            : `${item.title} → ${replaced.assignees.map((a) => a.name).join(", ")}`;
+        break;
+      }
       {
         const rawId =
           body.assignedAgentId === null || body.assignedAgentId === ""
@@ -590,23 +805,12 @@ async function applyProjectActionInner(
         if (body.assignedAgentId !== null && body.assignedAgentId !== "" && !rawId) {
           return ERROR_BAD_REQUEST("Invalid assignee");
         }
-        if (rawId) {
-          const agent = await prisma.agent.findUnique({
-            where: { id: rawId },
-            select: { id: true, name: true },
-          });
-          if (!agent) return ERROR_BAD_REQUEST("Assignee not found");
-          await prisma.projectItem.update({
-            where: { id: itemId },
-            data: { assignedAgentId: agent.id },
-          });
+        const replaced = await replaceProjectItemAssignees(itemId, rawId ? [rawId] : []);
+        if (!replaced.ok) return ERROR_BAD_REQUEST(replaced.error);
+        if (replaced.assignees[0]) {
           activitySummary = "Item assignee updated";
-          activityDetail = `${item.title} → ${agent.name}`;
+          activityDetail = `${item.title} → ${replaced.assignees[0].name}`;
         } else {
-          await prisma.projectItem.update({
-            where: { id: itemId },
-            data: { assignedAgentId: null },
-          });
           activitySummary = "Item assignee cleared";
           activityDetail = item.title;
         }

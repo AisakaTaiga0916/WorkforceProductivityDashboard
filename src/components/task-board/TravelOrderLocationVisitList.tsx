@@ -26,7 +26,7 @@ type TravelOrderLocationVisitListProps = {
   onCaptureVisit: (loc: TravelOrderLocationDto, action: "start" | "end") => void;
   onOpenGps: (loc: TravelOrderLocationDto, kind: "start" | "end") => void;
   onRemarksChange: (locationId: string, value: string) => void;
-  onUploadImages: (loc: TravelOrderLocationDto, files: FileList | null) => void;
+  onUploadImages: (loc: TravelOrderLocationDto, files: FileList | File[] | null) => void;
   onRemoveImage: (loc: TravelOrderLocationDto, storedFileName: string) => void;
   canAddLocation?: boolean;
   newLocationDraft?: string;
@@ -286,13 +286,13 @@ export function TravelOrderLocationVisitList({
                         }
                         title="Take photo"
                         aria-label="Take photo"
-                        className={`inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-orange-500/50 bg-orange-500/10 text-orange-800 hover:bg-orange-500/20 dark:border-orange-500/40 dark:text-orange-200 dark:hover:bg-orange-950/40 ${
-                          !locActionsEnabled ||
-                          loc.attachments.length >= MAX_LOCATION_IMAGES ||
-                          busyKey === `img-${loc.id}`
-                            ? "pointer-events-none opacity-50"
-                            : ""
-                        }`}
+                        className={cn(
+                          "inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-orange-500/50 bg-orange-500/10 text-orange-800 hover:bg-orange-500/20 dark:border-orange-500/40 dark:text-orange-200 dark:hover:bg-orange-950/40",
+                          (!locActionsEnabled ||
+                            loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                            busyKey === `img-${loc.id}`) &&
+                            "pointer-events-none opacity-50",
+                        )}
                       >
                         {busyKey === `img-${loc.id}` ? (
                           <Loader2 className="size-4 animate-spin" aria-hidden />

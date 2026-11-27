@@ -1,0 +1,57 @@
+import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { safeGetServerSession } from "@/lib/server-session";
+import {
+  ALL_TEAMS_VALUE,
+  CURRENT_TEAM_COOKIE,
+  canAccessTeam,
+  getTeamAccess,
+} from "@/modules/platform/scope/team-access";
+import { encodeTeamContextCookie } from "@/modules/platform/scope/team-access-core";
+
+const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+
+/** GET /api/me/team-context — switcher options for multi-team leads / parents. */
+export async function GET() {
+  const session = await safeGetServerSession();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const access = await getTeamAccess(session);
+  return NextResponse.json({
+    teams: access.teams,
+    currentTeamId: access.currentTeamId,
+  });
+}
+
+/**
+ * POST /api/me/team-context — body `{ teamId: string | "all" }`.
+ * Only teams the user leads or parents. Remembered in a cookie bound to the account.
+ */
+export async function POST(req: Request) {
+  const session = await safeGetServerSession();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const body = (await req.json().catch(() => ({}))) as { teamId?: unknown };
+  const requested = typeof body.teamId === "string" ? body.teamId.trim() : "";
+
+  const access = await getTeamAccess(session);
+  if (!access.portalAccountId) {
+    return NextResponse.json({ error: "No account for this session." }, { status: 403 });
+  }
+
+  let teamId: string | null;
+  if (!requested || requested === ALL_TEAMS_VALUE) {
+    teamId = null;
+  } else if (canAccessTeam(access, requested)) {
+    teamId = requested;
+  } else {
+    return NextResponse.json({ error: "You do not have access to that team." }, { status: 403 });
+  }
+
+  (await cookies()).set(CURRENT_TEAM_COOKIE, encodeTeamContextCookie(access.portalAccountId, teamId), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: COOKIE_MAX_AGE_SECONDS,
+  });
+  return NextResponse.json({ currentTeamId: teamId });
+}

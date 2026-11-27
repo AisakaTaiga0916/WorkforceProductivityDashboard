@@ -18,6 +18,8 @@ import {
   AgentAssigneeSearch,
   type AssigneeSearchAgent,
 } from "@/components/agent-assignee-search";
+import { ProjectItemAssignees } from "@/components/projects/ProjectItemAssignees";
+import { ProjectItemAttachments } from "@/components/projects/ProjectItemAttachments";
 import { ProjectItemChecklist } from "@/components/projects/ProjectItemChecklist";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -321,13 +323,19 @@ function formatStamp(iso: string | null): string | null {
 }
 
 function ItemRow({
+  projectId,
   item,
   agents,
   onPatch,
+  onReplaceProject,
+  canMultiAssign = false,
 }: {
+  projectId: string;
   item: ProjectItemDto;
   agents: AssigneeSearchAgent[];
   onPatch: (body: Record<string, unknown>) => Promise<boolean>;
+  onReplaceProject: (project: ProjectDto) => void;
+  canMultiAssign?: boolean;
 }) {
   const canStart = !item.startedAt && !item.endedAt;
   const canMarkDone = !item.endedAt && item.status !== "DONE";
@@ -372,22 +380,27 @@ function ItemRow({
           onSave={(next) => void onPatch({ action: "renameItem", itemId: item.id, title: next })}
           className="min-w-[8rem] flex-1 text-sm"
         />
-        <div className="min-w-[10rem] flex-1 basis-[10rem]">
-          <AgentAssigneeSearch
-            value={item.assignedAgentId ?? ""}
+        <div className="min-w-[12rem] flex-1 basis-[12rem]">
+          <ProjectItemAssignees
+            assignees={item.assignees ?? []}
             agents={agents}
-            selectedLabel={item.assignedAgentName}
-            placeholder="Assign item…"
-            allowClear
+            multi={canMultiAssign}
             emptyHint={agents.length === 0 ? "No assignees in company roster" : null}
-            inputClassName="rounded-lg border border-zinc-300 bg-white py-1 pl-7 pr-2 text-[11px] dark:border-zinc-700 dark:bg-zinc-950"
-            onSelect={(agentId) =>
+            onChange={(assigneeIds) => {
+              if (canMultiAssign) {
+                void onPatch({
+                  action: "setItemAssignees",
+                  itemId: item.id,
+                  assignedAgentIds: assigneeIds,
+                });
+                return;
+              }
               void onPatch({
                 action: "setItemAssignee",
                 itemId: item.id,
-                assignedAgentId: agentId || null,
-              })
-            }
+                assignedAgentId: assigneeIds[0] ?? null,
+              });
+            }}
           />
         </div>
         <input
@@ -461,6 +474,13 @@ function ItemRow({
           if (item.status === "DONE" || item.endedAt || item.status === "FINALIZING") return;
           void onPatch({ action: "setItemStatus", itemId: item.id, status: "FINALIZING" });
         }}
+      />
+      <ProjectItemAttachments
+        projectId={projectId}
+        itemId={item.id}
+        attachments={item.attachments ?? []}
+        disabled={item.status === "DONE" || Boolean(item.endedAt)}
+        onProject={onReplaceProject}
       />
     </div>
   );
@@ -695,11 +715,15 @@ function ProjectProgressChart({ project }: { project: ProjectDto }) {
 export function ProjectDetailView({
   project,
   patchProject,
+  replaceProject,
   error = null,
+  canMultiAssign = false,
 }: {
   project: ProjectDto;
   patchProject: (body: Record<string, unknown>) => Promise<boolean>;
+  replaceProject: (project: ProjectDto) => void;
   error?: string | null;
+  canMultiAssign?: boolean;
 }) {
   const [addItemDrafts, setAddItemDrafts] = useState<Record<string, string>>({});
   const [addPhaseName, setAddPhaseName] = useState("");
@@ -964,9 +988,12 @@ export function ProjectDetailView({
                     {phase.items.map((item) => (
                       <ItemRow
                         key={item.id}
+                        projectId={project.id}
                         item={item}
                         agents={agents}
                         onPatch={patchAndRefresh}
+                        onReplaceProject={replaceProject}
+                        canMultiAssign={canMultiAssign}
                       />
                     ))}
                   </div>
@@ -1061,7 +1088,7 @@ export function ProjectDetailView({
               </button>
             </div>
             <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              Includes starts, ends, assignees, checklist steps, and remarks.
+              Includes starts, ends, assignees, checklist steps, attachments, and remarks.
             </p>
             <div className="mt-3 max-h-[min(70vh,36rem)] space-y-2 overflow-y-auto pr-1">
               {activitiesLoading && activities.length === 0 ? (

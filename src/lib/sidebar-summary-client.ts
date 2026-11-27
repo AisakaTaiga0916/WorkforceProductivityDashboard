@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { COMPANY_CONTEXT_CHANGED_EVENT } from "@/components/CompanySwitcher";
+import { TEAM_CONTEXT_CHANGED_EVENT } from "@/components/TeamSwitcher";
 
 export type SidebarSummary = {
   open: number;
@@ -85,6 +86,7 @@ function start() {
   }, POLL_MS);
   window.addEventListener("workforce-view-visibility-changed", onContextChanged);
   window.addEventListener(COMPANY_CONTEXT_CHANGED_EVENT, onContextChanged);
+  window.addEventListener(TEAM_CONTEXT_CHANGED_EVENT, onContextChanged);
 }
 
 function stop() {
@@ -92,6 +94,7 @@ function stop() {
   timer = null;
   window.removeEventListener("workforce-view-visibility-changed", onContextChanged);
   window.removeEventListener(COMPANY_CONTEXT_CHANGED_EVENT, onContextChanged);
+  window.removeEventListener(TEAM_CONTEXT_CHANGED_EVENT, onContextChanged);
 }
 
 function subscribe(listener: () => void): () => void {

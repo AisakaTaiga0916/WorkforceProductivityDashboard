@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { Check, CheckCheck, ChevronDown, ChevronUp, Paperclip, Send } from "lucide-react";
 import { getRealtimeSocket } from "@/lib/realtime-client";
 import { INTAKE_ATTACHMENT_ACCEPT } from "@/modules/requests/ticket-intake-screenshots-constants";
+import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 import { cn } from "@/lib/cn";
 import type {
   ChatDeliveryStatus,
@@ -798,46 +799,52 @@ export function RequestChatPanel({
                 ))}
               </ul>
             ) : null}
-            <div className="flex items-end gap-2">
-              <label className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900">
-                <Paperclip className="size-4" />
-                <input
-                  type="file"
+            <div className="space-y-2">
+              {files.length < 5 ? (
+                <ClipboardFileDropZone
                   accept={INTAKE_ATTACHMENT_ACCEPT}
                   multiple
-                  className="sr-only"
-                  onChange={(e) => {
-                    const list = Array.from(e.target.files ?? []);
-                    setFiles((prev) => [...prev, ...list].slice(0, 5));
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <textarea
-                value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  emitTyping();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void send();
+                  disabled={sending}
+                  browseLabel="Attach"
+                  hint="Paste (Ctrl+V), drop files, or browse · up to 5"
+                  onFiles={(picked) =>
+                    setFiles((prev) => [...prev, ...picked].slice(0, 5))
                   }
-                }}
-                rows={2}
-                placeholder="Write a message…"
-                className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none ring-orange-500/30 focus:border-orange-500 focus:ring dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-              <button
-                type="button"
-                disabled={sending || (!draft.trim() && files.length === 0)}
-                onClick={() => void send()}
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white hover:bg-orange-500 disabled:opacity-50"
-                aria-label="Send message"
-              >
-                <Send className="size-4" />
-              </button>
+                />
+              ) : null}
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    emitTyping();
+                  }}
+                  onPaste={(e) => {
+                    const list = Array.from(e.clipboardData?.files ?? []);
+                    if (list.length === 0) return;
+                    e.preventDefault();
+                    setFiles((prev) => [...prev, ...list].slice(0, 5));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                  rows={2}
+                  placeholder="Write a message…"
+                  className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none ring-orange-500/30 focus:border-orange-500 focus:ring dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+                <button
+                  type="button"
+                  disabled={sending || (!draft.trim() && files.length === 0)}
+                  onClick={() => void send()}
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white hover:bg-orange-500 disabled:opacity-50"
+                  aria-label="Send message"
+                >
+                  <Send className="size-4" />
+                </button>
+              </div>
             </div>
           </div>
           )}

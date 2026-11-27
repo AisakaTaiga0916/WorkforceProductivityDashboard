@@ -658,6 +658,10 @@ export async function POST(req: Request) {
           ...(isFormFlag(deferPaymentModeToAccountingRaw)
             ? []
             : [{ key: "accountingAgentId", label: "Prepared by Bookkeeper" }]),
+          // Send-to department: Approved By Accounting = that team's leader (locked at intake).
+          ...(sendToOrgChartSectionId
+            ? [{ key: "financeAgentId", label: "Approved By Accounting" }]
+            : []),
         ],
         FUND_TRANSFER_REQUEST: [
           { key: "recommendingApprovalAgentId", label: "Recommending Approval" },
@@ -1065,6 +1069,9 @@ export async function POST(req: Request) {
               ...(isFormFlag(deferPaymentModeToAccountingRaw)
                 ? []
                 : [pickAgentId(intakeApprovalAssignees.accountingAgentId)]),
+              ...(sendToOrgChartSectionId
+                ? [pickAgentId(intakeApprovalAssignees.financeAgentId)]
+                : []),
             ].filter((v): v is string => Boolean(v))
           : candidateIds;
       const idsToValidate =
@@ -1101,6 +1108,14 @@ export async function POST(req: Request) {
                   pickAgentId(intakeApprovalAssignees.accountingAgentId),
                 ],
               ] as Array<[PaymentApprovalStep, string | null]>)),
+          ...(sendToOrgChartSectionId
+            ? ([
+                [
+                  "APPROVED_BY_FINANCE",
+                  pickAgentId(intakeApprovalAssignees.financeAgentId),
+                ],
+              ] as Array<[PaymentApprovalStep, string | null]>)
+            : []),
         ];
         const seen = new Map<string, PaymentApprovalStep>();
         for (const [step, agentId] of roleEntries) {
@@ -1253,7 +1268,9 @@ export async function POST(req: Request) {
           accountingAgentId: deferPaymentModeToAccounting
             ? null
             : pickAgentId(intakeApprovalAssignees.accountingAgentId),
-          financeAgentId: null,
+          financeAgentId: sendToOrgChartSectionId
+            ? pickAgentId(intakeApprovalAssignees.financeAgentId)
+            : null,
         };
         meta = applyPaymentApprovalAssignees(meta, nextAssignees);
         if (deferPaymentModeToAccounting) {

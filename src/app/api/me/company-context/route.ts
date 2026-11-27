@@ -8,6 +8,8 @@ import {
   getCompanyAccess,
 } from "@/modules/platform/scope/company-access";
 import { encodeCompanyContextCookie } from "@/modules/platform/scope/company-access-core";
+import { CURRENT_TEAM_COOKIE } from "@/modules/platform/scope/team-access-core";
+import { encodeTeamContextCookie } from "@/modules/platform/scope/team-access-core";
 
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
@@ -55,7 +57,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "You do not have access to that company." }, { status: 403 });
   }
 
-  (await cookies()).set(CURRENT_COMPANY_COOKIE, encodeCompanyContextCookie(access.portalAccountId, companyId), {
+  const jar = await cookies();
+  jar.set(CURRENT_COMPANY_COOKIE, encodeCompanyContextCookie(access.portalAccountId, companyId), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: COOKIE_MAX_AGE_SECONDS,
+  });
+  // Company change invalidates a focused team from another company — reset to All teams.
+  jar.set(CURRENT_TEAM_COOKIE, encodeTeamContextCookie(access.portalAccountId, null), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",

@@ -2,7 +2,7 @@ import { isElevatedUserRole } from "@/modules/platform/auth";
 import { KpiFrequency, Prisma } from "@prisma/client/primary";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
-import { permissionDenied } from "@/modules/platform/rbac/permissions";
+import { hasPermission, permissionDenied } from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
 import {
   nextRolloverEligibleAtUtc,
@@ -18,11 +18,13 @@ import {
   type KpiFrequencyCode,
 } from "@/modules/tasks/kpi-recurrence";
 import {
+  addNamedSegmentToSubKpis,
   applyPillarOnlyTaskCreate,
   collectAllSubKpiItems,
   collectChecklistProgressItems,
   getPillarScreenshots,
   getPillarCompletionRequirements,
+  hasBoardMoveBlockingSubtasks,
   hasSubKpiAssignedTo,
   isPillarOnlyTask,
   pillarScreenshotUploadEnabled,
@@ -773,6 +775,12 @@ export async function GET(req: Request) {
       };
     }),
     canAssignWork: perms.canAssignWork,
+    canCreateTasks:
+      perms.canAssignWork ||
+      (await hasPermission(session, "tasks.create")) ||
+      session.user.role === "Personnel" ||
+      session.user.role === "Personnel-Guard",
+    createAssignsToSelfOnly: !perms.canAssignWork,
     canUnassignWork: isElevatedUserRole(session.user.role),
     canCompleteUnassignedWork: isElevatedUserRole(session.user.role),
     canAssignOffline:
@@ -795,8 +803,14 @@ export async function POST(req: Request) {
   if (moduleOff) return moduleOff;
   const perms = await resolveOpsPermissions(session);
   if (!perms.canAssignWork) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const isStaffEmployee =
+      session.user.role === "Personnel" || session.user.role === "Personnel-Guard";
+    const denied = await permissionDenied(session, "tasks.create");
+    // Personnel maps to Employee RBAC; allow create-for-self even before a reseed
+    // grants tasks.create on the Employee role row.
+    if (denied && !isStaffEmployee) return denied;
   }
+  const createForSelfOnly = !perms.canAssignWork;
 
   const body = (await req.json()) as {
     title?: string;
@@ -898,7 +912,22 @@ export async function POST(req: Request) {
     recurrenceMonthDay = dom;
   }
 
-  const assigneeId = body.assignedAgentId?.trim() ?? "";
+  let assigneeId = body.assignedAgentId?.trim() ?? "";
+  if (createForSelfOnly) {
+    if (!perms.operator?.id) {
+      return NextResponse.json(
+        { error: "Your account is not linked to a workforce profile. Ask an admin to link it before creating tasks." },
+        { status: 403 },
+      );
+    }
+    if (assigneeId && assigneeId !== perms.operator.id) {
+      return NextResponse.json(
+        { error: "Employees can only create tasks assigned to themselves." },
+        { status: 403 },
+      );
+    }
+    assigneeId = perms.operator.id;
+  }
   const assignee = assigneeId
     ? await prisma.agent.findUnique({
         where: { id: assigneeId },
@@ -909,6 +938,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Assignee not found." }, { status: 404 });
   }
   const verifierIdRaw = typeof body.verifierAgentId === "string" ? body.verifierAgentId.trim() : "";
+  if (createForSelfOnly && verifierIdRaw) {
+    return NextResponse.json(
+      { error: "Employees cannot set a verifier when creating their own task." },
+      { status: 403 },
+    );
+  }
   const verifier = verifierIdRaw
     ? await prisma.agent.findUnique({
         where: { id: verifierIdRaw },
@@ -920,6 +955,7 @@ export async function POST(req: Request) {
   }
   if (
     assigneeId &&
+    !createForSelfOnly &&
     !isElevatedUserRole(session.user.role) &&
     (await isTaskAssignmentOnDutyRequired()) &&
     !(await isAgentOnDutyFromMergedDb(assigneeId))
@@ -932,7 +968,22 @@ export async function POST(req: Request) {
 
   const scopedCompanyTeamIdRaw = body.scopedCompanyTeamId?.trim() ?? "";
   let scopedCompanyTeamId: string | null = null;
-  if (scopedCompanyTeamIdRaw) {
+  if (createForSelfOnly) {
+    const viewerCompanyId = await resolveViewerCompanyId(session);
+    if (!viewerCompanyId) {
+      return NextResponse.json(
+        { error: "Join a company before creating tasks." },
+        { status: 403 },
+      );
+    }
+    if (scopedCompanyTeamIdRaw && scopedCompanyTeamIdRaw !== viewerCompanyId) {
+      return NextResponse.json(
+        { error: "Employees can only create tasks in their current company." },
+        { status: 403 },
+      );
+    }
+    scopedCompanyTeamId = viewerCompanyId;
+  } else if (scopedCompanyTeamIdRaw) {
     const companyTeam = await prisma.company.findFirst({
       where: { id: scopedCompanyTeamIdRaw, ...ACTIVE_COMPANY_WHERE },
       select: { id: true },
@@ -1196,6 +1247,8 @@ export async function PATCH(req: Request) {
     subKpiId?: string;
     done?: boolean;
     markAllDone?: boolean;
+    /** Admin/SA: append an empty named segment on a running task. */
+    addSegment?: { label?: string };
     structuredSubKpis?: unknown;
     assignedAgentId?: string;
     verifierAgentId?: string | null;
@@ -3161,6 +3214,40 @@ export async function PATCH(req: Request) {
     return respondUpdated(updated);
   }
 
+  if (body.addSegment !== undefined) {
+    if (!perms.isAdminRole) {
+      return NextResponse.json(
+        { error: "Only Admin or Super Admin can add segments on a running task." },
+        { status: 403 },
+      );
+    }
+    if (isItProjectImplementationPillar(kpiRow.title)) {
+      return NextResponse.json(
+        { error: "Use phase controls for IT Project Implementation checklists." },
+        { status: 400 },
+      );
+    }
+    const result = addNamedSegmentToSubKpis(kpiRow.subKpis, String(body.addSegment?.label ?? ""));
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+    const updated = await prisma.kpiMaintenance.update({
+      where: { id },
+      data: { subKpis: result.next },
+    });
+    try {
+      await logKpiActivity({
+        kpiMaintenanceId: id,
+        author: session.user.name?.trim() || session.user.email?.trim() || "User",
+        summary: "Segment added",
+        detail: `${result.label} · ${new Date().toLocaleString()}`,
+      });
+    } catch (e) {
+      console.error("[kpi-maintenance PATCH] segment audit failed", e);
+    }
+    return respondUpdated(updated);
+  }
+
   const markAllDone = body.markAllDone;
   const subKpiId = body.subKpiId?.trim() ?? "";
   if (subKpiId && !canCompleteSubKpi(subKpiId)) {
@@ -3173,6 +3260,12 @@ export async function PATCH(req: Request) {
   if (typeof markAllDone !== "boolean" && (!subKpiId || typeof body.done !== "boolean")) {
     return NextResponse.json(
       { error: "Provide either markAllDone OR (subKpiId + done). Use structuredSubKpis to reorganize checklist." },
+      { status: 400 },
+    );
+  }
+  if (typeof markAllDone === "boolean" && hasBoardMoveBlockingSubtasks(kpiRow.subKpis)) {
+    return NextResponse.json(
+      { error: "Tasks with subtasks can't be moved on the board." },
       { status: 400 },
     );
   }

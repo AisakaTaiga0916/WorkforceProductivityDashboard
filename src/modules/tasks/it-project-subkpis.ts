@@ -13,8 +13,6 @@ import { normalizeTimeZone } from "@/modules/tasks/kpi-recurrence";
 import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
 import { parseTaskScreenshotMetaList } from "@/modules/tasks/task-screenshot-meta";
 import { hasValidActualDate, normalizeOptionalUsDate } from "@/lib/us-date-format";
-import { checklistFieldFromRaw } from "@/modules/tasks/subtask-checklist-model";
-
 export type ItProjectPhase = {
   id: string;
   name: string;
@@ -119,7 +117,6 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
     ...(assistanceRequested ? { assistanceRequested: true } : {}),
     ...(assistanceRequestedAt ? { assistanceRequestedAt } : {}),
     ...(assistanceRequestedBy ? { assistanceRequestedBy } : {}),
-    ...checklistFieldFromRaw(r?.checklist),
   };
 }
 
@@ -222,7 +219,6 @@ export function wrapItProjectSubKpis(data: ItProjectData): Prisma.InputJsonValue
         ...(it.assistanceRequested ? { assistanceRequested: true } : {}),
         ...(it.assistanceRequestedAt ? { assistanceRequestedAt: it.assistanceRequestedAt } : {}),
         ...(it.assistanceRequestedBy ? { assistanceRequestedBy: it.assistanceRequestedBy } : {}),
-        ...(it.checklist && it.checklist.length > 0 ? { checklist: it.checklist } : {}),
       })),
     })),
   } as Prisma.InputJsonValue;

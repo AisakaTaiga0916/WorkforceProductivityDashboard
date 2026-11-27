@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { CompanySwitcher } from "@/components/CompanySwitcher";
+import { TeamSwitcher } from "@/components/TeamSwitcher";
 import { useSidebarSummary, type SidebarSummary } from "@/lib/sidebar-summary-client";
 
 type ShortcutDef = {
@@ -245,12 +246,7 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
                 Team
               </p>
-              <p
-                className="mt-0.5 truncate text-[11px] font-semibold text-zinc-800 dark:text-zinc-100"
-                title={summary.departmentDesignation ?? "Not set"}
-              >
-                {summary.departmentDesignation ?? "Not set"}
-              </p>
+              <TeamSwitcher fallbackLabel={summary.departmentDesignation} />
             </div>
           </div>
         </div>

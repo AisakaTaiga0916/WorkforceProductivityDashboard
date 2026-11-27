@@ -66,11 +66,18 @@ type Props = {
   onMaintenanceRecordsUpdated?: (rows: KpiDefinitionMaintenanceRecord[]) => void;
   /** When true, omit outer card chrome (for use inside a popup). */
   embedded?: boolean;
+  /** Employee create-own-task: lock assignee to the signed-in operator. */
+  createForSelfOnly?: boolean;
+  selfAssigneeId?: string | null;
+  selfAssigneeName?: string | null;
 };
 
 export function KpiDefinitionConsole({
   onMaintenanceRecordsUpdated,
   embedded = false,
+  createForSelfOnly = false,
+  selfAssigneeId = null,
+  selfAssigneeName = null,
 }: Props) {
   const [recurrenceTz, setRecurrenceTz] = useState(DEFAULT_TIME_ZONE);
   const [mainTaskDraft, setMainTaskDraft] = useState("");
@@ -184,7 +191,7 @@ export function KpiDefinitionConsole({
     ? draftSegments.reduce((a, s) => a + s.items.length, 0)
     : subKpisDraft.length;
   // Always offer "Segment this checklist" in the subtask popup (no min-count gate).
-  const showSegmentedCreateOption = kpiMaintenanceAssignWork;
+  const showSegmentedCreateOption = kpiMaintenanceAssignWork || createForSelfOnly;
 
   const completionRequirements = useMemo<SubKpiCompletionRequirements>(
     () => ({
@@ -328,15 +335,23 @@ export function KpiDefinitionConsole({
       }
     }
 
+    if (createForSelfOnly && !selfAssigneeId) {
+      setError("Your workforce profile is not linked. Ask an admin before creating tasks.");
+      return;
+    }
+
     const body: Record<string, unknown> = {
       title,
       frequency: freqUpper,
       isRecurring: maintenanceIsRecurring,
-      enableSubtaskAssignees: enableSubtaskAssignees === true,
+      enableSubtaskAssignees: createForSelfOnly ? false : enableSubtaskAssignees === true,
       mainTask: mainTaskDraft.trim(),
       completionRequirements,
       invertedRecording: invertedRecording === true,
     };
+    if (createForSelfOnly && selfAssigneeId) {
+      body.assignedAgentId = selfAssigneeId;
+    }
     if (scopedCompanyTeamId) body.scopedCompanyTeamId = scopedCompanyTeamId;
     if (completionRequirements.numerical) {
       const targetRaw = numericalTargetDraft.trim();
@@ -461,7 +476,7 @@ export function KpiDefinitionConsole({
   }
 
   /** Form is available whenever the operator can create work — no task-group pick required. */
-  const formUnlocked = kpiMaintenanceAssignWork;
+  const formUnlocked = kpiMaintenanceAssignWork || createForSelfOnly;
 
   return (
     <section
@@ -487,6 +502,13 @@ export function KpiDefinitionConsole({
         </p>
       ) : null}
       <div className={cn("grid gap-2.5 md:grid-cols-2", embedded ? "mt-0" : "mt-4")}>
+        {createForSelfOnly ? (
+          <p className="rounded-xl border border-orange-300/60 bg-orange-50 px-3 py-2 text-xs text-orange-900 md:col-span-2 dark:border-orange-800/50 dark:bg-orange-950/30 dark:text-orange-200">
+            Assignee locked to you
+            {selfAssigneeName ? ` (${selfAssigneeName})` : ""}. You can only create tasks for yourself in
+            your current company.
+          </p>
+        ) : null}
         {kpiMaintenanceAssignWork ? (
           <p className="text-xs text-zinc-500 md:col-span-2 dark:text-zinc-400">
             Tasks can be recurring or one-off. Field travel is filed under{" "}

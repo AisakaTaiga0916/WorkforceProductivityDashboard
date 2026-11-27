@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { DateTime } from "luxon";
-import { FileText, Loader2, Paperclip, Plus, X } from "lucide-react";
+import { FileText, Loader2, X } from "lucide-react";
 import { INTAKE_ATTACHMENT_ACCEPT } from "@/modules/requests/ticket-intake-screenshots-constants";
+import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 import { MapLocationPicker } from "@/components/task-board/MapLocationPicker";
 import {
   TravelOrderPageNav,
@@ -904,15 +905,15 @@ export function TravelOrderSummaryPanel({
     remarksTimers.current.set(key, timer);
   }
 
-  async function uploadOrderAttachments(order: TravelOrderDto, fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return;
+  async function uploadOrderAttachments(order: TravelOrderDto, fileList: FileList | File[] | null) {
+    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)) return;
     const existing = order.attachments ?? [];
     const remaining = MAX_TRAVEL_ORDER_ATTACHMENTS - existing.length;
     if (remaining <= 0) {
       setActionError(`You can attach at most ${MAX_TRAVEL_ORDER_ATTACHMENTS} files.`);
       return;
     }
-    const files = Array.from(fileList).slice(0, remaining);
+    const files = (Array.isArray(fileList) ? fileList : Array.from(fileList)).slice(0, remaining);
     const key = `order-att-${order.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -966,14 +967,18 @@ export function TravelOrderSummaryPanel({
     }
   }
 
-  async function uploadLocationImages(order: TravelOrderDto, loc: TravelOrderLocationDto, fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return;
+  async function uploadLocationImages(
+    order: TravelOrderDto,
+    loc: TravelOrderLocationDto,
+    fileList: FileList | File[] | null,
+  ) {
+    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)) return;
     const remaining = MAX_LOCATION_IMAGES - loc.attachments.length;
     if (remaining <= 0) {
       setActionError(`At most ${MAX_LOCATION_IMAGES} images per location.`);
       return;
     }
-    const files = Array.from(fileList).slice(0, remaining);
+    const files = (Array.isArray(fileList) ? fileList : Array.from(fileList)).slice(0, remaining);
     const key = `img-${loc.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -1489,43 +1494,21 @@ export function TravelOrderSummaryPanel({
                             })}
                           </ul>
                         ) : null}
-                        {canManageAttachments ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              id={`travel-order-att-${order.id}`}
-                              type="file"
-                              multiple
-                              accept={INTAKE_ATTACHMENT_ACCEPT}
-                              className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0"
-                              tabIndex={-1}
-                              aria-hidden
-                              disabled={uploadBusy || remainingSlots <= 0}
-                              onChange={(e) => {
-                                void uploadOrderAttachments(order, e.target.files);
-                                e.target.value = "";
-                              }}
-                            />
-                            <button
-                              type="button"
-                              disabled={uploadBusy || remainingSlots <= 0}
-                              onClick={() =>
-                                document.getElementById(`travel-order-att-${order.id}`)?.click()
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:pointer-events-none disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                            >
-                              {uploadBusy ? (
-                                <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                              ) : (
-                                <Plus className="size-3.5" aria-hidden />
-                              )}
-                              <Paperclip className="size-3.5" aria-hidden />
-                              Add files
-                            </button>
-                            <span className="text-[10px] text-zinc-500">
-                              {attachments.length}/{MAX_TRAVEL_ORDER_ATTACHMENTS} · PDF, Word, Excel,
-                              images · available while travel order is running
-                            </span>
-                          </div>
+                        {canManageAttachments && remainingSlots > 0 ? (
+                          <ClipboardFileDropZone
+                            inputId={`travel-order-att-${order.id}`}
+                            accept={INTAKE_ATTACHMENT_ACCEPT}
+                            multiple
+                            disabled={uploadBusy}
+                            busy={uploadBusy}
+                            browseLabel={uploadBusy ? "Uploading…" : "Browse"}
+                            hint={`Paste (Ctrl+V), drop, or browse · ${attachments.length}/${MAX_TRAVEL_ORDER_ATTACHMENTS} · PDF, Word, Excel, images`}
+                            onFiles={(files) => void uploadOrderAttachments(order, files)}
+                          />
+                        ) : canManageAttachments ? (
+                          <span className="text-[10px] text-zinc-500">
+                            {attachments.length}/{MAX_TRAVEL_ORDER_ATTACHMENTS} · attachment limit reached
+                          </span>
                         ) : null}
                       </div>
                     );

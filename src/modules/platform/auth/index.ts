@@ -28,10 +28,13 @@ function isActivityUpdate(data: unknown): boolean {
 }
 import { cookies } from "next/headers";
 import { CURRENT_COMPANY_COOKIE } from "@/modules/platform/scope/company-access-core";
+import { CURRENT_TEAM_COOKIE } from "@/modules/platform/scope/team-access-core";
 
 async function clearCompanyContextCookie(): Promise<void> {
   try {
-    (await cookies()).delete(CURRENT_COMPANY_COOKIE);
+    const jar = await cookies();
+    jar.delete(CURRENT_COMPANY_COOKIE);
+    jar.delete(CURRENT_TEAM_COOKIE);
   } catch {
     // Not in a mutable request context.
   }

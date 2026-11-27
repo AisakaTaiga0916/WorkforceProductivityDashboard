@@ -59,6 +59,11 @@ export type IntakeApprovalRecommendationGuide = {
   requestingCompanyTeamId: string | null;
   requestingCompanyName: string | null;
   seats: IntakeApprovalRecommendationSeat[];
+  /**
+   * Auto-locked seats (e.g. RFP Approved By Accounting = send-to team leader).
+   * Shown as prefilled fields on the form — not listed in recommendation seats.
+   */
+  lockedAssignees: IntakeApprovalRecommendationSeat[];
 };
 
 function isAssignmentActive(now: Date, effectiveFrom: Date | null, effectiveTo: Date | null): boolean {
@@ -840,6 +845,7 @@ export async function resolveIntakeApprovalRecommendations(opts: {
     : null;
 
   const seats: IntakeApprovalRecommendationSeat[] = [];
+  const lockedAssignees: IntakeApprovalRecommendationSeat[] = [];
 
   if (opts.requestType === "REQUEST_FOR_PAYMENT") {
     if (!opts.skipNotedBy) {
@@ -880,6 +886,17 @@ export async function resolveIntakeApprovalRecommendations(opts: {
         }),
       );
     }
+    // Approved By Accounting = leader of the send-to team (locked / not a recommendation).
+    lockedAssignees.push(
+      await selectedSectionHeadSeat(
+        "financeAgentId",
+        "Approved By Accounting",
+        sendToSectionId,
+        sendToNames.sectionName,
+        maps,
+        "Select Send request to (team) to lock Approved By Accounting to that team’s leader.",
+      ),
+    );
   }
 
   if (opts.requestType === "FUND_TRANSFER_REQUEST") {
@@ -967,5 +984,6 @@ export async function resolveIntakeApprovalRecommendations(opts: {
     requestingCompanyTeamId,
     requestingCompanyName,
     seats,
+    lockedAssignees,
   };
 }

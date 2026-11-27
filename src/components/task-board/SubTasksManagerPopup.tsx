@@ -84,6 +84,7 @@ export function SubTasksManagerPopup({
   const [taskDueDate, setTaskDueDate] = useState<string | null>(null);
   const [checklistSegmented, setChecklistSegmented] = useState(false);
   const [segmentDefs, setSegmentDefs] = useState<Array<{ id: string; label: string }>>([]);
+  const [newSegmentLabel, setNewSegmentLabel] = useState("");
 
   const segments = useMemo(() => {
     if (segmentDefs.length > 0) return segmentDefs;
@@ -207,6 +208,7 @@ export function SubTasksManagerPopup({
       setTaskDueDate(null);
       setChecklistSegmented(false);
       setSegmentDefs([]);
+      setNewSegmentLabel("");
       setLoading(true);
     }
   }
@@ -244,6 +246,37 @@ export function SubTasksManagerPopup({
     } catch {
       setError(failMessage);
       return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addSegment() {
+    const label = newSegmentLabel.trim();
+    if (!label) {
+      setError("Segment label is required.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(`/api/kpi-maintenance?tz=${encodeURIComponent(tz)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: taskId, addSegment: { label } }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Could not add the segment.");
+        return;
+      }
+      setNewSegmentLabel("");
+      setSuccess(`Segment “${label}” added.`);
+      onChanged();
+      await loadSubtasks();
+    } catch {
+      setError("Could not add the segment.");
     } finally {
       setBusy(false);
     }
@@ -769,6 +802,36 @@ export function SubTasksManagerPopup({
                   Copy to Segment
                 </button>
               </div>
+            </div>
+          ) : null}
+
+          {canManage ? (
+            <div className="flex flex-wrap items-end gap-2 rounded-xl border border-zinc-200 bg-zinc-50/80 p-2.5 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <label className="min-w-[12rem] flex-1 text-[10px] font-bold uppercase tracking-wide text-zinc-500">
+                Add segment
+                <input
+                  value={newSegmentLabel}
+                  disabled={busy}
+                  onChange={(e) => setNewSegmentLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void addSegment();
+                    }
+                  }}
+                  placeholder="e.g. Phase 2"
+                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold normal-case tracking-normal text-zinc-900 outline-none focus:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy || !newSegmentLabel.trim()}
+                onClick={() => void addSegment()}
+                className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="size-3.5" aria-hidden />
+                Add segment
+              </button>
             </div>
           ) : null}
 

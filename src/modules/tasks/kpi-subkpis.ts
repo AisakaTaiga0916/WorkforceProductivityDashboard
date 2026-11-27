@@ -52,12 +52,6 @@ import {
   type SubKpiCompletionMode,
   type SubKpiCompletionRequirements,
 } from "@/modules/tasks/sub-kpi-completion-mode";
-import {
-  checklistFieldFromRaw,
-  cloneSubTaskChecklistForCopy,
-  type SubTaskChecklistItem,
-} from "@/modules/tasks/subtask-checklist-model";
-
 /** Synthetic sub-task id when completion applies on the pillar card (no checklist rows). */
 export const PILLAR_ONLY_VIRTUAL_SUBKPI_ID = "__pillar__";
 
@@ -69,6 +63,8 @@ export type SubKpiItem = {
   description?: string | null;
   /** Optional free-text remarks / notes for the sub-task (never required). */
   remarks?: string | null;
+  /** @deprecated Task sub-task checklists are retired; kept optional for dead API helpers. */
+  checklist?: unknown;
   done?: boolean;
   assignedAgentId?: string | null;
   assignedAgentName?: string | null;
@@ -118,8 +114,6 @@ export type SubKpiItem = {
   verifiedByAgentId?: string | null;
   verifiedByAgentName?: string | null;
   verificationRejectionComment?: string | null;
-  /** Optional flat checklist under this sub-task (not nested work items). */
-  checklist?: SubTaskChecklistItem[];
 };
 
 /** Subtask assignee UI/API unlocked when parent flag is on or Seek Assistance was used. */
@@ -283,7 +277,6 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
     ...(verifiedByAgentId ? { verifiedByAgentId } : {}),
     ...(verifiedByAgentName ? { verifiedByAgentName } : {}),
     ...(verificationRejectionComment ? { verificationRejectionComment } : {}),
-    ...checklistFieldFromRaw(r?.checklist),
   };
 }
 
@@ -458,6 +451,57 @@ export function normalizeSubKpis(raw: unknown): NormalizedSubKpis {
 export function collectAllSubKpiItems(norm: NormalizedSubKpis): SubKpiItem[] {
   if (norm.segmented) return norm.segments.flatMap((s) => s.items);
   return norm.flat;
+}
+
+/** Parent board cards with ≥1 checklist subtask must not be lane-dragged. */
+export function hasBoardMoveBlockingSubtasks(raw: unknown): boolean {
+  return collectAllSubKpiItems(normalizeSubKpis(raw)).length > 0;
+}
+
+/**
+ * Append an empty named segment on a running task.
+ * Flat checklists convert to segmented with existing items kept under "General".
+ */
+export function addNamedSegmentToSubKpis(
+  raw: unknown,
+  labelInput: string,
+):
+  | { ok: true; next: ReturnType<typeof wrapForPersistWithExistingMeta>; segmentId: string; label: string }
+  | { ok: false; error: string } {
+  const label = String(labelInput ?? "").trim().slice(0, 120);
+  if (!label) return { ok: false, error: "Segment label is required." };
+  if (isUnsegmentedSegmentId(label) || label.toLowerCase() === UNSEGMENTED_SEGMENT_LABEL.toLowerCase()) {
+    return { ok: false, error: "Choose a different segment label." };
+  }
+
+  const norm = normalizeSubKpis(raw);
+  const segmentId = crypto.randomUUID();
+  const newSeg: SubKpiSegment = { id: segmentId, label, items: [] };
+
+  let segments: SubKpiSegment[];
+  if (norm.segmented) {
+    if (norm.segments.some((seg) => !isUnsegmentedSegmentId(seg.id) && seg.label.trim().toLowerCase() === label.toLowerCase())) {
+      return { ok: false, error: "A segment with that label already exists." };
+    }
+    segments = [...norm.segments, newSeg];
+  } else {
+    const existing = collectAllSubKpiItems(norm);
+    segments = existing.length
+      ? [
+          { id: crypto.randomUUID(), label: "General", items: existing },
+          newSeg,
+        ]
+      : [newSeg];
+  }
+
+  const ensured = ensureUnsegmentedSegment(segments);
+  const nextNorm: NormalizedSubKpis = { segmented: true, segments: ensured };
+  return {
+    ok: true,
+    next: wrapForPersistWithExistingMeta(nextNorm, raw),
+    segmentId,
+    label,
+  };
 }
 
 /** IT Project tasks: all phases flattened (legacy segmented JSON is flattened for display). */
@@ -2429,8 +2473,6 @@ function cloneSubKpiItemForCopy(
   if (source.screenshotsEnabled != null) clone.screenshotsEnabled = source.screenshotsEnabled;
   if (source.numericalTarget != null) clone.numericalTarget = source.numericalTarget;
   if (source.dailyPenaltyAmount != null) clone.dailyPenaltyAmount = source.dailyPenaltyAmount;
-  const checklist = cloneSubTaskChecklistForCopy(source.checklist);
-  if (checklist.length > 0) clone.checklist = checklist;
   return clone;
 }
 

@@ -46,7 +46,6 @@ import {
   type ItProjectPhase,
 } from "@/modules/tasks/it-project-subkpis";
 import { ProjectTimelineKanban } from "@/components/task-board/ProjectTimelineKanban";
-import { SubTaskChecklist } from "@/components/task-board/SubTaskChecklist";
 import { kpiHasDistinctMainTask, kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
 import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
 import {
@@ -55,6 +54,7 @@ import {
   archivedNumericalEntriesForSubKpi,
   canAdjustNumericalTarget,
   collectAllSubKpiItems,
+  hasBoardMoveBlockingSubtasks,
   collectChecklistProgressItems,
   listPendingVerificationSubKpiItems,
   getPillarScreenshots,
@@ -122,6 +122,7 @@ import {
 import type { TaskScreenshotSlot } from "@/modules/tasks/task-screenshot-meta";
 import { parseTaskScreenshotMetaList } from "@/modules/tasks/task-screenshot-meta";
 import { KpiDefinitionConsole } from "@/components/KpiDefinitionConsole";
+import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 import { useOneShotQueryParam, useWorkCreateDeepLink } from "@/lib/work-create-deep-link";
 import { WORK_APPROVALS_PARAM } from "@/lib/work-deep-link-params";
 import { WORK_ACTION_ICON_CLASS, WorkTabActions } from "@/components/WorkTabActions";
@@ -623,6 +624,8 @@ export function AgentKpiKanbanFlow({
   const [assignPickerDepartmentId, setAssignPickerDepartmentId] = useState("");
   const [assignScopeAgents, setAssignScopeAgents] = useState<AssignableAgent[] | null>(null);
   const [canAssignWork, setCanAssignWork] = useState(false);
+  const [canCreateTasks, setCanCreateTasks] = useState(false);
+  const [createAssignsToSelfOnly, setCreateAssignsToSelfOnly] = useState(false);
   const [canUnassignWork, setCanUnassignWork] = useState(false);
   const [canCompleteUnassignedWork, setCanCompleteUnassignedWork] = useState(false);
   const [canAssignOffline, setCanAssignOffline] = useState(false);
@@ -759,6 +762,8 @@ export function AgentKpiKanbanFlow({
     const payload = (await res.json()) as {
       rows?: KpiRecord[];
       canAssignWork?: boolean;
+      canCreateTasks?: boolean;
+      createAssignsToSelfOnly?: boolean;
       canUnassignWork?: boolean;
       canCompleteUnassignedWork?: boolean;
       canAssignOffline?: boolean;
@@ -769,6 +774,8 @@ export function AgentKpiKanbanFlow({
     };
     if (Array.isArray(payload.rows)) setRows(payload.rows);
     setCanAssignWork(Boolean(payload.canAssignWork));
+    setCanCreateTasks(Boolean(payload.canCreateTasks ?? payload.canAssignWork));
+    setCreateAssignsToSelfOnly(Boolean(payload.createAssignsToSelfOnly));
     setCanUnassignWork(Boolean(payload.canUnassignWork));
     setCanCompleteUnassignedWork(Boolean(payload.canCompleteUnassignedWork));
     setCanAssignOffline(Boolean(payload.canAssignOffline));
@@ -1038,7 +1045,7 @@ export function AgentKpiKanbanFlow({
   }, [focusTaskId, rows, showAdminTaskManagement]);
 
   const openTaskManagement = useCallback(() => setTaskManagementOpen(true), []);
-  useWorkCreateDeepLink(showAdminTaskManagement, openTaskManagement);
+  useWorkCreateDeepLink(showAdminTaskManagement || canCreateTasks, openTaskManagement);
 
   function openActiveTask(taskId: string) {
     setActiveTaskId(taskId);
@@ -1372,6 +1379,11 @@ export function AgentKpiKanbanFlow({
 
   async function move(id: string, to: KpiBoardStatus) {
     if (to === "DELAYED") return;
+    const row = rows.find((r) => r.id === id);
+    if (row && hasBoardMoveBlockingSubtasks(row.subKpis)) {
+      setError("Tasks with subtasks can't be moved on the board.");
+      return;
+    }
     setBusyId(id);
     setError(null);
     try {
@@ -2825,38 +2837,22 @@ export function AgentKpiKanbanFlow({
             ))}
           </div>
         ) : null}
-        <button
-          type="button"
-          disabled={!canUpload || mediaBusy || remainingSlots === 0}
-          onClick={(e) => {
-            e.stopPropagation();
-            openTaskScreenshotPicker(inputId);
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className={cn(
-            "mt-2 inline-flex rounded-full bg-orange-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-orange-500",
-            (!canUpload || mediaBusy || remainingSlots === 0) &&
-              "cursor-not-allowed opacity-60 hover:bg-orange-600",
-          )}
-        >
-          {mediaBusyId === r.id ? "Uploading…" : "Choose File"}
-        </button>
-        <input
-          id={inputId}
-          type="file"
-          multiple
-          accept={TASK_SCREENSHOT_ACCEPT}
-          disabled={!canUpload || mediaBusy || remainingSlots === 0}
-          onChange={(e) => {
-            e.stopPropagation();
-            armFilePickerGuard(1500);
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            void uploadPillarScreenshots(r.id, slot, files, screenshots.length);
-          }}
-          className="sr-only"
-          aria-label={`Upload 1 to ${remainingSlots} ${label.toLowerCase()} images for ${taskLabel(r)}`}
-        />
+        {canUpload && remainingSlots > 0 ? (
+          <div className="mt-2" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+            <ClipboardFileDropZone
+              inputId={inputId}
+              disabled={!canUpload || remainingSlots === 0}
+              busy={mediaBusy}
+              accept={TASK_SCREENSHOT_ACCEPT}
+              browseLabel={mediaBusyId === r.id ? "Uploading…" : "Browse"}
+              hint="Paste (Ctrl+V), drop images, or browse"
+              onFiles={(files) => {
+                armFilePickerGuard(1500);
+                void uploadPillarScreenshots(r.id, slot, files, screenshots.length);
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -2976,38 +2972,22 @@ export function AgentKpiKanbanFlow({
             ))}
           </div>
         ) : null}
-        <button
-          type="button"
-          disabled={!canUpload || mediaBusy || remainingSlots === 0}
-          onClick={(e) => {
-            e.stopPropagation();
-            openTaskScreenshotPicker(inputId);
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className={cn(
-            "mt-2 inline-flex rounded-full bg-orange-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-orange-500",
-            (!canUpload || mediaBusy || remainingSlots === 0) &&
-              "cursor-not-allowed opacity-60 hover:bg-orange-600",
-          )}
-        >
-          {mediaBusyId === r.id ? "Uploading…" : "Choose File"}
-        </button>
-        <input
-          id={inputId}
-          type="file"
-          multiple
-          accept={TASK_SCREENSHOT_ACCEPT}
-          disabled={!canUpload || mediaBusy || remainingSlots === 0}
-          onChange={(e) => {
-            e.stopPropagation();
-            armFilePickerGuard(1500);
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            void uploadSubKpiScreenshots(r.id, s.id, slot, files, screenshots.length);
-          }}
-          className="sr-only"
-          aria-label={`Upload 1 to ${remainingSlots} ${label.toLowerCase()} images for ${s.title}`}
-        />
+        {canUpload && remainingSlots > 0 ? (
+          <div className="mt-2" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+            <ClipboardFileDropZone
+              inputId={inputId}
+              disabled={!canUpload || remainingSlots === 0}
+              busy={mediaBusy}
+              accept={TASK_SCREENSHOT_ACCEPT}
+              browseLabel={mediaBusyId === r.id ? "Uploading…" : "Browse"}
+              hint="Paste (Ctrl+V), drop images, or browse"
+              onFiles={(files) => {
+                armFilePickerGuard(1500);
+                void uploadSubKpiScreenshots(r.id, s.id, slot, files, screenshots.length);
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -3883,20 +3863,6 @@ export function AgentKpiKanbanFlow({
         {pillarOnlyMode && !recurring && canManageSubTasks
           ? renderTaskLevelDailyPenaltyField(r)
           : null}
-        {!pillarOnlyMode || s.id !== PILLAR_ONLY_VIRTUAL_SUBKPI_ID ? (
-          <SubTaskChecklist
-            taskId={r.id}
-            subtaskId={s.id}
-            items={s.checklist}
-            canToggle={subEditable}
-            canManage={canManageSubTasks}
-            busy={busyId === r.id}
-            tz={tz}
-            onChanged={() => load()}
-            subtaskAlreadyComplete={Boolean(s.done)}
-            onRequestMarkSubtaskComplete={() => void toggleSubKpi(r.id, s.id, true)}
-          />
-        ) : null}
       </div>
     );
   }
@@ -4187,20 +4153,6 @@ export function AgentKpiKanbanFlow({
           );
         })()}
 
-        <SubTaskChecklist
-          taskId={r.id}
-          subtaskId={s.id}
-          items={s.checklist}
-          canToggle={subEditable}
-          canManage={showAdminTaskManagement}
-          busy={busyId === r.id}
-          tz={tz}
-          onChanged={() => load()}
-          subtaskAlreadyComplete={projectProgress === 100}
-          onRequestMarkSubtaskComplete={() =>
-            void patchSubKpiProjectMeta(r.id, s.id, { projectStatus: "Done" })
-          }
-        />
       </div>
     );
   }
@@ -5215,14 +5167,14 @@ export function AgentKpiKanbanFlow({
   return (
     <section className="mt-3 min-w-0 space-y-3 md:space-y-4">
       <PointerDragGhostLayer ghost={kpiStatusDrag.ghost} />
-      {showAdminTaskManagement ? (
+      {showAdminTaskManagement || canCreateTasks ? (
         <WorkTabActions>
           <button
             type="button"
             onClick={() => setTaskManagementOpen(true)}
             className={WORK_ACTION_ICON_CLASS}
             aria-label="Add Task"
-            title="Add Task"
+            title={createAssignsToSelfOnly ? "Add task for yourself" : "Add Task"}
           >
             <Plus className="size-4" aria-hidden />
           </button>
@@ -5435,17 +5387,25 @@ export function AgentKpiKanbanFlow({
                       const drawerAllowed = canOpenSubtaskDrawer(r, checklistItems);
                       const showSubtaskDrawerToggle = drawerAllowed && !mainTaskOnly;
                       const drawerOpen = openSubtaskDrawers.has(r.id);
+                      const blocksBoardDrag = hasBoardMoveBlockingSubtasks(r.subKpis);
+                      const canDragCard = editable && !blocksBoardDrag;
                       return (
                         <div
                           key={r.id}
-                          {...(editable
+                          {...(canDragCard
                             ? kpiStatusDrag.getCardPointerProps(r.id, { getLabel: () => taskLabel(r) })
                             : {})}
+                          title={
+                            blocksBoardDrag
+                              ? "Tasks with subtasks can't be moved on the board"
+                              : undefined
+                          }
                           className={cn(
                             "min-w-0 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-sm transition hover:border-orange-300 hover:bg-white dark:border-zinc-700/90 dark:bg-[#1a1a1a] dark:hover:border-orange-700/70 dark:hover:bg-[#1f1f1f] md:p-3",
                             busyId === r.id && "opacity-50",
                             mediaBusyId === r.id && busyId !== r.id && "ring-1 ring-orange-300/50",
-                            editable && kpiStatusDrag.draggingItemId === r.id && "ring-1 ring-orange-400/40",
+                            canDragCard && kpiStatusDrag.draggingItemId === r.id && "ring-1 ring-orange-400/40",
+                            blocksBoardDrag && editable && "cursor-default",
                           )}
                           role="button"
                           tabIndex={0}
@@ -5462,8 +5422,13 @@ export function AgentKpiKanbanFlow({
                           }}
                         >
                           <div className="flex items-start gap-2">
-                            {editable ? (
+                            {canDragCard ? (
                               <GripVertical className="mt-0.5 hidden size-4 shrink-0 text-zinc-400 dark:text-zinc-500 md:block" aria-hidden />
+                            ) : blocksBoardDrag && editable ? (
+                              <GripVertical
+                                className="mt-0.5 hidden size-4 shrink-0 text-zinc-300 opacity-40 dark:text-zinc-600 md:block"
+                                aria-hidden
+                              />
                             ) : null}
                             <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
@@ -5782,12 +5747,19 @@ export function AgentKpiKanbanFlow({
       <TaskBoardPopup
         open={taskManagementOpen}
         title="Add Task"
-        description="Create recurring tasks, pillars, and sub-task checklists for the Task Board."
+        description={
+          createAssignsToSelfOnly
+            ? "Create a task assigned to you in your current company."
+            : "Create recurring tasks, pillars, and sub-task checklists for the Task Board."
+        }
         onClose={() => setTaskManagementOpen(false)}
         size="xl"
       >
         <KpiDefinitionConsole
           embedded
+          createForSelfOnly={createAssignsToSelfOnly}
+          selfAssigneeId={operatorAgentId}
+          selfAssigneeName={operatorAgentName}
           onMaintenanceRecordsUpdated={() => void load()}
         />
       </TaskBoardPopup>
