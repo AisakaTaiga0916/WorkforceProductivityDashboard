@@ -235,7 +235,8 @@ export async function resolveWorkPlanBudgetFromAgentPosition(opts: {
       position: null,
       templateId: fallback.id,
       templateLabel: fallback.label,
-      ...applied,
+      lines: applied.budgetLines,
+      totalEstimatedBudget: applied.totalEstimatedBudget,
     };
   }
 
@@ -246,6 +247,7 @@ export async function resolveWorkPlanBudgetFromAgentPosition(opts: {
     position,
     templateId: template.id,
     templateLabel: template.label,
-    ...applied,
+    lines: applied.budgetLines,
+    totalEstimatedBudget: applied.totalEstimatedBudget,
   };
 }
