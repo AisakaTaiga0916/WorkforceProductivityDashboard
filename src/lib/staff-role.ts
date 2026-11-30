@@ -59,7 +59,10 @@ export function normalizePortalRole(role: string | null | undefined): PortalRole
   if (
     raw === "personnel-guard" ||
     raw === "personnel_guard" ||
-    raw === "personnelguard"
+    raw === "personnelguard" ||
+    raw === "employee-guard" ||
+    raw === "employee_guard" ||
+    raw === "employeeguard"
   ) {
     return "Personnel-Guard";
   }

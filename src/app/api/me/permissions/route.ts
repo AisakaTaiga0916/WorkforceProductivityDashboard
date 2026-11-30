@@ -6,6 +6,7 @@ import {
   getEffectiveAccess,
   permissionSubjectFromSession,
 } from "@/modules/platform/rbac/permissions";
+import { ensureEmployeeGuardSeeded } from "@/modules/work-plans/work-plan-gate-pass-access";
 import { findSessionAgentWithTeam } from "@/lib/session-agent";
 
 export async function GET() {
@@ -20,8 +21,8 @@ export async function GET() {
   /** Assignment board is SuperAdmin / Admin only; Personnel use request-approval on tickets. */
   const canAccessAssignmentBoard = isElevatedUserRole(role) || role === "Admin";
 
-  // Sync Workforce hierarchy grants (Admin yes / Employee no) before reading effective perms.
-  await ensureHierarchyManageSeeded();
+  // Sync Workforce hierarchy + Employee Guard / Gate Pass grants before reading effective perms.
+  await Promise.all([ensureHierarchyManageSeeded(), ensureEmployeeGuardSeeded()]);
 
   /** RBAC: fail-closed server-side; the UI uses these to hide actions it cannot run. */
   const access = await getEffectiveAccess(permissionSubjectFromSession(session));

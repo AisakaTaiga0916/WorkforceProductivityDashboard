@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALL_PERMISSION_KEYS } from "@/modules/platform/rbac/permission-catalog";
 import {
   ADMIN_ROLE_KEY,
+  EMPLOYEE_GUARD_ROLE_KEY,
   EMPLOYEE_ROLE_KEY,
   RBAC_ROLE_DEFINITIONS,
   SUPER_ADMIN_ROLE_KEY,
@@ -17,11 +18,12 @@ import {
 const noPromotions = { superAdmins: [], admins: [] };
 
 describe("system role definitions", () => {
-  it("ships exactly Super Admin, Admin, Employee as system roles", () => {
+  it("ships Super Admin, Admin, Employee, and Employee Guard as system roles", () => {
     expect(RBAC_ROLE_DEFINITIONS.map((d) => d.key)).toEqual([
       SUPER_ADMIN_ROLE_KEY,
       ADMIN_ROLE_KEY,
       EMPLOYEE_ROLE_KEY,
+      EMPLOYEE_GUARD_ROLE_KEY,
     ]);
     expect(RBAC_ROLE_DEFINITIONS.every((d) => d.isSystem)).toBe(true);
   });
@@ -98,6 +100,7 @@ describe("system role definitions", () => {
     expect(grants.has("tasks.verify")).toBe(true);
     expect(grants.has("tasks.assign")).toBe(false);
     expect(grants.has("work_plans.approve")).toBe(true);
+    expect(grants.has("work_plans.gate_pass")).toBe(false);
     expect(grants.has("users.read")).toBe(false);
     expect(grants.has("settings.read")).toBe(false);
     expect(grants.has("hierarchy.read")).toBe(false);
@@ -108,6 +111,14 @@ describe("system role definitions", () => {
     const admin = new Set(defaultGrantsForRoleKey(ADMIN_ROLE_KEY));
     expect(admin.has("hierarchy.read")).toBe(true);
     expect(admin.has("hierarchy.manage")).toBe(true);
+    expect(admin.has("work_plans.gate_pass")).toBe(true);
+  });
+
+  it("Employee Guard is Gate Pass kiosk only", () => {
+    const grants = new Set(defaultGrantsForRoleKey(EMPLOYEE_GUARD_ROLE_KEY));
+    expect([...grants].sort()).toEqual(["work_plans.gate_pass", "work_plans.read"]);
+    expect(grants.has("requests.create")).toBe(false);
+    expect(grants.has("dashboard.needs_action")).toBe(false);
   });
 
   it("returns fresh grant arrays and no defaults for custom roles", () => {
@@ -120,14 +131,15 @@ describe("system role definitions", () => {
 });
 
 describe("legacy role mapping", () => {
-  it("collapses legacy roles into the three system roles", () => {
+  it("collapses legacy roles into the system roles including Employee Guard", () => {
     expect(resolveLegacyRoleToRbacRoleKey("SuperAdmin")).toBe(SUPER_ADMIN_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("super_admin")).toBe(SUPER_ADMIN_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("HighAdmin")).toBe(ADMIN_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("Admin")).toBe(ADMIN_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("head")).toBe(ADMIN_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("Personnel")).toBe(EMPLOYEE_ROLE_KEY);
-    expect(resolveLegacyRoleToRbacRoleKey("Personnel-Guard")).toBe(EMPLOYEE_ROLE_KEY);
+    expect(resolveLegacyRoleToRbacRoleKey("Personnel-Guard")).toBe(EMPLOYEE_GUARD_ROLE_KEY);
+    expect(resolveLegacyRoleToRbacRoleKey("Employee-Guard")).toBe(EMPLOYEE_GUARD_ROLE_KEY);
     expect(resolveLegacyRoleToRbacRoleKey("Customer")).toBeNull();
     expect(resolveLegacyRoleToRbacRoleKey("MysteryTier")).toBeNull();
   });
@@ -136,6 +148,7 @@ describe("legacy role mapping", () => {
     expect(legacyPortalRoleForRbacRoleKey(SUPER_ADMIN_ROLE_KEY)).toBe("SuperAdmin");
     expect(legacyPortalRoleForRbacRoleKey(ADMIN_ROLE_KEY, "HighAdmin")).toBe("Admin");
     expect(legacyPortalRoleForRbacRoleKey(EMPLOYEE_ROLE_KEY, "Admin")).toBe("Personnel");
+    expect(legacyPortalRoleForRbacRoleKey(EMPLOYEE_GUARD_ROLE_KEY)).toBe("Personnel-Guard");
     expect(legacyPortalRoleForRbacRoleKey(EMPLOYEE_ROLE_KEY, "Personnel-Guard")).toBe(
       "Personnel-Guard",
     );

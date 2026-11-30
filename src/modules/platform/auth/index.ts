@@ -61,7 +61,14 @@ function normalizeRole(role: string | undefined | null): UserRole | null {
   if (v === "admin") return "Admin";
   if (v === "agent") return "Personnel";
   if (v === "head") return "Admin";
-  if (v === "personnel-guard" || v === "personnel_guard" || v === "personnelguard") {
+  if (
+    v === "personnel-guard" ||
+    v === "personnel_guard" ||
+    v === "personnelguard" ||
+    v === "employee-guard" ||
+    v === "employee_guard" ||
+    v === "employeeguard"
+  ) {
     return "Personnel-Guard";
   }
   const portal = normalizePortalRole(role);

@@ -7,6 +7,7 @@ import { findSessionAgentWithTeam } from "@/lib/session-agent";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
 import { TravelOrdersQuickAccess } from "@/components/task-board/TravelOrdersQuickAccess";
+import { ensureEmployeeGuardSeeded } from "@/modules/work-plans/work-plan-gate-pass-access";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +16,13 @@ export default async function TravelOrdersPage() {
   if (!session?.user) {
     redirect("/signin?callbackUrl=/travel-orders");
   }
+  await ensureEmployeeGuardSeeded();
   const role = session.user.role;
   const personnelGuard = isPersonnelGuardPortalRole(role);
   if (!(isElevatedUserRole(role) || role === "Admin" || role === "Personnel" || personnelGuard)) {
     redirect("/");
   }
-  // Staff use Work → Work Plans; this route stays as the Personnel-Guard gate-pass kiosk.
+  // Staff use Work → Work Plans; this route stays as the Employee Guard gate-pass kiosk.
   if (!personnelGuard) redirect("/work/work-plans");
   if (!(await isSystemModuleEnabled("work_plans"))) return <ModuleDisabledNotice module="work_plans" />;
 

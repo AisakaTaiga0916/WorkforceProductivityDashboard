@@ -32,6 +32,10 @@ import {
   updateTravelOrderStatus,
 } from "@/modules/work-plans/travel-order-db";
 import { releaseRfpAfterTravelOrderApproved } from "@/modules/work-plans/travel-order-rfp";
+import {
+  ensureEmployeeGuardSeeded,
+  sessionCanCaptureGatePass,
+} from "@/modules/work-plans/work-plan-gate-pass-access";
 import { triggerTravelOrderConfirmedSideEffects } from "@/lib/sync/travel-order-confirm-side-effects";
 
 /**
@@ -50,9 +54,12 @@ export async function PATCH(
   if (unauthorized || !session) return unauthorized;
   const moduleOff = await moduleDisabledResponse("work_plans");
   if (moduleOff) return moduleOff;
+  await ensureEmployeeGuardSeeded();
   const perms = await resolveOpsPermissions(session);
   const { id, travelOrderId } = await ctx.params;
-  const isGuard = isPersonnelGuardPortalRole(session.user.role);
+  // Kiosk accounts stay Start/End-only; permission unlocks capture for non-kiosk roles.
+  const isKioskGuard = isPersonnelGuardPortalRole(session.user.role);
+  const canCaptureGatePass = isKioskGuard || (await sessionCanCaptureGatePass(session));
 
   const kpi = await prisma.kpiMaintenance.findUnique({
     where: { id },
@@ -96,19 +103,25 @@ export async function PATCH(
     );
   }
 
-  if (isGuard && action !== "gate-pass-visit") {
+  if (isKioskGuard && action !== "gate-pass-visit") {
     return NextResponse.json(
-      { error: "Personnel-Guard can only record Gate Pass Start/End." },
+      { error: "Employee Guard can only record Gate Pass Start/End." },
       { status: 403 },
     );
   }
 
   if (action === "gate-pass" || action === "gate-pass-visit") {
     const isTraveler = isTravelOrderTraveler(operatorId, order);
-    if (action === "gate-pass-visit" && isGuard) {
+    if (action === "gate-pass-visit" && (isKioskGuard || canCaptureGatePass)) {
       if (!travelOrderHasGatePass(order) && !workPlanGatePass) {
         return NextResponse.json(
           { error: "Gate Pass Start/End is only available on orders with a Gate Pass." },
+          { status: 403 },
+        );
+      }
+      if (!canCaptureGatePass && !canAssignWork && !isTraveler) {
+        return NextResponse.json(
+          { error: "Missing work_plans.gate_pass permission." },
           { status: 403 },
         );
       }

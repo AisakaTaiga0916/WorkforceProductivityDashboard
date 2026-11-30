@@ -53,6 +53,8 @@ export const PERMISSION_ACTIONS = [
   "approve",
   "verify",
   "submit",
+  /** Work Plans / Travel Orders: Gate Pass Start/End kiosk capture. */
+  "gate_pass",
   /** Cases: recipient written response / acknowledge path. */
   "respond",
   /** Cases: issuer mark under review. */
@@ -277,6 +279,13 @@ const CATALOG = [
     resource: "work_plans",
     action: "submit",
     description: "Submit a Work Plan / Travel Order for approval or record field progress.",
+  },
+  {
+    key: "work_plans.gate_pass",
+    resource: "work_plans",
+    action: "gate_pass",
+    description:
+      "Capture Gate Pass Start/End on running Work Plans / Travel Orders (guard kiosk).",
   },
 
   // Workforce Cases (Incident Report / Notice to Explain)

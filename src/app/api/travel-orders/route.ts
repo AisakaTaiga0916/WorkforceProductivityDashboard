@@ -10,6 +10,7 @@ import {
   findTravelOrdersVisibleToAgent,
   serializeTravelOrder,
 } from "@/modules/work-plans/travel-order-db";
+import { ensureEmployeeGuardSeeded } from "@/modules/work-plans/work-plan-gate-pass-access";
 
 /** Dev/Windows: add work_plan_meta if migrations have not run yet. */
 let workPlanMetaColumnReady = false;
@@ -44,8 +45,10 @@ export async function GET() {
   if (unauthorized || !session) return unauthorized;
 
   try {
+    await ensureEmployeeGuardSeeded();
     await ensureWorkPlanMetaColumn();
     const perms = await resolveOpsPermissions(session);
+    // Kiosk list only for Employee Guard / Personnel-Guard (not every gate_pass grant).
     const gatePassOnly = isPersonnelGuardPortalRole(session.user.role);
 
     const operatorId = perms.operator?.id ?? null;

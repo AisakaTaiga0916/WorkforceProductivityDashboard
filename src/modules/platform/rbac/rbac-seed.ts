@@ -4,7 +4,7 @@
  * Pure (no database access) so it can be unit-tested and shared by
  * `scripts/seed-iam.ts`, the merged-user import, and the Roles UI.
  *
- * v1 ships exactly three system roles: Super Admin, Admin, Employee.
+ * System roles: Super Admin, Admin, Employee, Employee Guard.
  * Custom roles are created in SuperAdmin Settings → Roles.
  */
 
@@ -16,8 +16,14 @@ import {
 export const SUPER_ADMIN_ROLE_KEY = "super_admin";
 export const ADMIN_ROLE_KEY = "admin";
 export const EMPLOYEE_ROLE_KEY = "employee";
+export const EMPLOYEE_GUARD_ROLE_KEY = "employee_guard";
 
-export const SYSTEM_ROLE_KEYS = [SUPER_ADMIN_ROLE_KEY, ADMIN_ROLE_KEY, EMPLOYEE_ROLE_KEY] as const;
+export const SYSTEM_ROLE_KEYS = [
+  SUPER_ADMIN_ROLE_KEY,
+  ADMIN_ROLE_KEY,
+  EMPLOYEE_ROLE_KEY,
+  EMPLOYEE_GUARD_ROLE_KEY,
+] as const;
 export type SystemRoleKey = (typeof SYSTEM_ROLE_KEYS)[number];
 
 export type RbacRoleDefinition = {
@@ -66,6 +72,7 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
   "projects.assign",
   "work_plans.create",
   "work_plans.assign",
+  "work_plans.gate_pass",
   "cases.create",
   "cases.update",
   "cases.review",
@@ -80,6 +87,12 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
   "hierarchy.manage",
 ];
 
+/** Gate-pass kiosk only — no requests/tasks/dashboard. */
+const EMPLOYEE_GUARD_GRANTS: readonly PermissionKey[] = [
+  "work_plans.read",
+  "work_plans.gate_pass",
+];
+
 /**
  * - Super Admin always holds the full catalog (reconciled on every seed and
  *   short-circuited in `getEffectivePermissions`).
@@ -89,6 +102,7 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
  *   Chart) inside companies they can access. Employees do not see Workforce.
  * - Employee replaces legacy Personnel. `approve`/`verify` still require the
  *   workflow seat / org-chart eligibility check.
+ * - Employee Guard is the Gate Pass kiosk role (`work_plans.gate_pass`).
  */
 export const RBAC_ROLE_DEFINITIONS: readonly RbacRoleDefinition[] = [
   {
@@ -114,6 +128,14 @@ export const RBAC_ROLE_DEFINITIONS: readonly RbacRoleDefinition[] = [
     description: "Standard employee: create and work on requests, tasks, and work plans.",
     isSystem: true,
     grants: EMPLOYEE_GRANTS,
+  },
+  {
+    key: EMPLOYEE_GUARD_ROLE_KEY,
+    name: "Employee Guard",
+    description:
+      "Gate Pass kiosk only: capture Start/End on running Work Plans / Travel Orders.",
+    isSystem: true,
+    grants: EMPLOYEE_GUARD_GRANTS,
   },
 ];
 
@@ -169,8 +191,10 @@ export function resolveLegacyRoleToRbacRoleKey(
     case "personnel":
     case "agent":
     case "employee":
-    case "personnelguard":
       return EMPLOYEE_ROLE_KEY;
+    case "personnelguard":
+    case "employeeguard":
+      return EMPLOYEE_GUARD_ROLE_KEY;
     default:
       return null;
   }
@@ -185,7 +209,8 @@ export function isCustomerLegacyRole(legacyRole: string | null | undefined): boo
  * existing role-name checks keep working until routes move to permissions.
  *
  * - Custom roles fall back to `Personnel` (least-privileged staff label).
- * - Personnel-Guard kiosk accounts keep their restricted label on Employee.
+ * - Employee Guard keeps the legacy `Personnel-Guard` kiosk label for routes
+ *   that still check portal role names.
  */
 export function legacyPortalRoleForRbacRoleKey(
   roleKey: string,
@@ -193,7 +218,13 @@ export function legacyPortalRoleForRbacRoleKey(
 ): "SuperAdmin" | "Admin" | "Personnel" | "Personnel-Guard" {
   if (roleKey === SUPER_ADMIN_ROLE_KEY) return "SuperAdmin";
   if (roleKey === ADMIN_ROLE_KEY) return "Admin";
-  if (normalizeLegacyRoleToken(currentLegacyRole) === "personnelguard") return "Personnel-Guard";
+  if (roleKey === EMPLOYEE_GUARD_ROLE_KEY) return "Personnel-Guard";
+  if (
+    normalizeLegacyRoleToken(currentLegacyRole) === "personnelguard" ||
+    normalizeLegacyRoleToken(currentLegacyRole) === "employeeguard"
+  ) {
+    return "Personnel-Guard";
+  }
   return "Personnel";
 }
 
