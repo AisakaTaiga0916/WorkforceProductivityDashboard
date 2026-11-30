@@ -101,7 +101,7 @@ export function WorkPlanFormFields({
 
   async function applyBudgetFromPosition() {
     if (meta.budgetNotRequired) return;
-    const agentId = meta.personInChargeAgentId.trim();
+    const agentId = (meta.personInChargeAgentId ?? "").trim();
     if (!agentId) {
       setBudgetFromPositionHint("Select a Person-in-Charge first, then apply position defaults.");
       return;
