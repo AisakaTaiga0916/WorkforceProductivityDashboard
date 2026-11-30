@@ -14,7 +14,10 @@ import {
   createWorkforceCaseDraft,
   listWorkforceCases,
 } from "@/modules/workforce/cases/cases-db";
-import { caseTransitionErrorResponse } from "@/modules/workforce/cases/case-http";
+import {
+  caseTransitionErrorResponse,
+  unauthorizedResponse,
+} from "@/modules/workforce/cases/case-http";
 import { assertIssuerMayTarget } from "@/modules/workforce/cases/case-scope";
 import {
   hasCasesPermission,
@@ -29,7 +32,7 @@ import { isWorkforceCaseStatus, isWorkforceCaseType } from "@/modules/workforce/
  */
 export async function GET(req: Request) {
   const { session, unauthorized } = await requirePermission("cases.read");
-  if (unauthorized || !session) return unauthorized;
+  if (unauthorized || !session) return unauthorizedResponse(unauthorized);
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;
 
@@ -88,7 +91,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const { session, unauthorized } = await requirePermission("cases.create");
-  if (unauthorized || !session) return unauthorized;
+  if (unauthorized || !session) return unauthorizedResponse(unauthorized);
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;
 

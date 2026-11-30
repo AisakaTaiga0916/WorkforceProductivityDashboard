@@ -9,7 +9,10 @@ import {
   buildCaseViewerFlags,
   canEditWorkforceCaseDraft,
 } from "@/modules/workforce/cases/case-access";
-import { caseTransitionErrorResponse } from "@/modules/workforce/cases/case-http";
+import {
+  caseTransitionErrorResponse,
+  unauthorizedResponse,
+} from "@/modules/workforce/cases/case-http";
 import {
   findWorkforceCaseById,
   updateWorkforceCaseDraft,
@@ -35,14 +38,18 @@ export async function GET(
     if (respondGuard.unauthorized || !respondGuard.session) {
       const legacy = await requirePermission("cases.submit");
       if (legacy.unauthorized || !legacy.session) {
-        return readGuard.unauthorized ?? respondGuard.unauthorized ?? legacy.unauthorized;
+        return unauthorizedResponse(
+          readGuard.unauthorized,
+          respondGuard.unauthorized,
+          legacy.unauthorized,
+        );
       }
       session = legacy.session;
     } else {
       session = respondGuard.session;
     }
   }
-  if (!session?.user) return readGuard.unauthorized;
+  if (!session?.user) return unauthorizedResponse(readGuard.unauthorized);
 
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;
@@ -90,7 +97,7 @@ export async function PATCH(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { session, unauthorized } = await requirePermission("cases.update");
-  if (unauthorized || !session) return unauthorized;
+  if (unauthorized || !session) return unauthorizedResponse(unauthorized);
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;
 

@@ -6,7 +6,10 @@ import {
 } from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
 import { buildCaseViewerFlags } from "@/modules/workforce/cases/case-access";
-import { caseTransitionErrorResponse } from "@/modules/workforce/cases/case-http";
+import {
+  caseTransitionErrorResponse,
+  unauthorizedResponse,
+} from "@/modules/workforce/cases/case-http";
 import {
   acknowledgeWorkforceCase,
   findWorkforceCaseById,
@@ -32,14 +35,18 @@ export async function POST(
     if (respondGuard.unauthorized || !respondGuard.session) {
       const legacy = await requirePermission("cases.submit");
       if (legacy.unauthorized || !legacy.session) {
-        return readGuard.unauthorized ?? respondGuard.unauthorized ?? legacy.unauthorized;
+        return unauthorizedResponse(
+          readGuard.unauthorized,
+          respondGuard.unauthorized,
+          legacy.unauthorized,
+        );
       }
       session = legacy.session;
     } else {
       session = respondGuard.session;
     }
   }
-  if (!session?.user) return readGuard.unauthorized;
+  if (!session?.user) return unauthorizedResponse(readGuard.unauthorized);
 
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;

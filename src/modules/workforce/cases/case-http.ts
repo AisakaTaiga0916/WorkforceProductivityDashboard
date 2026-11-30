@@ -4,6 +4,16 @@ import {
   CaseValidationError,
 } from "@/modules/workforce/cases/case-policy";
 
+/** Prefer the first non-null unauthorized response; never return null from a route handler. */
+export function unauthorizedResponse(
+  ...candidates: Array<NextResponse | null | undefined>
+): NextResponse {
+  for (const candidate of candidates) {
+    if (candidate) return candidate;
+  }
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+}
+
 /** Map domain transition errors to HTTP responses. Failed transitions must not be audited. */
 export function caseTransitionErrorResponse(err: unknown): NextResponse {
   if (err instanceof CasePolicyError) {
