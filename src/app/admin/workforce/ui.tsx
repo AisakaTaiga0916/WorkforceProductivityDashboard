@@ -426,6 +426,7 @@ export function WorkforceClient(props: Props) {
         <div className="mx-auto w-full max-w-none p-2 sm:p-3">
           {sectionsOpened || view === "sections" ? (
             <WorkforceSectioningClient
+              key={props.focusedTeamName ?? "all-teams"}
               initialSections={props.initialOrgSections ?? []}
               initialNodes={props.initialOrgNodes ?? []}
               initialLabels={props.initialOrgLabels ?? []}
@@ -433,7 +434,7 @@ export function WorkforceClient(props: Props) {
               roster={props.initialPersonnel}
               companyOptions={props.sectionCompanyOptions ?? []}
               chartMode="view"
-              currentCompanyName={props.currentCompanyName}
+              focusedTeamName={props.focusedTeamName ?? null}
               kpiByMergedId={kpiByMergedId}
             />
           ) : null}
