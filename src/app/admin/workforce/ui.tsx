@@ -96,9 +96,11 @@ type Props = {
   /** `hierarchy.manage`: show Manage Chart and call mutate APIs. */
   canManageChart?: boolean;
   initialOrgTab?: OrgChartTab;
-  /** Current company context (switcher) shown on the Org. Chart. */
+  /** Current company context (sidebar) — not used to filter Org Chart. */
   currentCompanyName?: string | null;
   currentCompanyId?: string | null;
+  /** Team switcher lens label for Org Chart (null = All teams). */
+  focusedTeamName?: string | null;
   initialOrgSections?: OrgChartSectionRow[];
   initialOrgNodes?: OrgChartNodeRow[];
   initialOrgLabels?: OrgChartLabelRow[];
@@ -610,7 +612,7 @@ export function WorkforceClient(props: Props) {
           <div className={cn(view === "sections" && sectionsOpened ? "block" : "hidden")}>
             {sectionsOpened && props.initialOrgSections && props.initialOrgNodes ? (
               <WorkforceSectioningClient
-                key={props.currentCompanyId ?? "all"}
+                key={props.focusedTeamName ?? "all-teams"}
                 initialSections={props.initialOrgSections}
                 initialNodes={props.initialOrgNodes}
                 roster={props.initialPersonnel}
@@ -619,7 +621,7 @@ export function WorkforceClient(props: Props) {
                 initialPersonParents={props.initialOrgPersonParents ?? []}
                 chartMode={canManageChart && orgTab === "manage" ? "manage" : "view"}
                 kpiByMergedId={kpiByMergedId}
-                currentCompanyName={props.currentCompanyName ?? null}
+                focusedTeamName={props.focusedTeamName ?? null}
               />
             ) : null}
           </div>

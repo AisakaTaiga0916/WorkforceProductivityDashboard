@@ -1,6 +1,7 @@
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/access";
+import { ensureHierarchyManageSeeded } from "@/modules/hierarchy/hierarchy-manage-access";
 import {
   getEffectiveAccess,
   permissionSubjectFromSession,
@@ -18,6 +19,9 @@ export async function GET() {
 
   /** Assignment board is SuperAdmin / Admin only; Personnel use request-approval on tickets. */
   const canAccessAssignmentBoard = isElevatedUserRole(role) || role === "Admin";
+
+  // Sync Workforce hierarchy grants (Admin yes / Employee no) before reading effective perms.
+  await ensureHierarchyManageSeeded();
 
   /** RBAC: fail-closed server-side; the UI uses these to hide actions it cannot run. */
   const access = await getEffectiveAccess(permissionSubjectFromSession(session));

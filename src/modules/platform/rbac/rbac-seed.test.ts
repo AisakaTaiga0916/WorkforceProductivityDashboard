@@ -100,6 +100,14 @@ describe("system role definitions", () => {
     expect(grants.has("work_plans.approve")).toBe(true);
     expect(grants.has("users.read")).toBe(false);
     expect(grants.has("settings.read")).toBe(false);
+    expect(grants.has("hierarchy.read")).toBe(false);
+    expect(grants.has("hierarchy.manage")).toBe(false);
+  });
+
+  it("Admin (not Employee) gets Workforce hierarchy access", () => {
+    const admin = new Set(defaultGrantsForRoleKey(ADMIN_ROLE_KEY));
+    expect(admin.has("hierarchy.read")).toBe(true);
+    expect(admin.has("hierarchy.manage")).toBe(true);
   });
 
   it("returns fresh grant arrays and no defaults for custom roles", () => {

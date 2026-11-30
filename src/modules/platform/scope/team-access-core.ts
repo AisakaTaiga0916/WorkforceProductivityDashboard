@@ -14,13 +14,15 @@ export type AccessibleTeam = {
   name: string;
   companyId: string | null;
   companyName: string | null;
-  /** Head of this team, and/or parent via reports-to. */
-  reason: "head" | "parent" | "both";
+  /** Head of this team, parent via reports-to, or Super Admin catalog. */
+  reason: "head" | "parent" | "both" | "admin";
 };
 
 export type TeamAccess = {
   portalAccountId: string | null;
-  /** Teams the user may focus (lead and/or parent). */
+  /** Super Admin / elevated: full org-chart team catalog in the switcher. */
+  global: boolean;
+  /** Teams the user may focus (lead/parent, or all teams when global). */
   teams: AccessibleTeam[];
   /** Current switcher context. `null` = all switchable teams (union). */
   currentTeamId: string | null;

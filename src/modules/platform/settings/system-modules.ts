@@ -2,7 +2,7 @@
 
 export const SYSTEM_MODULES_SETTING_KEY = "system_module_visibility";
 
-export const SYSTEM_MODULE_IDS = ["requests", "tasks", "projects", "work_plans"] as const;
+export const SYSTEM_MODULE_IDS = ["requests", "tasks", "projects", "work_plans", "cases"] as const;
 export type SystemModuleId = (typeof SYSTEM_MODULE_IDS)[number];
 
 export type SystemModuleVisibility = Record<SystemModuleId, boolean>;
@@ -12,6 +12,8 @@ export const DEFAULT_SYSTEM_MODULE_VISIBILITY: SystemModuleVisibility = {
   tasks: true,
   projects: true,
   work_plans: true,
+  /** Coarse Cases area; IR/NTE subtypes stay separately flagged. */
+  cases: true,
 };
 
 export const SYSTEM_MODULE_LABELS: Record<SystemModuleId, string> = {
@@ -19,6 +21,7 @@ export const SYSTEM_MODULE_LABELS: Record<SystemModuleId, string> = {
   tasks: "Tasks",
   projects: "Projects",
   work_plans: "Work Plans",
+  cases: "Cases",
 };
 
 export const SYSTEM_MODULE_BLURBS: Record<SystemModuleId, string> = {
@@ -26,6 +29,7 @@ export const SYSTEM_MODULE_BLURBS: Record<SystemModuleId, string> = {
   tasks: "Task Board / KPI work items and verification.",
   projects: "Project status board and project delivery tracking.",
   work_plans: "Work → Work Plans (Travel Orders) and the gate-pass kiosk.",
+  cases: "Workforce Cases — Incident Reports and Notices to Explain.",
 };
 
 /** Pages owned by each module (exact path match; `/work/tasks` is not `/work`). */
@@ -34,6 +38,7 @@ const MODULE_PATHS: Record<SystemModuleId, readonly string[]> = {
   tasks: ["/work/tasks", "/agent/tasks"],
   projects: ["/work/projects"],
   work_plans: ["/work/work-plans", "/travel-orders"],
+  cases: ["/admin/workforce/cases", "/admin/workforce/cases/new", "/cases"],
 };
 
 /** Work area modules — `/work` and `/work/reports` stay visible while any of them is on. */
@@ -57,6 +62,13 @@ export function systemModuleForHref(href: string): SystemModuleId | null {
   const path = href.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
   for (const id of SYSTEM_MODULE_IDS) {
     if (MODULE_PATHS[id].includes(path)) return id;
+    // Case detail URLs: /cases/:id and /admin/workforce/cases/:id
+    if (id === "cases") {
+      if (path.startsWith("/cases/")) return id;
+      if (path.startsWith("/admin/workforce/cases/") && path !== "/admin/workforce/cases/new") {
+        return id;
+      }
+    }
   }
   return null;
 }

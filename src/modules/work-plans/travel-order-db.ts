@@ -280,7 +280,8 @@ function mapOrderBase(
       approvedAt: lvl.approvedAt,
       approvedByAgentId: lvl.approvedByAgentId,
       approvedByAgent: null,
-      optional: lvl.optional === true,
+      // Legacy optional flags are ignored at runtime / UI (all seats required).
+      optional: false,
       ...(lvl.alternateAgentIds?.length ? { alternateAgentIds: lvl.alternateAgentIds } : {}),
       ...(lvl.roleCode ? { roleCode: lvl.roleCode } : {}),
       ...(lvl.label ? { label: lvl.label } : {}),
@@ -498,7 +499,9 @@ export async function createTravelOrderWithLocations(input: {
     ? normalizeWorkPlanMetaForStore(input.workPlanMeta)
     : null;
   const isWorkPlan = workPlanMeta != null;
-  const approvalLevels = normalizeApprovalLevelsForStore(input.approvalLevels ?? []);
+  const approvalLevels = normalizeApprovalLevelsForStore(input.approvalLevels ?? []).map(
+    (level) => (isWorkPlan ? { ...level, optional: false } : level),
+  );
   const fromLevels = agentIdsFromApprovalLevels(approvalLevels);
   const approvedByAgentIds = [
     ...new Set([
@@ -1474,12 +1477,14 @@ export async function approveTravelOrderSequential(input: {
     throw new Error("Only a submitted travel order can be approved.");
   }
 
+  // Approve against the **saved snapshot** only — never re-resolve org chart.
+  // All seats required (legacy optional=true ignored).
   const stored: TravelOrderApprovalLevelStored[] = order.approvalLevels.map((l) => ({
     level: l.level,
     agentId: l.agentId,
     approvedAt: l.approvedAt,
     approvedByAgentId: l.approvedByAgentId,
-    optional: l.optional === true,
+    optional: false,
     ...(l.alternateAgentIds?.length ? { alternateAgentIds: l.alternateAgentIds } : {}),
     ...(l.roleCode ? { roleCode: l.roleCode } : {}),
     ...(l.label ? { label: l.label } : {}),

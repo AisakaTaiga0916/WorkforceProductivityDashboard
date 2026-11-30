@@ -52,7 +52,8 @@ const EMPLOYEE_GRANTS: readonly PermissionKey[] = [
   "work_plans.update",
   "work_plans.submit",
   "work_plans.approve",
-  "hierarchy.read",
+  "cases.read",
+  "cases.respond",
   "reports.read",
 ];
 
@@ -60,16 +61,22 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
   ...EMPLOYEE_GRANTS,
   "dashboard.team_queue",
   "requests.assign",
-  "tasks.create",
   "tasks.assign",
   "projects.create",
   "projects.assign",
   "work_plans.create",
   "work_plans.assign",
+  "cases.create",
+  "cases.update",
+  "cases.review",
+  "cases.close",
+  "cases.manage",
   "users.read",
   "users.update",
   "settings.read",
   "reports.export",
+  // Workforce nav + View Chart (Employees do not get hierarchy.* by default).
+  "hierarchy.read",
   "hierarchy.manage",
 ];
 
@@ -78,8 +85,8 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
  *   short-circuited in `getEffectivePermissions`).
  * - Admin replaces legacy HighAdmin + Admin. No `rbac.*`, `settings.update`,
  *   `hierarchy.update`, or role assignment — company scope still applies.
- *   Admin does hold `hierarchy.manage` (Workforce → Manage Chart: teams,
- *   membership, display lead) inside companies they can access.
+ *   Admin holds `hierarchy.read` + `hierarchy.manage` (Workforce → View/Manage
+ *   Chart) inside companies they can access. Employees do not see Workforce.
  * - Employee replaces legacy Personnel. `approve`/`verify` still require the
  *   workflow seat / org-chart eligibility check.
  */
@@ -122,10 +129,10 @@ export function isSystemRoleKey(key: string | null | undefined): key is SystemRo
   return Boolean(key) && ROLE_DEFINITION_BY_KEY.has(key!);
 }
 
-/** Expand a role definition into its permission keys (fresh array). */
+/** Expand a role definition into its permission keys (fresh array, de-duped). */
 export function grantsForRoleDefinition(def: RbacRoleDefinition): PermissionKey[] {
   if (def.grantAllPermissions) return [...ALL_PERMISSION_KEYS];
-  return [...def.grants];
+  return [...new Set(def.grants)];
 }
 
 /** Default grants for a system role, or `null` for custom roles. */

@@ -37,6 +37,7 @@ import {
   type PersonnelKpiSummary,
   type PersonnelKpiTaskStatus,
 } from "@/modules/workforce/personnel-kpi";
+import { PersonnelCasesPanel } from "@/app/admin/workforce/personnel-cases-panel";
 
 type RangeQuery = {
   range?: string | null;
@@ -397,6 +398,12 @@ function KpiAvatar({
 
 export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
   const selected = state.selected;
+  const [panelTab, setPanelTab] = useState<"kpis" | "cases">("kpis");
+
+  useEffect(() => {
+    setPanelTab("kpis");
+  }, [selected?.sourceUserId]);
+
   return (
     <Dialog
       open={Boolean(selected)}
@@ -418,7 +425,7 @@ export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
                 colorKey={selected.staffAssignmentColor}
                 className="size-10 text-sm"
               />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <DialogTitle className="truncate">{selected.name}</DialogTitle>
                 <DialogDescription className="mt-1 truncate">
                   {selected.staffRole}
@@ -429,11 +436,38 @@ export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
                     ? state.range.label
                     : `${state.range.label} · ${state.range.fromYmd} → ${state.range.toYmd}`}
                 </p>
+                <div className="mt-3 inline-flex rounded-lg border border-zinc-200 p-0.5 dark:border-zinc-700">
+                  {(
+                    [
+                      ["kpis", "KPIs"],
+                      ["cases", "Cases"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPanelTab(id)}
+                      className={cn(
+                        "rounded-md px-3 py-1 text-xs font-semibold transition",
+                        panelTab === id
+                          ? "bg-orange-600 text-white"
+                          : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-5">
-              {state.detailLoading ? (
+              {panelTab === "cases" ? (
+                <PersonnelCasesPanel
+                  recipientAgentId={selected.agentId}
+                  recipientName={selected.name}
+                />
+              ) : state.detailLoading ? (
                 <div className="flex items-center justify-center gap-2 py-16 text-sm text-zinc-500 dark:text-zinc-400">
                   <Loader2 className="size-4 animate-spin" aria-hidden />
                   Loading KPI detail…

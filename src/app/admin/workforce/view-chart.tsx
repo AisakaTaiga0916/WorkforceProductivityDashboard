@@ -46,7 +46,8 @@ const UNASSIGNED_PREVIEW = 60;
 
 /**
  * Workforce → Org Chart → View Chart. Read-only top-down team tree for the
- * current company, plus Unassigned people and label cards. Edits live on Manage Chart.
+ * selected company lens (or all accessible companies), plus Unassigned people
+ * and label cards. Edits live on Manage Chart.
  */
 export function ViewChart({
   sections,
@@ -184,7 +185,7 @@ export function ViewChart({
     onSelectPerson: setSelected,
   };
 
-  const noCompany = companyOptions.length === 0;
+  const noCompanies = companyOptions.length === 0;
   const unassignedShown = showAllUnassigned
     ? filtered.unassigned
     : filtered.unassigned.slice(0, UNASSIGNED_PREVIEW);
@@ -311,11 +312,15 @@ export function ViewChart({
       ) : null}
 
       <div ref={treeRef} className={cn(fullPage && "min-h-[70dvh]")}>
-        {noCompany ? (
-          <EmptyState text="Choose a company from the sidebar to see its org chart." />
+        {noCompanies ? (
+          <EmptyState text="No companies are available for your account, so the org chart cannot be shown." />
         ) : filtered.roots.length === 0 ? (
           <EmptyState
-            text={searching ? "No teams or team members match that search." : "No teams in this company yet."}
+            text={
+              searching
+                ? "No teams or team members match that search."
+                : "No teams in this view yet."
+            }
           />
         ) : (
           <>
@@ -342,7 +347,7 @@ export function ViewChart({
         )}
       </div>
 
-      {noCompany ? null : (
+      {noCompanies ? null : (
         <section className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/40">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Unassigned

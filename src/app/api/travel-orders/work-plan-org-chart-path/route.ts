@@ -6,7 +6,11 @@ import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-p
 
 /**
  * GET /api/travel-orders/work-plan-org-chart-path?agentId=
- * Recommended Work Plan approvers: org-chart walk from requestor up to Layer 2.
+ *
+ * Recommended Work Plan approvers from the **full group org graph** (not a
+ * per-company chart). Company on the requestor is used only for designated-
+ * company defaults on the form — the ancestor walk is never company-truncated.
+ * Apply → save snapshot on the Work Plan; approve uses that snapshot only.
  */
 export async function GET(req: Request) {
   const { session, unauthorized } = await requireRole(["Admin", "Personnel"]);
@@ -42,6 +46,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
+    // Defaults only (entity / print) — resolver does not scope the graph by this id.
     const companyTeamId = await resolveAgentDesignatedCompanyId(agentId);
     const path = await resolveWorkPlanOrgChartApprovalPath(agentId, { companyTeamId });
     return NextResponse.json(path);

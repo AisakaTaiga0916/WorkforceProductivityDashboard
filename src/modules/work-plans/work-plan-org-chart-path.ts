@@ -1,8 +1,19 @@
 /**
- * Work Plan approval recommendations: walk the requestor's org-chart parents
- * from the layer above them up to Layer 2 (Layer 1 is excluded), and insert
- * parent-section heads (sub-department → major) so intermediate managers are
- * not skipped when the people chart jumps directly to a major head.
+ * Work Plan approval recommendations from the **single group-wide org graph**.
+ *
+ * Architecture (locked):
+ *   Full org graph (nodes, parents, sections, heads)
+ *     → this resolver (never company-scoped)
+ *     → recommend seats + defaults → user edits → SAVE SNAPSHOT on Work Plan
+ *     → approve / confirm against SNAPSHOT only (no live re-walk)
+ *
+ * `scopeOrgChartToCompany` is for View/Manage chart UI only — do not pass its
+ * filtered node/section sets into this resolver. `opts.companyTeamId` may set
+ * designated-company defaults on the form; it must not truncate the ancestor walk.
+ *
+ * Policy: walk up to Layer 2 (`WORK_PLAN_APPROVAL_TOP_ORG_LAYER`); exclude Layer 1.
+ * All recommended seats are required (`recommendedOptional: false`).
+ * Special case: Internal Audit head before Audit Committee head (kept).
  */
 
 import { orgChartLayerById, orgChartReportingParentByNodeId } from "@/app/admin/superadmin-settings/org-chart-layers";
@@ -172,8 +183,10 @@ function emptyDefaults(
     requestorAgentId: partial?.requestorAgentId ?? "",
     requestorName: partial?.requestorName ?? null,
     requestorRole: partial?.requestorRole ?? null,
+    sectionId: partial?.sectionId ?? null,
     sectionName: partial?.sectionName ?? null,
     majorSectionName: partial?.majorSectionName ?? null,
+    designatedCompanyTeamId: partial?.designatedCompanyTeamId ?? null,
     designatedCompanyName: partial?.designatedCompanyName ?? null,
     departmentHeadAgentId: partial?.departmentHeadAgentId ?? null,
     departmentHeadName: partial?.departmentHeadName ?? null,
@@ -211,6 +224,7 @@ async function resolveSectionHeadAncestors(opts: {
   departmentHeadAgentId: string | null;
   departmentHeadName: string | null;
   confirmerSectionName: string | null;
+  sectionId: string | null;
   sectionName: string | null;
   majorSectionName: string | null;
 }> {
@@ -219,6 +233,7 @@ async function resolveSectionHeadAncestors(opts: {
     departmentHeadAgentId: null as string | null,
     departmentHeadName: null as string | null,
     confirmerSectionName: null as string | null,
+    sectionId: null as string | null,
     sectionName: null as string | null,
     majorSectionName: null as string | null,
   };
@@ -284,6 +299,7 @@ async function resolveSectionHeadAncestors(opts: {
     departmentHeadAgentId,
     departmentHeadName,
     confirmerSectionName,
+    sectionId: section?.id?.trim() || null,
     sectionName: section?.name?.trim() || null,
     majorSectionName: major?.name?.trim() || null,
   };
@@ -295,6 +311,7 @@ async function resolveWorkPlanRequestorDefaults(
   staff: StaffRow[],
   designatedCompanyTeamId: string | null | undefined,
   sectionContext: {
+    sectionId: string | null;
     sectionName: string | null;
     majorSectionName: string | null;
     departmentHeadAgentId: string | null;
@@ -330,8 +347,10 @@ async function resolveWorkPlanRequestorDefaults(
     requestorAgentId,
     requestorName,
     requestorRole,
+    sectionId: sectionContext.sectionId,
     sectionName: sectionContext.sectionName,
     majorSectionName: sectionContext.majorSectionName,
+    designatedCompanyTeamId: companyTeamId?.trim() || null,
     designatedCompanyName,
     departmentHeadAgentId: sectionContext.departmentHeadAgentId,
     departmentHeadName: sectionContext.departmentHeadName,
@@ -341,6 +360,10 @@ async function resolveWorkPlanRequestorDefaults(
 /**
  * Resolve recommended Work Plan approvers from the requestor's org-chart position
  * upward until Layer 2 (Layer 1 / top of the main org chart is excluded).
+ *
+ * Loads the **full** people + section graph (no company filter). Cross-company
+ * parents/section heads remain in the walk. `opts.companyTeamId` only informs
+ * designated-company defaults for print/budget entity — not ACL / path length.
  */
 export async function resolveWorkPlanOrgChartApprovalPath(
   requestorAgentId: string,
@@ -358,6 +381,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     };
   }
 
+  // Intentionally unscoped: company filter must not drop cross-company parents/heads.
   const [mergedSourceUserId, staff, orgNodes, sections] = await Promise.all([
     resolveMergedSourceUserIdForAgent(agentId),
     loadHrisAssignableStaff({}),
@@ -405,6 +429,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     staff,
     opts?.companyTeamId,
     {
+      sectionId: sectionHeadResult.sectionId,
       sectionName: sectionHeadResult.sectionName,
       majorSectionName: sectionHeadResult.majorSectionName,
       departmentHeadAgentId: sectionHeadResult.departmentHeadAgentId,
@@ -481,8 +506,10 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   } catch {
     designations = new Map();
   }
+  // Work Plans: every recommended seat is required (ignore travel-order optional heuristics).
   const labeledSeats = seats.map((seat) => ({
     ...seat,
+    recommendedOptional: false,
     label: "Approved by",
     hint:
       (seat.mergedSourceUserId

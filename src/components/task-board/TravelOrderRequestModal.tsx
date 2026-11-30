@@ -26,12 +26,13 @@ import {
   fetchTravelOrderWithTimeout,
   isTravelOrderNetworkFailure,
 } from "@/lib/offline/travel-order-sync";
-import { type TravelOrderApprovalLevelDraft, approvalLevelsAllowOptional } from "@/modules/work-plans/travel-order";
+import { type TravelOrderApprovalLevelDraft } from "@/modules/work-plans/travel-order";
 import {
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
   WORK_PLAN_WIZARD_STEPS,
   buildWorkPlanApprovalLevelsFromSeats,
   deriveWorkPlanOrderRequest,
+  displayWorkPlanImplementationPeriod,
   emptyWorkPlanDraft,
   emptyPersonnelRow,
   applyWorkPlanRequestorDefaults,
@@ -141,14 +142,17 @@ export function TravelOrderRequestModal({
   }, [allAgents, orgPath]);
 
   const personnelCount = draft.workPlan.personnel.filter((p) => p.name.trim()).length;
-  const budgetTotal = sumWorkPlanBudgetLines(draft.workPlan.budgetLines);
+  const budgetSkipped = draft.workPlan.budgetNotRequired === true;
+  const budgetTotal = budgetSkipped ? 0 : sumWorkPlanBudgetLines(draft.workPlan.budgetLines);
   const approvalLevels =
     draft.approvalLevels.length > 0
-      ? draft.approvalLevels
+      ? draft.approvalLevels.map((l) => ({ ...l, optional: false }))
       : [{ level: 1, agentId: "", optional: false }];
   const approversFilled = approvalLevels.filter((l) => l.agentId.trim()).length;
   const approversTotal = approvalLevels.length;
-  const allowOptionalApprovers = approvalLevelsAllowOptional(approvalLevels.length);
+  const confirmerSet = Boolean(draft.confirmationByAgentId.trim());
+  const requestorAgent =
+    allAgents.find((a) => a.id === (companyScopeAgentId ?? "").trim()) ?? null;
 
   const completeById = useMemo(() => {
     const map: Partial<Record<WorkPlanSectionId, boolean>> = {};
@@ -168,7 +172,7 @@ export function TravelOrderRequestModal({
   const wizardProgress = Math.round(((wizardIndex + 1) / WORK_PLAN_WIZARD_STEPS.length) * 100);
 
   const periodVenueShort = [
-    draft.workPlan.implementationPeriod.trim(),
+    displayWorkPlanImplementationPeriod(draft.workPlan),
     workPlanVenueLabels(draft.workPlan).join(" · "),
   ]
     .filter(Boolean)
@@ -284,7 +288,9 @@ export function TravelOrderRequestModal({
         setDraft(emptyWorkPlanDraft());
       }
 
-      if (isBrowserOnline()) {
+      // New drafts only: soft-fill company label/id. Restored drafts keep stored values
+      // because applyWorkPlanRequestorDefaults never overwrites non-empty fields.
+      if (isBrowserOnline() && !resumeLocalId) {
         void fetch("/api/me/staff-designated-company", {
           cache: "no-store",
           credentials: "same-origin",
@@ -293,11 +299,16 @@ export function TravelOrderRequestModal({
             if (!res.ok || cancelled) return;
             const body = (await res.json().catch(() => ({}))) as {
               designatedCompanyName?: string | null;
+              designatedCompanyTeamId?: string | null;
             };
             const name = body.designatedCompanyName?.trim() || "";
-            if (!name) return;
+            const companyId = body.designatedCompanyTeamId?.trim() || "";
+            if (!name && !companyId) return;
             setDraft((prev) =>
-              applyWorkPlanRequestorDefaults(prev, { designatedCompanyName: name }),
+              applyWorkPlanRequestorDefaults(prev, {
+                designatedCompanyName: name || null,
+                designatedCompanyTeamId: companyId || null,
+              }),
             );
           })
           .catch(() => undefined);
@@ -461,6 +472,7 @@ export function TravelOrderRequestModal({
       if (!self) return prev;
       const personnel = [
         emptyPersonnelRow({
+          agentId: self.id,
           name: self.name,
           positionDepartment:
             (self.subtitle ?? "").trim() ||
@@ -474,6 +486,7 @@ export function TravelOrderRequestModal({
           ...prev.workPlan,
           personnel,
           totalPersonnel: 1,
+          personnelMode: prev.workPlan.personnelMode || "only_me",
         },
       };
     });
@@ -543,9 +556,11 @@ export function TravelOrderRequestModal({
     };
   }, []);
 
+  // Snapshot rule: once seats exist on the draft, org-path refresh must not
+  // rewrite agent IDs (chart edits / re-fetch). Empty drafts get initial seats;
+  // user "Apply recommendations" overwrites explicitly.
   useEffect(() => {
     if (!orgPath?.seats?.length) return;
-    const keep = new Set(orgPath.seats.map((seat) => seat.sequenceLevel));
     setDraft((current) => {
       if (current.approvalLevels.length === 0) {
         return {
@@ -553,27 +568,15 @@ export function TravelOrderRequestModal({
           approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats),
         };
       }
-      let next = current.approvalLevels.filter((level) => keep.has(level.level));
-      if (!approvalLevelsAllowOptional(next.length)) {
-        next = next.map((level) =>
-          level.optional ? { ...level, optional: false } : level,
-        );
-      } else {
-        // First and last seats stay required.
-        next = next.map((level) => {
-          const isEdge = level.level === 1 || level.level === next.length;
-          if (isEdge && level.optional) return { ...level, optional: false };
-          return level;
-        });
-      }
-      const same =
-        next.length === current.approvalLevels.length &&
-        next.every(
-          (level, i) =>
-            level.level === current.approvalLevels[i]?.level &&
-            level.optional === current.approvalLevels[i]?.optional &&
-            level.agentId === current.approvalLevels[i]?.agentId,
-        );
+      const next = current.approvalLevels.map((level) =>
+        level.optional ? { ...level, optional: false } : level,
+      );
+      const same = next.every(
+        (level, i) =>
+          level.optional === current.approvalLevels[i]?.optional &&
+          level.agentId === current.approvalLevels[i]?.agentId &&
+          level.level === current.approvalLevels[i]?.level,
+      );
       if (same) return current;
       return { ...current, approvalLevels: next };
     });
@@ -722,26 +725,6 @@ export function TravelOrderRequestModal({
     }));
   }
 
-  function updateApprovalLevelOptional(level: number, optional: boolean) {
-    setDraft((prev) => {
-      if (!approvalLevelsAllowOptional(prev.approvalLevels.length)) {
-        return {
-          ...prev,
-          approvalLevels: prev.approvalLevels.map((lvl) => ({
-            ...lvl,
-            optional: false,
-          })),
-        };
-      }
-      return {
-        ...prev,
-        approvalLevels: prev.approvalLevels.map((lvl) =>
-          lvl.level === level ? { ...lvl, optional } : lvl,
-        ),
-      };
-    });
-  }
-
   function requestClose() {
     if (
       offlineDraftHasContent({
@@ -802,10 +785,16 @@ export function TravelOrderRequestModal({
                 Step {wizardIndex + 1} of {WORK_PLAN_WIZARD_STEPS.length}
               </span>
               <span>Personnel {personnelCount}</span>
-              <span>Budget ₱{formatWorkPlanAmount(budgetTotal) || "0.00"}</span>
               <span>
-                Approvers {approversFilled} of {approversTotal}
+                Budget{" "}
+                {budgetSkipped
+                  ? "No budget"
+                  : `₱${formatWorkPlanAmount(budgetTotal) || "0.00"}`}
               </span>
+              <span>
+                Approvers {approversFilled}/{approversTotal} required
+              </span>
+              <span>Confirm {confirmerSet ? "set" : "missing"}</span>
             </div>
           </div>
           <Button
@@ -848,6 +837,12 @@ export function TravelOrderRequestModal({
             meta={draft.workPlan}
             agents={allAgents}
             disabled={busy}
+            companyTeamId={
+              draft.workPlan.departmentCompanyTeamId?.trim() ||
+              scopedCompanyTeamId
+            }
+            requestor={requestorAgent}
+            requestorDefaults={orgPath?.defaults ?? null}
             sectionId={wizardStep.id}
             onChange={(workPlan) => setDraft((prev) => ({ ...prev, workPlan }))}
           />
@@ -871,58 +866,24 @@ export function TravelOrderRequestModal({
               onApply={applyOrgChartRecommendations}
             />
             {approvalLevels.map((lvl) => {
-              const label = lvl.optional ? "Approved by (optional)" : "Approved by";
               const excluded = draft.approvalLevels
                 .filter((other) => other.level !== lvl.level && other.agentId.trim())
                 .map((other) => other.agentId.trim());
-              const isEdgeSeat =
-                lvl.level === 1 || lvl.level === approvalLevels.length;
-              const canToggleOptional = allowOptionalApprovers && !isEdgeSeat;
               return (
                 <div key={`wp-appr-${lvl.level}`} className="space-y-1.5">
                   <CompanyUserSearchField
-                    label={label}
+                    label={`Approved by (level ${lvl.level})`}
                     users={approvalAgents}
                     value={lvl.agentId}
                     disabled={busy}
-                    required={!lvl.optional}
+                    required
                     excludedIds={excluded}
                     selectedFooter="subtitle"
                     onChange={(agentId) => updateApprovalLevel(lvl.level, agentId)}
                   />
-                  {allowOptionalApprovers ? (
-                    <label
-                      className={`flex items-center gap-2 text-xs ${
-                        canToggleOptional
-                          ? "cursor-pointer text-zinc-600 dark:text-zinc-400"
-                          : "cursor-not-allowed text-zinc-400 dark:text-zinc-600"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        className="size-3.5 rounded border-zinc-300 text-orange-600 focus:ring-orange-500 disabled:opacity-50 dark:border-zinc-600"
-                        checked={lvl.optional === true}
-                        disabled={busy || !canToggleOptional}
-                        onChange={(e) =>
-                          updateApprovalLevelOptional(lvl.level, e.target.checked)
-                        }
-                      />
-                      <span>
-                        Optional approver
-                        {!canToggleOptional
-                          ? " (first and last seats stay required)"
-                          : " — does not block the required chain"}
-                      </span>
-                    </label>
-                  ) : null}
                 </div>
               );
             })}
-            {!allowOptionalApprovers && approvalLevels.length > 0 ? (
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                Optional approvers unlock when the chain has 3 or more seats.
-              </p>
-            ) : null}
             <CompanyUserSearchField
               label="To be Confirmed by"
               users={approvalAgents}
@@ -935,11 +896,10 @@ export function TravelOrderRequestModal({
               }
             />
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Approvals go in the order listed above, and only the people saved here can
-              approve — changing the org chart later does not change them. After every
-              required approver signs, the confirmer closes the travel order. With 3+ seats,
-              middle approvers can be marked optional via the checkbox. You can change any
-              suggested seat.
+              Approvals run in the order listed. Only the people saved on this work plan can
+              approve — org chart changes later do not rewrite this list. After all approvers
+              sign, the confirmer closes the work plan. Every seat is required; you can change
+              any suggested person.
             </p>
           </div>
         ) : null}

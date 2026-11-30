@@ -1,4 +1,10 @@
-/** Create / release Request for Payment tickets linked to Work Plans. */
+/**
+ * Create / release Request for Payment tickets linked to classic Travel Orders.
+ *
+ * Phase 1A: Work Plans no longer create or release linked RFPs. Historical tickets with
+ * `linked_travel_order_id` pointing at a Work Plan remain readable (read-only history);
+ * new Work Plan submits must not set that link. Standalone RFP under Requests is unchanged.
+ */
 
 import type { TicketPriority } from "@prisma/client/primary";
 import { prisma } from "@/modules/platform/db/prisma";
@@ -33,6 +39,7 @@ import {
   resolveMergedSourceUserIdForSessionEmail,
 } from "@/modules/platform/approvals/approval-position-resolver";
 import { resolveDeepestOrgChartSectionIdForMergedUser } from "@/modules/hierarchy/org-chart-section-roster";
+import { isWorkPlanOrder } from "@/modules/work-plans/work-plan";
 
 export type LinkedRfpSummary = {
   id: string;
@@ -124,10 +131,19 @@ export async function findLinkedRfpByTravelOrderId(
 /**
  * Create a held RFP from a submitted Travel Order. Idempotent on linked_travel_order_id.
  * Soft-fail friendly: callers should catch and keep TO submit successful.
+ *
+ * Work Plans no longer create linked RFPs (Phase 1A). Historical tickets that already
+ * have `linked_travel_order_id` remain readable via findLinkedRfp*; this path refuses
+ * new creates for Work Plan orders. Standalone Request for Payment is unchanged.
  */
 export async function createRfpFromSubmittedTravelOrder(
   order: TravelOrderRow,
 ): Promise<LinkedRfpSummary> {
+  if (isWorkPlanOrder(order)) {
+    throw new Error(
+      "Work Plans no longer create a linked Request for Payment. Use Requests → Request for Payment for standalone RFPs.",
+    );
+  }
   await ensureTicketLinkedTravelOrderColumn();
   const existing = await findLinkedRfpByTravelOrderId(order.id);
   if (existing) return existing;
@@ -296,12 +312,23 @@ export async function createRfpFromSubmittedTravelOrder(
 }
 
 /**
- * When a Work Plan first reaches APPROVED, release the held linked RFP
+ * When a classic Travel Order first reaches APPROVED, release the held linked RFP
  * onto the Bookkeeper step (skips Noted By + Approved By).
+ *
+ * Work Plans (Phase 1A): no release side effect on approval. Historical RFPs that were
+ * linked before disconnect stay as-is (read-only history); new Work Plans never create links.
  */
 export async function releaseRfpAfterTravelOrderApproved(
   travelOrderId: string,
 ): Promise<LinkedRfpSummary | null> {
+  const order = await prisma.travelOrder.findUnique({
+    where: { id: travelOrderId },
+    select: { id: true, workPlanMeta: true },
+  });
+  if (order && isWorkPlanOrder(order)) {
+    return null;
+  }
+
   const linked = await findLinkedRfpByTravelOrderId(travelOrderId);
   if (!linked) return null;
 

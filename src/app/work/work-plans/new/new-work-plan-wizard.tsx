@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { ChevronLeft } from "lucide-react";
 import { TravelOrderRequestModal } from "@/components/task-board/TravelOrderRequestModal";
-import { TravelOrderRfpEditModal } from "@/components/task-board/TravelOrderRfpEditModal";
 
 const LIST_HREF = "/work/work-plans";
 
@@ -22,13 +21,8 @@ export function NewWorkPlanWizard({
   resumeDraftId: string | null;
 }) {
   const router = useRouter();
-  // The wizard calls onClose right after onCreated; keep the RFP review step instead of leaving.
+  // The wizard calls onClose right after onCreated; keep navigation intentional.
   const createdRef = useRef(false);
-  const [rfpReview, setRfpReview] = useState<{
-    taskId: string;
-    travelOrderId: string;
-    linkedRfpTicketId: string | null;
-  } | null>(null);
 
   return (
     <section className="min-w-0 space-y-3">
@@ -53,27 +47,14 @@ export function NewWorkPlanWizard({
           if (!createdRef.current) router.push(LIST_HREF);
         }}
         onDraftSaved={() => router.push(LIST_HREF)}
-        onCreated={({ kpiId, travelOrderId, linkedRfpTicketId, offlineQueued }) => {
+        onCreated={({ travelOrderId, offlineQueued }) => {
           createdRef.current = true;
           if (offlineQueued || !travelOrderId) {
             router.push(LIST_HREF);
             return;
           }
-          // Review the auto-created Request for Payment, then land on the plan detail.
-          setRfpReview({
-            taskId: kpiId,
-            travelOrderId,
-            linkedRfpTicketId: linkedRfpTicketId ?? null,
-          });
-        }}
-      />
-      <TravelOrderRfpEditModal
-        open={Boolean(rfpReview)}
-        taskId={rfpReview?.taskId ?? null}
-        travelOrderId={rfpReview?.travelOrderId ?? null}
-        initialTicketId={rfpReview?.linkedRfpTicketId ?? null}
-        onClose={() => {
-          if (rfpReview) router.push(planHref(rfpReview.travelOrderId));
+          // Phase 1A: no linked RFP review step after Work Plan submit.
+          router.push(planHref(travelOrderId));
         }}
       />
     </section>

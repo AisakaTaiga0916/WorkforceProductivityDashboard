@@ -254,9 +254,12 @@ export async function PATCH(
         operatorAgentId: operatorId,
         canAssignWork,
       });
+      // Classic Travel Orders may still release a held linked RFP. Work Plans (Phase 1A)
+      // no longer create or release RFPs — releaseRfpAfterTravelOrderApproved no-ops for them.
       if (
         updated.status === TRAVEL_ORDER_STATUS.APPROVED &&
-        order.status !== TRAVEL_ORDER_STATUS.APPROVED
+        order.status !== TRAVEL_ORDER_STATUS.APPROVED &&
+        !isWorkPlanOrder(updated)
       ) {
         try {
           await releaseRfpAfterTravelOrderApproved(updated.id);

@@ -13,6 +13,7 @@ const ROUTE_LABELS: Record<string, string> = {
   process: "Process Controls",
   admin: "Administration",
   workforce: "User / Position management",
+  cases: "Cases",
   "manual-assignment": "Assign Requests",
   "superadmin-settings": "SuperAdmin Settings",
   account: "My account",
@@ -154,6 +155,10 @@ export function buildStaffBreadcrumbs(
 
   if (parts[0] === "tickets" && parts[1]) {
     return [home, { label: "Requests", href: "/agent?pane=mine" }, { label: parts[1] }];
+  }
+
+  if (parts[0] === "cases" && parts[1]) {
+    return [home, { label: "Needs action", href: "/?tab=needs_action" }, { label: "Case" }];
   }
 
   if (parts[0] === "admin" && parts[1] === "manual-assignment") {

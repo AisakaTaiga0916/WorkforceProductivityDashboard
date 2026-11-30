@@ -369,7 +369,7 @@ export async function loadWorkPlanWorkReport(input: WorkReportInput): Promise<Wo
     const levels = parseApprovalLevels(plan.approvalLevels).sort((a, b) => a.level - b.level);
     if (plan.status === TRAVEL_ORDER_STATUS.SUBMITTED) {
       pendingNow += 1;
-      const waiting = levels.find((l) => !l.approvedAt && !l.optional);
+      const waiting = levels.find((l) => !l.approvedAt);
       const label = waiting
         ? waiting.label?.trim() || `Level ${waiting.level}`
         : levels.length === 0

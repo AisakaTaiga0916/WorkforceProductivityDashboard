@@ -83,6 +83,21 @@ enum ProjectPriority {
   LOW
 }
 
+/// Workforce Cases — Incident Report (IR) or Notice to Explain (NTE).
+enum WorkforceCaseType {
+  IR
+  NTE
+}
+
+enum WorkforceCaseStatus {
+  DRAFT
+  ISSUED
+  ACKNOWLEDGED
+  RESPONSE_SUBMITTED
+  UNDER_REVIEW
+  CLOSED
+}
+
 model PortalAccount {
   id                        String                 @id @default(cuid())
   username                  String?                @unique @map("username")
@@ -238,6 +253,9 @@ model Agent {
   assignedProjectPhases    ProjectPhase[] @relation("ProjectPhaseAssignee")
   assignedProjectItems     ProjectItem[]  @relation("ProjectItemAssignee")
   projectItemAssigneeRows  ProjectItemAssignee[] @relation("ProjectItemAssigneeMember")
+  issuedWorkforceCases     WorkforceCase[] @relation("WorkforceCaseIssuer")
+  receivedWorkforceCases   WorkforceCase[] @relation("WorkforceCaseRecipient")
+  workforceCaseEvents      WorkforceCaseEvent[] @relation("WorkforceCaseEventActor")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([teamId, name])
@@ -1200,4 +1218,70 @@ model ProjectItemAssignee {
   @@index([agentId])
   @@index([projectItemId, sortOrder])
   @@map("project_item_assignees")
+}
+
+/// Workforce Case — Incident Report or Notice to Explain (not a request ticket).
+model WorkforceCase {
+  id                 String              @id @default(cuid())
+  caseNumber         String              @unique @map("case_number")
+  type               WorkforceCaseType   @map("type")
+  status             WorkforceCaseStatus @default(DRAFT) @map("status")
+  /// Roster company (Team id) for visibility / scope.
+  companyTeamId      String?             @map("company_team_id")
+  title              String              @map("title")
+  /// Editable draft body (type-specific JSON).
+  body               Json                @default("{}") @map("body")
+  /// Frozen snapshot of body at issue time; null while DRAFT.
+  issuedBody         Json?               @map("issued_body")
+  /// Attachment meta: [{ storedFileName, originalName, mimeType, size, uploadedAt }]
+  attachments        Json                @default("[]") @map("attachments")
+  /// Recipient written response (NTE); null until submitted.
+  responseBody       Json?               @map("response_body")
+  respondBy          DateTime?           @map("respond_by") @db.Timestamptz(3)
+  issuedAt           DateTime?           @map("issued_at") @db.Timestamptz(3)
+  acknowledgedAt     DateTime?           @map("acknowledged_at") @db.Timestamptz(3)
+  responseSubmittedAt DateTime?          @map("response_submitted_at") @db.Timestamptz(3)
+  reviewedAt         DateTime?           @map("reviewed_at") @db.Timestamptz(3)
+  closedAt           DateTime?           @map("closed_at") @db.Timestamptz(3)
+  /// Optional NTE → IR link.
+  linkedIrCaseId     String?             @map("linked_ir_case_id")
+  linkedIrCase       WorkforceCase?      @relation("WorkforceCaseLinkedIr", fields: [linkedIrCaseId], references: [id], onDelete: SetNull)
+  linkedNteCases     WorkforceCase[]     @relation("WorkforceCaseLinkedIr")
+  issuerAgentId      String              @map("issuer_agent_id")
+  issuerAgent        Agent               @relation("WorkforceCaseIssuer", fields: [issuerAgentId], references: [id], onDelete: Restrict)
+  recipientAgentId   String              @map("recipient_agent_id")
+  recipientAgent     Agent               @relation("WorkforceCaseRecipient", fields: [recipientAgentId], references: [id], onDelete: Restrict)
+  createdBy          String              @map("created_by")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  events             WorkforceCaseEvent[]
+
+  @@index([status, updatedAt])
+  @@index([type, status])
+  @@index([issuerAgentId, createdAt])
+  @@index([recipientAgentId, status])
+  @@index([companyTeamId, status])
+  @@index([respondBy, status])
+  @@index([linkedIrCaseId])
+  @@map("workforce_cases")
+}
+
+model WorkforceCaseEvent {
+  id           String        @id @default(cuid())
+  caseId       String        @map("case_id")
+  case         WorkforceCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  kind         String        @map("kind")
+  summary      String        @map("summary")
+  detail       String?       @map("detail") @db.Text
+  actorAgentId String?       @map("actor_agent_id")
+  actorAgent   Agent?        @relation("WorkforceCaseEventActor", fields: [actorAgentId], references: [id], onDelete: SetNull)
+  /// Display label captured at write time (agent name / email).
+  actorLabel   String?       @map("actor_label")
+  fromStatus   String?       @map("from_status")
+  toStatus     String?       @map("to_status")
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  @@index([caseId, createdAt])
+  @@index([actorAgentId, createdAt])
+  @@map("workforce_case_events")
 }

@@ -20,11 +20,13 @@ import { ApprovalStepper } from "@/components/ui/approval-stepper";
 import { travelOrderApprovalUiSteps } from "@/modules/work-plans/travel-order-ui";
 import { cn } from "@/lib/cn";
 import {
+  displayWorkPlanImplementationPeriod,
   formatWorkPlanAmount,
   isWorkPlanOrder,
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
+import { WorkPlanPrintButton } from "@/components/task-board/WorkPlanPrintButton";
 
 type WorkPlanOrderCardProps = {
   order: TravelOrderDto;
@@ -126,7 +128,7 @@ export function WorkPlanOrderCard({
             {order.kpiTitle ? ` · ${order.kpiTitle}` : ""}
           </p>
           <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span>{meta.implementationPeriod?.trim() || "Period —"}</span>
+            <span>{displayWorkPlanImplementationPeriod(meta) || "Period —"}</span>
             <span>{personnelCount} personnel</span>
             <span>Budget ₱{meta.totalEstimatedBudget || "0.00"}</span>
             <span>
@@ -135,6 +137,7 @@ export function WorkPlanOrderCard({
             {meta.includesTravel ? <span>Includes travel</span> : null}
           </p>
         </div>
+        <WorkPlanPrintButton order={order} />
       </div>
 
       {rejected && order.rejectionReason ? (
@@ -159,21 +162,51 @@ export function WorkPlanOrderCard({
             value={meta.personInChargeName || meta.personInChargeAgentId}
           />
           <Field label="Date Prepared" value={meta.datePrepared} />
-          <Field label="Budget Required By" value={meta.budgetRequiredBy} />
+          {meta.budgetRequiredBy?.trim() ? (
+            <Field label="Budget Required By" value={meta.budgetRequiredBy} />
+          ) : null}
         </div>
       </Section>
 
       <Section title="II. Travel Order Details">
-        <Field label="Activity / Proposed Travel Order" value={meta.activityProposedWorkPlan} />
-        <Field label="Purpose / Objective" value={meta.purposeObjective} />
-        <Field label="Date / Period of Implementation" value={meta.implementationPeriod} />
-        {(order.locations?.length ?? 0) === 0 ? (
-          <Field
-            label="Venues / Locations"
-            value={workPlanVenueLabels(meta).join("\n") || meta.venueLocation}
-          />
+        <Field label="Activity" value={meta.activityProposedWorkPlan} />
+        {meta.activityDetail?.trim() ? (
+          <Field label="Detail" value={meta.activityDetail} />
         ) : null}
-        <Field label="Expected Outcome / Deliverable" value={meta.expectedOutcome} />
+        <Field label="Purpose / Objective" value={meta.purposeObjective} />
+        <Field
+          label="Implementation"
+          value={displayWorkPlanImplementationPeriod(meta)}
+        />
+        {(order.locations?.length ?? 0) === 0 ? (
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+              Locations
+            </p>
+            <ul className="mt-1 space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
+              {(meta.venues?.length ? meta.venues : [])
+                .filter((v) => v.label.trim())
+                .map((v, i) => {
+                  const when = [v.startAt, v.endAt]
+                    .map((d) => d.trim())
+                    .filter(Boolean)
+                    .join(" – ");
+                  return (
+                    <li key={`loc-${i}`}>
+                      {v.label.trim()}
+                      {when ? ` · ${when}` : ""}
+                    </li>
+                  );
+                })}
+              {(meta.venues ?? []).filter((v) => v.label.trim()).length === 0 ? (
+                <li>{workPlanVenueLabels(meta).join(", ") || meta.venueLocation || "—"}</li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
+        {meta.expectedOutcome?.trim() ? (
+          <Field label="Expected Outcome / Deliverable" value={meta.expectedOutcome} />
+        ) : null}
       </Section>
 
       <Section title="III. Personnel Involved">

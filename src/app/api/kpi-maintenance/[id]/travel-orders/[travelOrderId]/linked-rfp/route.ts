@@ -19,6 +19,7 @@ import {
 } from "@/modules/work-plans/travel-order-rfp";
 import { TO_RFP_DEFAULT_IN_PAYMENT_OF } from "@/modules/work-plans/travel-order-rfp-constants";
 import { resolveRfpBookkeeperForBudgetCompany, resolveDefaultSendToSectionForBudgetCompany } from "@/modules/requests/intake-approval-recommendations";
+import { isWorkPlanOrder } from "@/modules/work-plans/work-plan";
 
 async function loadOrderForLinkedRfp(
   kpiId: string,
@@ -239,7 +240,8 @@ export async function GET(
 }
 
 /**
- * POST — create linked RFP if missing (retry after soft-fail on TO submit).
+ * POST — create linked RFP if missing (classic Travel Orders only).
+ * Work Plans (Phase 1A) refuse new links; GET still returns historical linked tickets.
  */
 export async function POST(
   _req: Request,
@@ -255,6 +257,15 @@ export async function POST(
   const loaded = await loadOrderForLinkedRfp(id, travelOrderId);
   if ("error" in loaded) return loaded.error;
   const { order } = loaded;
+  if (isWorkPlanOrder(order)) {
+    return NextResponse.json(
+      {
+        error:
+          "Work Plans no longer create a linked Request for Payment. Use Requests → Request for Payment for standalone RFPs.",
+      },
+      { status: 400 },
+    );
+  }
   const isCreator = Boolean(perms.operator?.id && order.createdByAgentId === perms.operator.id);
 
   if (
@@ -335,6 +346,16 @@ export async function PATCH(
 
   let linked = await findLinkedRfpByTravelOrderId(order.id);
   if (!linked) {
+    // Phase 1A: do not create new Work Plan ↔ RFP links from PATCH.
+    if (isWorkPlanOrder(order)) {
+      return NextResponse.json(
+        {
+          error:
+            "Work Plans no longer create a linked Request for Payment. Historical links remain read-only when present.",
+        },
+        { status: 400 },
+      );
+    }
     try {
       linked = await createRfpFromSubmittedTravelOrder(order);
     } catch (err) {

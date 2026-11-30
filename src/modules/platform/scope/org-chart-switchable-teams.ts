@@ -1,9 +1,41 @@
 /**
  * Org-chart teams a person can lead or parent — shared by company + team switchers.
+ * Super Admin gets the full active team catalog via {@link loadAllActiveOrgChartTeams}.
  */
 
 import { prisma } from "@/modules/platform/db/prisma";
 import type { AccessibleTeam } from "@/modules/platform/scope/team-access-core";
+
+const sectionSelect = {
+  id: true,
+  name: true,
+  companyTeamId: true,
+  companyTeam: { select: { name: true } },
+  headNode: { select: { mergedSourceUserId: true } },
+  reportsToUserId: true,
+  reportsToNodeId: true,
+} as const;
+
+/** Every active org-chart team — Super Admin sidebar Team switcher. */
+export async function loadAllActiveOrgChartTeams(
+  currentCompanyId?: string | null,
+): Promise<AccessibleTeam[]> {
+  const sections = await prisma.orgChartSection.findMany({
+    where: {
+      isActive: true,
+      ...(currentCompanyId ? { companyTeamId: currentCompanyId } : {}),
+    },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    select: sectionSelect,
+  });
+  return sections.map((s) => ({
+    id: s.id,
+    name: s.name.trim() || s.id,
+    companyId: s.companyTeamId,
+    companyName: s.companyTeam?.name?.trim() || null,
+    reason: "admin" as const,
+  }));
+}
 
 /**
  * Teams the merged user leads (head) and/or parents (reports-to person / node).
@@ -37,15 +69,7 @@ export async function loadSwitchableOrgChartTeamsForMergedUser(
       ...(currentCompanyId ? { companyTeamId: currentCompanyId } : {}),
     },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      companyTeamId: true,
-      companyTeam: { select: { name: true } },
-      headNode: { select: { mergedSourceUserId: true } },
-      reportsToUserId: true,
-      reportsToNodeId: true,
-    },
+    select: sectionSelect,
   });
 
   const nodeIdSet = new Set(nodeIds);

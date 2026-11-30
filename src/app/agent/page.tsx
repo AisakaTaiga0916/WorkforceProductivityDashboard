@@ -1029,7 +1029,7 @@ export default async function AgentHome({
                           <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                             Pending approval
                             {pending
-                              ? ` · ${travelOrderApprovedByLabel(pending.optional === true, pending.level, levels.length)}`
+                              ? ` · ${travelOrderApprovedByLabel(false, pending.level, levels.length)}`
                               : ""}
                           </p>
                           <p className="text-xs text-zinc-700 dark:text-zinc-300">{label}</p>

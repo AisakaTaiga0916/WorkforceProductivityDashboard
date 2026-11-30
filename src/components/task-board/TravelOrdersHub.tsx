@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { FilePlus2 } from "lucide-react";
 import { TravelOrderApprovalModal } from "@/components/task-board/TravelOrderApprovalModal";
-import { TravelOrderRfpEditModal } from "@/components/task-board/TravelOrderRfpEditModal";
 import { TravelOrderOfflineBanner } from "@/components/offline/TravelOrderOfflineBanner";
 import { TaskBoardPopup } from "@/components/task-board/TaskBoardPopup";
 import { WORK_ACTION_ICON_CLASS, WorkTabActions } from "@/components/WorkTabActions";
@@ -79,11 +78,6 @@ export function TravelOrdersHub({
     taskId: string;
     travelOrderId: string | null;
     title: string;
-  } | null>(null);
-  const [editTravelOrderRfp, setEditTravelOrderRfp] = useState<{
-    taskId: string;
-    travelOrderId: string;
-    linkedRfpTicketId?: string | null;
   } | null>(null);
 
   const openCreate = useCallback(() => router.push(NEW_WORK_PLAN_HREF), [router]);
@@ -406,13 +400,6 @@ export function TravelOrdersHub({
           </ul>
         )}
       </TaskBoardPopup>
-      <TravelOrderRfpEditModal
-        open={Boolean(editTravelOrderRfp)}
-        taskId={editTravelOrderRfp?.taskId ?? null}
-        travelOrderId={editTravelOrderRfp?.travelOrderId ?? null}
-        initialTicketId={editTravelOrderRfp?.linkedRfpTicketId ?? null}
-        onClose={() => setEditTravelOrderRfp(null)}
-      />
       <TravelOrderApprovalModal
         open={Boolean(viewTravelOrder)}
         taskId={viewTravelOrder?.taskId ?? null}
@@ -427,20 +414,6 @@ export function TravelOrdersHub({
           void reloadCompanyTravelOrders();
           onChanged?.();
         }}
-        onEditLinkedRfp={
-          viewTravelOrder?.travelOrderId
-            ? () => {
-                const toId = viewTravelOrder.travelOrderId;
-                if (!toId) return;
-                const taskId = viewTravelOrder.taskId;
-                setViewTravelOrder(null);
-                setEditTravelOrderRfp({
-                  taskId,
-                  travelOrderId: toId,
-                });
-              }
-            : undefined
-        }
       />
     </>
   );

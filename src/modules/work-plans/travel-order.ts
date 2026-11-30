@@ -844,8 +844,14 @@ type ApprovalLevelLike = {
   alternateAgentIds?: string[] | null;
 };
 
-export function isApprovalLevelOptional(level: ApprovalLevelLike | null | undefined): boolean {
-  return Boolean(level?.optional);
+/**
+ * Work Plan / travel-order product rule: every saved seat is required.
+ * Legacy rows with `optional: true` are treated as required (no skip).
+ */
+export function isApprovalLevelOptional(
+  _level: ApprovalLevelLike | null | undefined,
+): boolean {
+  return false;
 }
 
 export function approvalLevelAssigneeIds(

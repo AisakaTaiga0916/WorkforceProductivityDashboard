@@ -9,7 +9,6 @@ import {
   hierarchyManageDenied,
 } from "@/modules/hierarchy/hierarchy-manage-access";
 import {
-  mergedUserHasCompanyMembership,
   parseReportsToUserId,
   personParentProblem,
 } from "@/modules/hierarchy/org-chart-reports-to";
@@ -38,27 +37,29 @@ async function requireChartManager(): Promise<
   return { ok: true, session };
 }
 
-function listForCompany(companyId: string) {
+async function listForAccess(session: Session) {
+  const access = await getCompanyAccess(session);
   return prismaPrimary.orgChartPersonParent.findMany({
-    where: { companyId },
+    where: access.global
+      ? {}
+      : { companyId: { in: access.companies.map((company) => company.id) } },
     select: { companyId: true, mergedSourceUserId: true, parentMergedSourceUserId: true },
     orderBy: { createdAt: "asc" },
   });
 }
 
-/** GET — person → person links for the shell's current company. */
+/** GET — person → person links for the group org chart (all accessible companies). */
 export async function GET() {
   const gate = await requireChartReader();
   if (!gate.ok) return gate.response;
-  const access = await getCompanyAccess(gate.session);
-  if (!access.currentCompanyId) return NextResponse.json([]);
-  return NextResponse.json(await listForCompany(access.currentCompanyId));
+  return NextResponse.json(await listForAccess(gate.session));
 }
 
 /**
  * PUT — body `{ companyId, mergedSourceUserId, parentMergedSourceUserId | null }`.
- * Sets who a person reports to in that company's chart; null clears it.
- * Both people need a membership in the company. Display only.
+ * Sets who a person reports to on the group chart; null clears it.
+ * `companyId` is a storage tag (entity home), not a chart ACL filter.
+ * Display only — does not decide approvers.
  */
 export async function PUT(req: Request) {
   const gate = await requireChartManager();
@@ -85,24 +86,10 @@ export async function PUT(req: Request) {
     await prismaPrimary.orgChartPersonParent.deleteMany({
       where: { companyId, mergedSourceUserId: child },
     });
-    return NextResponse.json(await listForCompany(companyId));
+    return NextResponse.json(await listForAccess(gate.session));
   }
 
-  const [childOk, parentOk] = await Promise.all([
-    mergedUserHasCompanyMembership(child, companyId),
-    mergedUserHasCompanyMembership(parent, companyId),
-  ]);
-  if (!childOk || !parentOk) {
-    return NextResponse.json(
-      {
-        error:
-          "Both people need access to this company to appear on its org chart. Give them a membership first.",
-      },
-      { status: 400 },
-    );
-  }
-
-  const links = await listForCompany(companyId);
+  const links = (await listForAccess(gate.session)).filter((link) => link.companyId === companyId);
   const problem = personParentProblem(links, child, parent);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
@@ -111,5 +98,5 @@ export async function PUT(req: Request) {
     create: { companyId, mergedSourceUserId: child, parentMergedSourceUserId: parent },
     update: { parentMergedSourceUserId: parent },
   });
-  return NextResponse.json(await listForCompany(companyId));
+  return NextResponse.json(await listForAccess(gate.session));
 }

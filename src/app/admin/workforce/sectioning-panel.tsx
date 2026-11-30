@@ -23,7 +23,7 @@ export function WorkforceSectioningClient({
   initialLabels = [],
   initialPersonParents = [],
   chartMode = "view",
-  currentCompanyName = null,
+  focusedTeamName = null,
   kpiByMergedId = {},
 }: {
   initialSections: OrgChartSectionRow[];
@@ -33,8 +33,8 @@ export function WorkforceSectioningClient({
   initialLabels?: OrgChartLabelRow[];
   initialPersonParents?: OrgChartPersonParentRow[];
   chartMode?: "view" | "manage";
-  /** Sidebar company switcher. The chart shows this company only. */
-  currentCompanyName?: string | null;
+  /** Sidebar Team switcher lens (null = All teams). */
+  focusedTeamName?: string | null;
   kpiByMergedId?: Record<string, { overallPercent: number | null; rangeLabel: string }>;
 }) {
   const [sections, setSections] = useState(initialSections);
@@ -43,7 +43,8 @@ export function WorkforceSectioningClient({
   const [personParents, setPersonParents] = useState(initialPersonParents);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const hasCompany = companyOptions.length > 0;
+  const hasCompanies = companyOptions.length > 0;
+  const showingLabel = focusedTeamName?.trim() || "All teams";
 
   return (
     <div className="space-y-3">
@@ -59,19 +60,18 @@ export function WorkforceSectioningClient({
       ) : null}
       <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
         <p className="text-sm text-zinc-800 dark:text-zinc-100">
-          Showing:{" "}
-          <strong className="font-semibold">{hasCompany ? currentCompanyName ?? companyOptions[0]!.name : "No company selected"}</strong>
+          Showing: <strong className="font-semibold">{showingLabel}</strong>
         </p>
         <p className="mt-0.5">
           {chartMode === "manage"
-            ? "Structure only. The lead and reports-to person are display names and do not set approvers. Remove team moves its members to Unassigned. Labels are notes, not teams."
-            : "Structure only. The lead and reports-to person are display names; approvers are set on requests and work plans."}
+            ? "Group org chart. Lead and reports-to are display names and do not set approvers. Remove team moves its members to Unassigned. Labels are notes, not teams. Use the sidebar Team switcher to focus a team tree."
+            : "Group org chart. Lead and reports-to are display names; approvers are set on requests and work plans. Use the sidebar Team switcher to focus a team tree."}
         </p>
       </div>
 
-      {!hasCompany ? (
+      {!hasCompanies ? (
         <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
-          Choose a company in the sidebar company switcher to see its org chart.
+          No companies are available for your account, so the org chart cannot be shown.
         </p>
       ) : chartMode === "manage" ? (
         <ManageChart

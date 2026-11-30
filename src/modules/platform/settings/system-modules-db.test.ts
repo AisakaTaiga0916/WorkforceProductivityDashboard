@@ -7,12 +7,15 @@ vi.mock("@/lib/platform-settings", () => ({
 
 import { getPlatformSettingJson } from "@/lib/platform-settings";
 import { moduleDisabledResponse, setSystemModuleVisibility } from "@/modules/platform/settings/system-modules-db";
+import { DEFAULT_SYSTEM_MODULE_VISIBILITY } from "@/modules/platform/settings/system-modules";
 
 const getSetting = vi.mocked(getPlatformSettingJson);
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  await setSystemModuleVisibility({ requests: true, tasks: true, projects: true, work_plans: true });
+  await setSystemModuleVisibility({
+    ...DEFAULT_SYSTEM_MODULE_VISIBILITY,
+  });
 });
 
 describe("moduleDisabledResponse", () => {
@@ -21,7 +24,10 @@ describe("moduleDisabledResponse", () => {
   });
 
   it("returns a MODULE_DISABLED 403 when the module is off", async () => {
-    await setSystemModuleVisibility({ requests: true, tasks: false, projects: true, work_plans: true });
+    await setSystemModuleVisibility({
+      ...DEFAULT_SYSTEM_MODULE_VISIBILITY,
+      tasks: false,
+    });
     const res = await moduleDisabledResponse("tasks");
     expect(res?.status).toBe(403);
     expect(await res?.json()).toMatchObject({ code: "MODULE_DISABLED", module: "tasks" });

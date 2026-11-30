@@ -38,7 +38,7 @@ function lvl(
 }
 
 describe("optional approval levels", () => {
-  it("allows optional config only for 3+ levels", () => {
+  it("may still persist optional flags on normalize/parse for legacy rows", () => {
     expect(approvalLevelsAllowOptional(2)).toBe(false);
     expect(approvalLevelsAllowOptional(3)).toBe(true);
     expect(
@@ -54,9 +54,7 @@ describe("optional approval levels", () => {
         { level: 3, agentId: "c", optional: false },
       ])[1]?.optional,
     ).toBe(true);
-  });
 
-  it("parses optional from stored JSON", () => {
     const parsed = parseApprovalLevels([
       { level: 1, agentId: "a", optional: true },
       { level: 2, agentId: "b" },
@@ -65,46 +63,42 @@ describe("optional approval levels", () => {
     expect(parsed[1]?.optional).toBe(false);
   });
 
-  it("lets optional seats act anytime while required seats stay sequential", () => {
+  it("treats legacy optional=true as required at runtime (ordered chain, no skip)", () => {
     const levels = [
       lvl({ level: 1, agentId: "a1" }),
       lvl({ level: 2, agentId: "a2", optional: true }),
       lvl({ level: 3, agentId: "a3" }),
     ];
     expect(isApprovalLevelUnlocked(levels, 1)).toBe(true);
-    expect(isApprovalLevelUnlocked(levels, 2)).toBe(true);
+    expect(isApprovalLevelUnlocked(levels, 2)).toBe(false);
     expect(isApprovalLevelUnlocked(levels, 3)).toBe(false);
-    expect(getUnlockedIncompleteLevels(levels).map((l) => l.level)).toEqual([1, 2]);
+    expect(getUnlockedIncompleteLevels(levels).map((l) => l.level)).toEqual([1]);
     expect(canApproveTravelOrderNow("a2", { status: "SUBMITTED", approvalLevels: levels })).toBe(
-      true,
-    );
-    expect(canApproveTravelOrderNow("a3", { status: "SUBMITTED", approvalLevels: levels })).toBe(
       false,
     );
-    expect(getOperatorActionableApprovalLevel(levels, "a2")?.level).toBe(2);
     expect(getOperatorActionableApprovalLevel(levels, "a1")?.level).toBe(1);
+    expect(getOperatorActionableApprovalLevel(levels, "a2")).toBeNull();
   });
 
-  it("does not block later required levels behind an optional one", () => {
+  it("unlocks the next seat only after the prior seat (including legacy optional) approves", () => {
     const levels = [
       lvl({ level: 1, agentId: "a1", approvedAt: "2026-01-01T00:00:00.000Z" }),
       lvl({ level: 2, agentId: "a2", optional: true }),
       lvl({ level: 3, agentId: "a3" }),
     ];
     expect(isApprovalLevelUnlocked(levels, 2)).toBe(true);
-    expect(isApprovalLevelUnlocked(levels, 3)).toBe(true);
-    const unlocked = getUnlockedIncompleteLevels(levels);
-    expect(unlocked.map((l) => l.level)).toEqual([2, 3]);
+    expect(isApprovalLevelUnlocked(levels, 3)).toBe(false);
+    expect(getUnlockedIncompleteLevels(levels).map((l) => l.level)).toEqual([2]);
     expect(getCurrentApprovalLevel(levels)?.level).toBe(2);
     expect(canApproveTravelOrderNow("a2", { status: "SUBMITTED", approvalLevels: levels })).toBe(
       true,
     );
     expect(canApproveTravelOrderNow("a3", { status: "SUBMITTED", approvalLevels: levels })).toBe(
-      true,
+      false,
     );
   });
 
-  it("does not complete when only an optional level has approved", () => {
+  it("does not complete while any seat (including legacy optional) is pending", () => {
     const levels = [
       lvl({ level: 1, agentId: "a1", approvedAt: "2026-01-01T00:00:00.000Z" }),
       lvl({
@@ -118,19 +112,18 @@ describe("optional approval levels", () => {
       lvl({ level: 4, agentId: "a4", optional: true }),
     ];
     expect(isApprovalHierarchySatisfied(levels)).toBe(false);
-    // Level 4 is optional so it stays unlocked; required Level 3 is also unlocked.
-    expect(getUnlockedIncompleteLevels(levels).map((l) => l.level)).toEqual([3, 4]);
+    expect(getUnlockedIncompleteLevels(levels).map((l) => l.level)).toEqual([3]);
   });
 
-  it("completes when all required levels approve whether or not optionals approve", () => {
-    const withOptionalPending = [
+  it("completes only when every saved seat has approved", () => {
+    const withMiddlePending = [
       lvl({ level: 1, agentId: "a1", approvedAt: "2026-01-01T00:00:00.000Z" }),
       lvl({ level: 2, agentId: "a2", optional: true }),
       lvl({ level: 3, agentId: "a3", approvedAt: "2026-01-03T00:00:00.000Z" }),
     ];
-    expect(isApprovalHierarchySatisfied(withOptionalPending)).toBe(true);
+    expect(isApprovalHierarchySatisfied(withMiddlePending)).toBe(false);
 
-    const withOptionalAlsoDone = [
+    const allDone = [
       lvl({ level: 1, agentId: "a1", approvedAt: "2026-01-01T00:00:00.000Z" }),
       lvl({
         level: 2,
@@ -141,7 +134,7 @@ describe("optional approval levels", () => {
       }),
       lvl({ level: 3, agentId: "a3", approvedAt: "2026-01-03T00:00:00.000Z" }),
     ];
-    expect(isApprovalHierarchySatisfied(withOptionalAlsoDone)).toBe(true);
+    expect(isApprovalHierarchySatisfied(allDone)).toBe(true);
   });
 
   it("does not let a non-assignee (including admins) approve another person's seat", () => {

@@ -90,7 +90,10 @@ export function staffNotifCategoryForKind(
     kind === "phase_delay" ||
     kind === "account_request" ||
     kind === "task_verification" ||
-    kind === "task_verification_result"
+    kind === "task_verification_result" ||
+    kind === "case_issued" ||
+    kind === "case_response_due" ||
+    kind === "case_response_submitted"
   ) {
     return "action";
   }

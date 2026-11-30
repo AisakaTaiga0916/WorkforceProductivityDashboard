@@ -27,6 +27,11 @@ import {
   listPendingTravelConfirmationsForAgent,
 } from "@/modules/work-plans/travel-order-db";
 import { listPendingVerificationKpiIdsForOrgChartHead } from "@/modules/tasks/task-completion-verification-access";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
+import {
+  listIssuerReviewAttentionCases,
+  listRecipientAttentionCases,
+} from "@/modules/workforce/cases/cases-db";
 
 export type StaffNotifKind =
   | "ticket"
@@ -35,7 +40,10 @@ export type StaffNotifKind =
   | "phase_delay"
   | "account_request"
   | "task_verification"
-  | "task_verification_result";
+  | "task_verification_result"
+  | "case_issued"
+  | "case_response_due"
+  | "case_response_submitted";
 
 export type StaffNotificationFeedItem = {
   /** Stable list key */
@@ -51,6 +59,7 @@ export type StaffNotificationFeedItem = {
   ticketId?: string;
   travelOrderId?: string;
   kpiMaintenanceId?: string;
+  caseId?: string;
   pendingLevel?: number | null;
   pendingLevelOptional?: boolean;
   accountRequestType?: string;
@@ -341,6 +350,8 @@ export async function loadStaffNotificationFeed(args: {
             ? {}
             : null;
 
+  const casesModuleOn = await isSystemModuleEnabled("cases").catch(() => false);
+
   const [
     lastReadAt,
     ticketActivityItems,
@@ -349,6 +360,8 @@ export async function loadStaffNotificationFeed(args: {
     phaseDelayItems,
     accountRows,
     taskVerificationItems,
+    recipientCases,
+    issuerReviewCases,
   ] = await Promise.all([
     getStaffNotificationsLastReadAt(email),
     loadTicketActivityItems({ ticketWhere, cap: activityCap }).catch(() => []),
@@ -379,6 +392,12 @@ export async function loadStaffNotificationFeed(args: {
       session: args.session,
       agentId: operator?.id ?? null,
     }).catch(() => []),
+    casesModuleOn && operator?.id
+      ? listRecipientAttentionCases(operator.id).catch(() => [])
+      : Promise.resolve([]),
+    casesModuleOn && operator?.id
+      ? listIssuerReviewAttentionCases(operator.id).catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   const items: StaffNotificationFeedItem[] = [...ticketActivityItems];
@@ -396,14 +415,14 @@ export async function loadStaffNotificationFeed(args: {
       at: toIso(n.updatedAt),
       title:
         pending?.level != null
-          ? `Travel approval needed (L${pending.level}${pending.optional ? ", optional" : ""})`
+          ? `Travel approval needed (L${pending.level})`
           : "Travel approval needed",
       subtitle: label,
       meta: n.orderRequest?.trim() || "Work plan / travel order",
       travelOrderId: n.id,
       kpiMaintenanceId: n.kpiMaintenanceId,
       pendingLevel: pending?.level ?? null,
-      pendingLevelOptional: pending?.optional === true,
+      pendingLevelOptional: false,
       href: `/agent/tasks?task=${encodeURIComponent(n.kpiMaintenanceId)}&travelOrder=${encodeURIComponent(n.id)}`,
     });
   }
@@ -425,6 +444,45 @@ export async function loadStaffNotificationFeed(args: {
 
   items.push(...phaseDelayItems);
   items.push(...taskVerificationItems);
+
+  for (const c of recipientCases) {
+    const typeLabel = c.type === "IR" ? "Incident Report" : "Notice to Explain";
+    const needsAck = c.status === "ISSUED";
+    const overdue = c.overdue;
+    items.push({
+      key: `case-recipient-${c.id}`,
+      kind: overdue || c.type === "NTE" ? "case_response_due" : "case_issued",
+      at: toIso(c.issuedAt ?? c.updatedAt),
+      title: needsAck
+        ? `${typeLabel} needs acknowledgment`
+        : overdue
+          ? `${typeLabel} response overdue`
+          : `${typeLabel} awaiting your response`,
+      subtitle: c.title,
+      meta: c.caseNumber,
+      caseId: c.id,
+      href: `/cases/${encodeURIComponent(c.id)}`,
+    });
+  }
+
+  for (const c of issuerReviewCases) {
+    const title =
+      c.status === "UNDER_REVIEW"
+        ? "Case ready to close"
+        : c.status === "ACKNOWLEDGED"
+          ? "Case ready for review"
+          : "Case response submitted";
+    items.push({
+      key: `case-review-${c.id}`,
+      kind: "case_response_submitted",
+      at: toIso(c.responseSubmittedAt ?? c.updatedAt),
+      title,
+      subtitle: c.title,
+      meta: c.caseNumber,
+      caseId: c.id,
+      href: `/cases/${encodeURIComponent(c.id)}`,
+    });
+  }
 
   for (const n of accountRows) {
     const typeLabel =

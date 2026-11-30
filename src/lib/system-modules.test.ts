@@ -24,6 +24,9 @@ describe("system module visibility", () => {
     expect(systemModuleForHref("/travel-orders")).toBe("work_plans");
     expect(systemModuleForHref("/work/work-plans")).toBe("work_plans");
     expect(systemModuleForHref("/admin/workforce")).toBeNull();
+    expect(systemModuleForHref("/cases")).toBe("cases");
+    expect(systemModuleForHref("/cases/cmx123")).toBe("cases");
+    expect(systemModuleForHref("/admin/workforce/cases/cmx123")).toBe("cases");
   });
 
   it("keeps the /work hub visible while any Work module is on", () => {

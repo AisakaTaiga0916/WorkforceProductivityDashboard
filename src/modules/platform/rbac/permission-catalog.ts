@@ -19,6 +19,7 @@ export const PERMISSION_RESOURCES = [
   "tasks",
   "projects",
   "work_plans",
+  "cases",
   "hierarchy",
   "users",
   "companies",
@@ -34,6 +35,7 @@ export const PERMISSION_RESOURCE_LABELS: Record<PermissionResource, string> = {
   tasks: "Tasks",
   projects: "Projects",
   work_plans: "Work Plans",
+  cases: "Cases (IR / NTE)",
   hierarchy: "Hierarchy / Org Chart",
   users: "Users",
   companies: "Companies",
@@ -51,6 +53,12 @@ export const PERMISSION_ACTIONS = [
   "approve",
   "verify",
   "submit",
+  /** Cases: recipient written response / acknowledge path. */
+  "respond",
+  /** Cases: issuer mark under review. */
+  "review",
+  /** Cases: issuer close. */
+  "close",
   "export",
   "archive",
   "manage",
@@ -271,12 +279,83 @@ const CATALOG = [
     description: "Submit a Work Plan / Travel Order for approval or record field progress.",
   },
 
+  // Workforce Cases (Incident Report / Notice to Explain)
+  // Layering: requirePermission(key) → actor policy → team scope → feature flags.
+  {
+    key: "cases.create",
+    resource: "cases",
+    action: "create",
+    description: "Create and issue Incident Reports / Notices to Explain (feature flags still apply).",
+  },
+  {
+    key: "cases.read",
+    resource: "cases",
+    action: "read",
+    description: "View Cases in team scope (issuer, recipient, shared team, or manage).",
+  },
+  {
+    key: "cases.update",
+    resource: "cases",
+    action: "update",
+    description: "Update draft Cases only (issued body is immutable).",
+  },
+  {
+    key: "cases.delete",
+    resource: "cases",
+    action: "delete",
+    description: "Delete draft Cases (reserved / rare).",
+  },
+  {
+    key: "cases.respond",
+    resource: "cases",
+    action: "respond",
+    description: "Acknowledge an issued Case or submit a recipient response (actor must be recipient).",
+  },
+  {
+    key: "cases.review",
+    resource: "cases",
+    action: "review",
+    description: "Mark a Case under review (actor must be issuer).",
+  },
+  {
+    key: "cases.close",
+    resource: "cases",
+    action: "close",
+    description: "Close a Case (actor must be issuer).",
+  },
+  {
+    key: "cases.manage",
+    resource: "cases",
+    action: "manage",
+    description: "View/manage Cases across the team hierarchy (HR-wide / manage scope).",
+  },
+  // Legacy aliases — kept so existing role grants keep working until roles are re-seeded.
+  {
+    key: "cases.submit",
+    resource: "cases",
+    action: "submit",
+    description: "Legacy alias of cases.respond (acknowledge / submit response).",
+  },
+  {
+    key: "cases.approve",
+    resource: "cases",
+    action: "approve",
+    description: "Legacy alias covering cases.review + cases.close.",
+  },
+  {
+    key: "cases.assign",
+    resource: "cases",
+    action: "assign",
+    description: "Legacy alias of cases.manage / create targeting.",
+  },
+
   // Hierarchy / org chart
   {
     key: "hierarchy.read",
     resource: "hierarchy",
     action: "read",
-    description: "View the organization chart and reports-to relationships.",
+    description:
+      "Open Workforce and view the organization chart / reports-to relationships. Default Admin + Super Admin only.",
   },
   {
     key: "hierarchy.update",

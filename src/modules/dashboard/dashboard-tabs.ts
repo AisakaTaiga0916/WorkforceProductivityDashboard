@@ -148,7 +148,7 @@ export function formatDashboardBadge(count: number): string {
 /** One row in a tab list. `at` is the time the item entered / last changed in the queue. */
 export type DashboardTabRow = {
   id: string;
-  kind: "ticket" | "travel_order" | "task" | "approval" | "activity";
+  kind: "ticket" | "travel_order" | "task" | "approval" | "activity" | "case";
   title: string;
   subtitle?: string;
   href: string;

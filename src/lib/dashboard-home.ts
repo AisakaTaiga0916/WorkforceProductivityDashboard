@@ -51,7 +51,7 @@ import { hasPermission, permissionSubjectFromSession } from "@/modules/platform/
 
 export type DashboardActionItem = {
   id: string;
-  kind: "ticket" | "travel_order" | "task" | "approval";
+  kind: "ticket" | "travel_order" | "task" | "approval" | "case";
   title: string;
   subtitle?: string;
   href: string;
@@ -362,12 +362,22 @@ const ACCOUNT_REQUEST_LABELS: Record<string, string> = {
   DELETION: "Account deletion",
 };
 
-/** Agent id used for the viewer's approval seats (none for platform Super Admin sessions). */
+/** Agent id used for travel-order approval seats (platform Super Admin is not a seat). */
 async function viewerApprovalAgentId(session: Session): Promise<string | null> {
   const user = session.user;
   const usesSectionBoardScope =
     user.role === "Admin" || user.role === "HighAdmin" || user.role === "Personnel";
   if (!usesSectionBoardScope) return null;
+  return (await findSessionAgentId({ email: user.email, name: user.name }))?.id ?? null;
+}
+
+/**
+ * Agent id for workforce case attention (issuer review / recipient ack-respond).
+ * Includes Super Admin when they have a linked agent (they can issue cases).
+ */
+async function viewerCaseAgentId(session: Session): Promise<string | null> {
+  const user = session.user;
+  if (!user?.email && !user?.name) return null;
   return (await findSessionAgentId({ email: user.email, name: user.name }))?.id ?? null;
 }
 
@@ -382,30 +392,57 @@ export async function listViewerNeedsActionItems(
   opts?: { agentId?: string | null },
 ): Promise<DashboardActionItem[]> {
   const isAdminView = isElevatedUserRole(session.user.role) || session.user.role === "Admin";
-  const agentId = opts?.agentId !== undefined ? opts.agentId : await viewerApprovalAgentId(session);
+  // Travel seats stay null for platform Super Admin. Cases still resolve a linked agent
+  // so issuers (including Super Admin) see RESPONSE_SUBMITTED / UNDER_REVIEW items.
+  const seatAgentId =
+    opts?.agentId !== undefined ? opts.agentId : await viewerApprovalAgentId(session);
+  const caseAgentId =
+    opts?.agentId != null ? opts.agentId : await viewerCaseAgentId(session);
   const canReviewAccounts =
     isAdminView && (await hasPermission(permissionSubjectFromSession(session), "users.update"));
-  const [travelApprovals, travelConfirmations, taskVerifications, accountRequests] =
-    await Promise.all([
-      agentId ? listPendingTravelApprovalsForAgent(agentId).catch(() => []) : Promise.resolve([]),
-      agentId
-        ? listPendingTravelConfirmationsForAgent(agentId).catch(() => [])
-        : Promise.resolve([]),
-      listTaskVerificationActions(session, agentId, 200).catch(() => [] as DashboardActionItem[]),
-      canReviewAccounts
-        ? prisma.accountActionRequest.findMany({
-            where: { status: "PENDING" },
-            orderBy: { createdAt: "desc" },
-            take: 200,
-            select: {
-              id: true,
-              requestType: true,
-              createdAt: true,
-              portalAccount: { select: { name: true, email: true } },
-            },
-          })
-        : Promise.resolve([]),
-    ]);
+  const { isSystemModuleEnabled } = await import("@/modules/platform/settings/system-modules-db");
+  const { listRecipientAttentionCases, listIssuerReviewAttentionCases } = await import(
+    "@/modules/workforce/cases/cases-db"
+  );
+  const casesOn = await isSystemModuleEnabled("cases").catch(() => false);
+
+  const [
+    travelApprovals,
+    travelConfirmations,
+    taskVerifications,
+    accountRequests,
+    recipientCases,
+    issuerReviewCases,
+  ] = await Promise.all([
+    seatAgentId
+      ? listPendingTravelApprovalsForAgent(seatAgentId).catch(() => [])
+      : Promise.resolve([]),
+    seatAgentId
+      ? listPendingTravelConfirmationsForAgent(seatAgentId).catch(() => [])
+      : Promise.resolve([]),
+    listTaskVerificationActions(session, seatAgentId, 200).catch(
+      () => [] as DashboardActionItem[],
+    ),
+    canReviewAccounts
+      ? prisma.accountActionRequest.findMany({
+          where: { status: "PENDING" },
+          orderBy: { createdAt: "desc" },
+          take: 200,
+          select: {
+            id: true,
+            requestType: true,
+            createdAt: true,
+            portalAccount: { select: { name: true, email: true } },
+          },
+        })
+      : Promise.resolve([]),
+    casesOn && caseAgentId
+      ? listRecipientAttentionCases(caseAgentId).catch(() => [])
+      : Promise.resolve([]),
+    casesOn && caseAgentId
+      ? listIssuerReviewAttentionCases(caseAgentId).catch(() => [])
+      : Promise.resolve([]),
+  ]);
   const nowIso = new Date().toISOString();
   const items: DashboardActionItem[] = [
     ...travelApprovals.map((row) => ({
@@ -440,6 +477,36 @@ export async function listViewerNeedsActionItems(
       status: "Awaiting review",
       badge: "Account",
       updatedAt: row.createdAt.toISOString(),
+    })),
+    ...recipientCases.map((c) => ({
+      id: `case-recipient-${c.id}`,
+      kind: "case" as const,
+      title: c.title,
+      subtitle: c.caseNumber,
+      href: `/cases/${encodeURIComponent(c.id)}`,
+      status:
+        c.status === "ISSUED"
+          ? "Acknowledge"
+          : c.overdue
+            ? "Response overdue"
+            : "Submit response",
+      badge: c.type,
+      updatedAt: c.updatedAt || nowIso,
+    })),
+    ...issuerReviewCases.map((c) => ({
+      id: `case-review-${c.id}`,
+      kind: "case" as const,
+      title: c.title,
+      subtitle: c.caseNumber,
+      href: `/cases/${encodeURIComponent(c.id)}`,
+      status:
+        c.status === "UNDER_REVIEW"
+          ? "Close case"
+          : c.status === "ACKNOWLEDGED"
+            ? "Review / close"
+            : "Review response",
+      badge: c.type,
+      updatedAt: c.updatedAt || nowIso,
     })),
   ];
   return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

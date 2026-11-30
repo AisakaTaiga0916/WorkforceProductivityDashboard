@@ -1,21 +1,30 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { scopeOrgChartToCompany } from "../../src/modules/hierarchy/org-chart-company-scope";
 import {
   buildTravelOrderRecommendedPath,
+  buildTravelOrderRecommendedPathFromChain,
   isApprovalHierarchySatisfied,
   isTravelOrderConfirmReady,
+  mergeTravelOrderApprovalAncestors,
   normalizeApprovalLevelsForStore,
+  type TravelOrderOrgChartPathSeat,
 } from "../../src/modules/work-plans/travel-order";
 import {
+  buildWorkPlanApprovalLevelsFromSeats,
   buildWorkPlanApprovalLevelsForStore,
   deriveWorkPlanOrderRequest,
+  displayWorkPlanImplementationPeriod,
   emptyWorkPlanDraft,
   emptyWorkPlanMeta,
   applyWorkPlanRequestorDefaults,
   formatWorkPlanAmount,
+  formatWorkPlanImplementationPeriod,
+  isWorkPlanImplementationSingleDay,
   isWorkPlanOrder,
   workPlanUsesGatePass,
   normalizeWorkPlanMetaForStore,
+  parseImplementationPeriodDates,
   parseWorkPlanAmount,
   sumWorkPlanBudgetLines,
   validateWorkPlanDraft,
@@ -35,9 +44,11 @@ function completeMeta() {
     budgetRequiredBy: "2026-09-30",
     purposeObjective: "Upgrade network",
     activityProposedWorkPlan: "Switch replacement",
-    implementationPeriod: "Oct 2026",
+    activityDetail: "Replace aging edge switches at HQ and Site B",
+    implementationStartAt: "2026-10-01",
+    implementationEndAt: "2026-10-05",
     venueLocation: "HQ",
-    expectedOutcome: "Stable network",
+    expectedOutcome: "",
     personnel: [
       {
         name: "Jane Doe",
@@ -72,6 +83,85 @@ describe("work plan validation", () => {
       ],
       confirmationByAgentId: "confirm1",
     });
+    assert.equal(validateWorkPlanDraft(draft), null);
+  });
+
+  it("allows skipping budget with No budget required", () => {
+    const draft = emptyWorkPlanDraft({
+      workPlan: emptyWorkPlanMeta({
+        ...completeMeta(),
+        budgetNotRequired: true,
+        budgetLines: [{ particulars: "", basisQuantity: "", amount: "" }],
+        totalEstimatedBudget: "0.00",
+      }),
+      approvalLevels: [
+        { level: 1, agentId: "mgr1", optional: false },
+        { level: 2, agentId: "mgr2", optional: false },
+      ],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.equal(validateWorkPlanDraft(draft), null);
+  });
+
+  it("does not require Budget Required By on General / submit", () => {
+    const draft = emptyWorkPlanDraft({
+      workPlan: emptyWorkPlanMeta({
+        ...completeMeta(),
+        budgetRequiredBy: "",
+      }),
+      approvalLevels: [
+        { level: 1, agentId: "mgr1", optional: false },
+        { level: 2, agentId: "mgr2", optional: false },
+      ],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.equal(validateWorkPlanDraft(draft), null);
+  });
+
+  it("applies org defaults only into empty General fields", () => {
+    const base = emptyWorkPlanDraft({
+      workPlan: emptyWorkPlanMeta({
+        departmentBusinessUnit: "",
+        requestingParty: "",
+        personInChargeName: null,
+        personInChargeAgentId: null,
+      }),
+    });
+    const filled = applyWorkPlanRequestorDefaults(base, {
+      designatedCompanyTeamId: "co1",
+      designatedCompanyName: "Acme Corp",
+      sectionId: "sec1",
+      sectionName: "IT Support",
+      departmentHeadAgentId: "head-1",
+      departmentHeadName: "Alex Head",
+    });
+    assert.equal(filled.workPlan.departmentBusinessUnit, "Acme Corp");
+    assert.equal(filled.workPlan.departmentCompanyTeamId, "co1");
+    assert.equal(filled.workPlan.requestingParty, "IT Support");
+    assert.equal(filled.workPlan.requestingPartySectionId, "sec1");
+    assert.equal(filled.workPlan.personInChargeAgentId, "head-1");
+    assert.equal(filled.workPlan.personInChargeName, "Alex Head");
+
+    const kept = applyWorkPlanRequestorDefaults(filled, {
+      designatedCompanyName: "Other Co",
+      sectionName: "Finance",
+      departmentHeadName: "Other Head",
+    });
+    assert.equal(kept.workPlan.departmentBusinessUnit, "Acme Corp");
+    assert.equal(kept.workPlan.requestingParty, "IT Support");
+    assert.equal(kept.workPlan.personInChargeName, "Alex Head");
+  });
+
+  it("treats legacy optional approval seats as required", () => {
+    const draft = emptyWorkPlanDraft({
+      workPlan: completeMeta(),
+      approvalLevels: [
+        { level: 1, agentId: "mgr1", optional: true },
+        { level: 2, agentId: "mgr2", optional: true },
+      ],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.equal(draft.approvalLevels.every((l) => l.optional === false), true);
     assert.equal(validateWorkPlanDraft(draft), null);
   });
 
@@ -254,6 +344,145 @@ describe("work plan approval seats", () => {
     assert.equal(isApprovalHierarchySatisfied(afterAll), true);
   });
 
+  it("applies recommendations with no optional seats even when low-level path marks middle optional", () => {
+    const rawSeats = buildTravelOrderRecommendedPath({
+      requestorOrgLayer: 5,
+      ancestors: [
+        {
+          orgChartLayer: 4,
+          agentId: "mgr4",
+          agentName: "Manager Four",
+          mergedSourceUserId: "m4",
+        },
+        {
+          orgChartLayer: 2,
+          agentId: "mgr2",
+          agentName: "Manager Two",
+          mergedSourceUserId: "m2",
+        },
+      ],
+    });
+    assert.ok(rawSeats.some((s) => s.recommendedOptional));
+    const levels = buildWorkPlanApprovalLevelsFromSeats(rawSeats);
+    assert.ok(levels.length >= 3);
+    assert.ok(levels.every((l) => l.optional === false));
+  });
+
+  it("keeps a saved snapshot when a later chart recommendation changes", () => {
+    const applied: TravelOrderOrgChartPathSeat[] = buildTravelOrderRecommendedPathFromChain([
+      {
+        orgChartLayer: 3,
+        agentId: "engelbert",
+        agentName: "Engelbert",
+        mergedSourceUserId: "1687",
+      },
+      {
+        orgChartLayer: 2,
+        agentId: "rocelyn",
+        agentName: "Rocelyn",
+        mergedSourceUserId: "1842",
+      },
+    ]);
+    const saved = buildWorkPlanApprovalLevelsFromSeats(applied);
+    assert.deepEqual(
+      saved.map((l) => l.agentId),
+      ["engelbert", "rocelyn"],
+    );
+
+    // Chart later adds a different Layer-2 head — draft snapshot stays until re-apply.
+    const laterChart = buildTravelOrderRecommendedPathFromChain([
+      {
+        orgChartLayer: 3,
+        agentId: "engelbert",
+        agentName: "Engelbert",
+        mergedSourceUserId: "1687",
+      },
+      {
+        orgChartLayer: 2,
+        agentId: "new-head",
+        agentName: "New Head",
+        mergedSourceUserId: "9999",
+      },
+    ]);
+    assert.deepEqual(
+      saved.map((l) => l.agentId),
+      ["engelbert", "rocelyn"],
+    );
+    const reapplied = buildWorkPlanApprovalLevelsFromSeats(laterChart);
+    assert.deepEqual(
+      reapplied.map((l) => l.agentId),
+      ["engelbert", "new-head"],
+    );
+  });
+
+  it("includes section heads from another company home while company view scope stays narrower", () => {
+    // Display lens for company B omits company-A-only sections unless on ancestor chain.
+    const sections = [
+      {
+        id: "ceo",
+        parentId: null,
+        companyTeamId: "A",
+        headNodeId: "n-ceo",
+        reportsToNodeId: null,
+      },
+      {
+        id: "ops-b",
+        parentId: "ceo",
+        companyTeamId: "B",
+        headNodeId: "n-ops",
+        reportsToNodeId: null,
+      },
+      {
+        id: "crew-b",
+        parentId: "ops-b",
+        companyTeamId: "B",
+        headNodeId: null,
+        reportsToNodeId: null,
+      },
+    ];
+    const nodes = [
+      { id: "n-ceo", parentId: null, mergedSourceUserId: "ceo-m", sectionId: "ceo" },
+      { id: "n-ops", parentId: "n-ceo", mergedSourceUserId: "ops-m", sectionId: "ops-b" },
+      { id: "n-staff", parentId: "n-ops", mergedSourceUserId: "staff-m", sectionId: "crew-b" },
+    ];
+    const scoped = scopeOrgChartToCompany({
+      companyId: "B",
+      sections,
+      nodes,
+      companyMemberMergedIds: new Set(["ops-m", "staff-m"]),
+    });
+    // Company B view still pulls CEO ancestor for structure, but path merge is independent.
+    assert.ok(scoped.sectionIds.has("ops-b"));
+    assert.ok(scoped.nodeIds.has("n-ops"));
+
+    const merged = mergeTravelOrderApprovalAncestors({
+      sectionHeads: [
+        {
+          orgChartLayer: 3,
+          agentId: "ops-agent",
+          agentName: "Ops Head (home B)",
+          mergedSourceUserId: "ops-m",
+        },
+      ],
+      peopleAncestors: [
+        {
+          orgChartLayer: 2,
+          agentId: "ceo-agent",
+          agentName: "CEO (home A)",
+          mergedSourceUserId: "ceo-m",
+        },
+      ],
+    });
+    assert.deepEqual(
+      merged.map((a) => a.agentId),
+      ["ops-agent", "ceo-agent"],
+    );
+    const seats = buildTravelOrderRecommendedPathFromChain(merged);
+    const levels = buildWorkPlanApprovalLevelsFromSeats(seats);
+    assert.ok(levels.every((l) => !l.optional));
+    assert.equal(levels.length, 2);
+  });
+
   it("detects work plan orders by meta", () => {
     assert.equal(isWorkPlanOrder({ workPlanMeta: null }), false);
     assert.equal(
@@ -354,14 +583,50 @@ describe("work plan approval seats", () => {
       }),
     );
     assert.deepEqual(workPlanVenueLabels(stored), ["HQ", "Plant 2"]);
-    assert.equal(stored.venues[0]?.startAt, "2026-10-01");
-    assert.equal(stored.venues[0]?.endAt, "2026-10-02");
+    // Intake no longer collects per-location dates (visit Start/End owns timing).
+    assert.equal(stored.venues[0]?.startAt, "");
+    assert.equal(stored.venues[0]?.endAt, "");
     assert.match(stored.venueLocation, /HQ/);
     assert.match(stored.venueLocation, /Plant 2/);
 
     const legacy = emptyWorkPlanMeta({ venueLocation: "Warehouse A" });
     assert.deepEqual(workPlanVenueLabels(legacy), ["Warehouse A"]);
     assert.equal(legacy.venues[0]?.label, "Warehouse A");
+  });
+
+  it("formats and hydrates implementation as a single date", () => {
+    assert.equal(formatWorkPlanImplementationPeriod("2026-10-01", "2026-10-01"), "2026-10-01");
+    assert.equal(
+      formatWorkPlanImplementationPeriod("2026-10-01", "2026-10-05"),
+      "2026-10-01 – 2026-10-05",
+    );
+    assert.deepEqual(parseImplementationPeriodDates("2026-10-01 – 2026-10-05"), {
+      startAt: "2026-10-01",
+      endAt: "2026-10-05",
+    });
+
+    const stored = normalizeWorkPlanMetaForStore(
+      emptyWorkPlanMeta({
+        implementationStartAt: "2026-10-01",
+        implementationEndAt: "2026-10-01",
+        activityDetail: "  notes  ",
+      }),
+    );
+    assert.equal(stored.implementationPeriod, "2026-10-01");
+    assert.equal(stored.activityDetail, "notes");
+    assert.equal(isWorkPlanImplementationSingleDay(stored), true);
+    assert.equal(displayWorkPlanImplementationPeriod(stored), "2026-10-01");
+
+    const collapsed = emptyWorkPlanMeta({
+      implementationStartAt: "2026-10-01",
+      implementationEndAt: "2026-10-05",
+    });
+    assert.equal(collapsed.implementationStartAt, "2026-10-01");
+    assert.equal(collapsed.implementationEndAt, "2026-10-01");
+    assert.equal(collapsed.implementationPeriod, "2026-10-01");
+
+    const legacyText = emptyWorkPlanMeta({ implementationPeriod: "Oct 2026" });
+    assert.equal(displayWorkPlanImplementationPeriod(legacyText), "Oct 2026");
   });
 });
 

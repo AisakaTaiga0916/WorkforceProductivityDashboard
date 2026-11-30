@@ -34,7 +34,7 @@ export async function GET() {
       return {
         ...serialized,
         pendingLevel: pending?.level ?? null,
-        pendingLevelOptional: pending?.optional === true,
+        pendingLevelOptional: false,
         href: `/agent/tasks?task=${encodeURIComponent(row.kpiMaintenanceId)}`,
       };
     }),

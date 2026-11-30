@@ -36,11 +36,49 @@ function personInCompany(person: PersonnelRosterRow, companyId: string) {
   return person.teamId === companyId;
 }
 
-/** Reports-to people: stored membership in the company (matches the server check). */
+/** Team reports-to picker for one team's home company. */
 function reportsToCandidates(roster: PersonnelRosterRow[], companyId: string) {
+  if (!companyId) return [];
   return roster
-    .filter((person) => (person.membershipCompanyIds ?? []).includes(companyId))
+    .filter(
+      (person) =>
+        (person.membershipCompanyIds ?? []).includes(companyId) ||
+        personInCompany(person, companyId),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** People eligible on the group chart (any accessible company home). */
+function groupChartCandidates(roster: PersonnelRosterRow[], companyOptions: CompanyOption[]) {
+  if (companyOptions.length === 0) return [];
+  return roster
+    .filter((person) =>
+      companyOptions.some(
+        (company) =>
+          (person.membershipCompanyIds ?? []).includes(company.id) ||
+          personInCompany(person, company.id),
+      ),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Storage tag for a leader-chain link — person's home company, not a chart ACL. */
+function resolvePersonHomeCompanyId(
+  person: PersonnelRosterRow | undefined,
+  companyOptions: CompanyOption[],
+  existingLinkCompanyId?: string | null,
+): string {
+  const optionIds = new Set(companyOptions.map((company) => company.id));
+  if (existingLinkCompanyId && optionIds.has(existingLinkCompanyId)) {
+    return existingLinkCompanyId;
+  }
+  if (!person) return companyOptions[0]?.id ?? "";
+  const membership = (person.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
+  if (membership) return membership;
+  if (person.teamId && optionIds.has(person.teamId)) return person.teamId;
+  const fromIds = person.companyIds.find((id) => optionIds.has(id));
+  if (fromIds) return fromIds;
+  return companyOptions[0]?.id ?? "";
 }
 
 /** Parent picker value: "" (none), "team:<id>", or "person:<mergedSourceUserId>". */
@@ -151,10 +189,9 @@ export function ManageChart({
     [roster],
   );
 
-  const chainCompanyId = companyOptions[0]?.id ?? "";
   const chainCandidates = useMemo(
-    () => reportsToCandidates(roster, chainCompanyId),
-    [roster, chainCompanyId],
+    () => groupChartCandidates(roster, companyOptions),
+    [roster, companyOptions],
   );
   /** People on this company's leader chain: linked people and team reports-to people. */
   const chainPeople = useMemo(() => {
@@ -209,11 +246,21 @@ export function ManageChart({
 
   async function savePersonParent(child: string, parent: string | null) {
     await run(async () => {
+      const person = roster.find((row) => row.mergedSourceUserId === child);
+      const existing = personParents.find((link) => link.mergedSourceUserId === child);
+      const companyId = resolvePersonHomeCompanyId(
+        person,
+        companyOptions,
+        existing?.companyId,
+      );
+      if (!companyId) {
+        throw new Error("Could not determine a home company for this person.");
+      }
       const res = await fetch("/api/admin/org-chart-person-parents", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          companyId: chainCompanyId,
+          companyId,
           mergedSourceUserId: child,
           parentMergedSourceUserId: parent,
         }),
@@ -221,7 +268,7 @@ export function ManageChart({
       if (!res.ok) throw new Error(await errorFrom(res, "Could not save who this person reports to."));
       onPersonParentsChange((await res.json()) as OrgChartPersonParentRow[]);
       setChainPersonId(child);
-      const childName = personNameById.get(child) ?? "This person";
+      const childName = personNameById.get(child) ?? person?.name ?? "This person";
       onMessage(
         parent
           ? `${childName} now reports to ${personNameById.get(parent) ?? "the selected person"}.`
@@ -355,18 +402,38 @@ export function ManageChart({
     setChainPersonId(id);
   }
 
+  /** Company people with no team membership (same pool as the Unassigned sidebar). */
+  const unassignedPeople = useMemo(
+    () =>
+      roster
+        .filter((person) => {
+          const inScope = companyOptions.some((company) => personInCompany(person, company.id));
+          return inScope && !assignedInScope.has(person.mergedSourceUserId);
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [roster, companyOptions, assignedInScope],
+  );
   const unassigned = useMemo(() => {
     const query = unassignedQuery.trim().toLowerCase();
-    return roster.filter((person) => {
-      const inScope = companyOptions.some((company) => personInCompany(person, company.id));
-      if (!inScope || assignedInScope.has(person.mergedSourceUserId)) return false;
-      if (!query) return true;
-      return (
+    if (!query) return unassignedPeople;
+    return unassignedPeople.filter(
+      (person) =>
         person.name.toLowerCase().includes(query) ||
-        person.email.toLowerCase().includes(query)
-      );
-    });
-  }, [roster, companyOptions, assignedInScope, unassignedQuery]);
+        person.email.toLowerCase().includes(query),
+    );
+  }, [unassignedPeople, unassignedQuery]);
+
+  /** Reports-to targets: people already on this chart (teams or leader chain). */
+  const onChartIds = useMemo(() => {
+    const ids = new Set(assignedInScope);
+    for (const person of chainPeople) ids.add(person.id);
+    return ids;
+  }, [assignedInScope, chainPeople]);
+  const reportsToPeople = useMemo(
+    () =>
+      chainCandidates.filter((person) => onChartIds.has(person.mergedSourceUserId)),
+    [chainCandidates, onChartIds],
+  );
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(16rem,2fr)_minmax(0,3fr)]">
@@ -465,7 +532,12 @@ export function ManageChart({
               type="button"
               size="sm"
               className="h-8 rounded-lg"
-              disabled={busy || chainCandidates.length < 2}
+              disabled={busy || unassignedPeople.length < 1}
+              title={
+                unassignedPeople.length < 1
+                  ? "No unassigned people to add to the leader chain"
+                  : "Set reports-to for an unassigned person"
+              }
               onClick={() => selectChainPerson("")}
             >
               <Plus className="mr-1 h-3.5 w-3.5" />
@@ -552,7 +624,8 @@ export function ManageChart({
           <PersonChainEditor
             key={chainPersonId || "new"}
             personId={chainPersonId || null}
-            candidates={chainCandidates}
+            personCandidates={unassignedPeople}
+            reportsToCandidates={reportsToPeople}
             links={personParents}
             teams={teams}
             personNameById={personNameById}
@@ -1237,9 +1310,127 @@ function TeamEditor({
   );
 }
 
+function personSearchHaystack(person: PersonnelRosterRow) {
+  return [person.name, person.staffRole, person.email, person.teamName]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+/** Search + scrollable pick list (same pattern as Unassigned people). */
+function PersonSearchPicker({
+  people,
+  selectedId,
+  query,
+  onQueryChange,
+  onSelect,
+  placeholder,
+  ariaLabel,
+  emptyText,
+  disabled = false,
+  allowClear = false,
+  clearLabel = "No one (top of chain)",
+}: {
+  people: PersonnelRosterRow[];
+  selectedId: string;
+  query: string;
+  onQueryChange: (value: string) => void;
+  onSelect: (id: string) => void;
+  placeholder: string;
+  ariaLabel: string;
+  emptyText: string;
+  disabled?: boolean;
+  allowClear?: boolean;
+  clearLabel?: string;
+}) {
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return people;
+    return people.filter((person) => personSearchHaystack(person).includes(q));
+  }, [people, query]);
+
+  return (
+    <div className={cn(disabled && "pointer-events-none opacity-50")}>
+      <label className="flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          placeholder={placeholder}
+          aria-label={ariaLabel}
+          disabled={disabled}
+          className="h-full w-full bg-transparent text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100"
+        />
+      </label>
+      {allowClear ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSelect("")}
+          className={cn(
+            "mt-2 flex w-full items-center rounded-lg px-2.5 py-2 text-left text-sm",
+            selectedId === ""
+              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+              : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+          )}
+        >
+          {clearLabel}
+        </button>
+      ) : null}
+      {filtered.length === 0 ? (
+        <p className="mt-2 text-xs text-zinc-500">{emptyText}</p>
+      ) : (
+        <ul className="mt-2 max-h-64 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800">
+          {filtered.slice(0, LIST_CAP).map((person) => {
+            const selected = person.mergedSourceUserId === selectedId;
+            return (
+              <li key={person.mergedSourceUserId}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onSelect(person.mergedSourceUserId)}
+                  className={cn(
+                    "flex w-full items-center gap-2 py-2 text-left",
+                    selected
+                      ? "bg-orange-500/10"
+                      : "hover:bg-zinc-50 dark:hover:bg-zinc-900/60",
+                  )}
+                >
+                  <span className="min-w-0 flex-1 px-1">
+                    <span
+                      className={cn(
+                        "block truncate text-sm",
+                        selected
+                          ? "font-semibold text-orange-900 dark:text-orange-100"
+                          : "font-medium text-zinc-900 dark:text-zinc-100",
+                      )}
+                    >
+                      {person.name}
+                    </span>
+                    <span className="block truncate text-[11px] text-zinc-500">
+                      {[person.staffRole, person.teamName].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {filtered.length > LIST_CAP ? (
+        <p className="mt-2 text-[11px] text-zinc-500">
+          Showing {LIST_CAP} of {filtered.length}. Search to narrow the list.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function PersonChainEditor({
   personId,
-  candidates,
+  personCandidates,
+  reportsToCandidates,
   links,
   teams,
   personNameById,
@@ -1249,7 +1440,10 @@ function PersonChainEditor({
 }: {
   /** null while choosing who to set. */
   personId: string | null;
-  candidates: PersonnelRosterRow[];
+  /** New Person picker: unassigned people only. */
+  personCandidates: PersonnelRosterRow[];
+  /** Reports-to picker: people already on the chart. */
+  reportsToCandidates: PersonnelRosterRow[];
   links: OrgChartPersonParentRow[];
   teams: OrgChartSectionRow[];
   personNameById: Map<string, string>;
@@ -1263,6 +1457,8 @@ function PersonChainEditor({
   );
   const [child, setChild] = useState(personId ?? "");
   const [parent, setParent] = useState(personId ? currentParentOf.get(personId) ?? "" : "");
+  const [childQuery, setChildQuery] = useState("");
+  const [parentQuery, setParentQuery] = useState("");
 
   const below = useMemo(() => {
     const out = new Set<string>();
@@ -1280,7 +1476,9 @@ function PersonChainEditor({
     return out;
   }, [child, links]);
 
-  const parentOptions = candidates.filter(
+  // When editing someone already on the chain, keep them selectable as child context;
+  // reports-to stays limited to people already on the chart (minus self/descendants).
+  const parentOptions = reportsToCandidates.filter(
     (person) => person.mergedSourceUserId !== child && !below.has(person.mergedSourceUserId),
   );
   const currentParent = child ? currentParentOf.get(child) ?? "" : "";
@@ -1288,8 +1486,18 @@ function PersonChainEditor({
     .filter((link) => link.parentMergedSourceUserId === child)
     .map((link) => personNameById.get(link.mergedSourceUserId) ?? "Unknown person");
   const teamsHere = teams.filter((team) => team.reportsToUserId === child).map((team) => team.name);
-  const childName = child ? personNameById.get(child) ?? "Unknown person" : null;
-  const childListed = !child || candidates.some((person) => person.mergedSourceUserId === child);
+  const childName =
+    child
+      ? personNameById.get(child) ??
+        personCandidates.find((person) => person.mergedSourceUserId === child)?.name ??
+        reportsToCandidates.find((person) => person.mergedSourceUserId === child)?.name ??
+        "Unknown person"
+      : null;
+  const parentName = parent
+    ? personNameById.get(parent) ??
+      reportsToCandidates.find((person) => person.mergedSourceUserId === parent)?.name ??
+      "Unknown person"
+    : null;
 
   return (
     <form
@@ -1306,55 +1514,51 @@ function PersonChainEditor({
           {childName ?? "Set who someone reports to"}
         </h2>
         <p className="mt-1 text-xs text-zinc-500">
-          Display only. This does not decide who approves requests or work plans. Both people must have
-          access to this company to appear on its org chart.
+          Display only. Pick an unassigned person, then who they report to on this chart. This does not
+          decide who approves requests or work plans.
         </p>
       </div>
       {personId ? null : (
         <Field label="Person">
-          <select
-            value={child}
-            onChange={(event) => {
-              setChild(event.target.value);
-              setParent(currentParentOf.get(event.target.value) ?? "");
+          <PersonSearchPicker
+            people={personCandidates}
+            selectedId={child}
+            query={childQuery}
+            onQueryChange={setChildQuery}
+            onSelect={(id) => {
+              setChild(id);
+              setParent(currentParentOf.get(id) ?? "");
+              setParentQuery("");
             }}
-            className={fieldClass}
-            required
-          >
-            <option value="" disabled>
-              Choose a person…
-            </option>
-            {candidates.map((person) => (
-              <option key={person.mergedSourceUserId} value={person.mergedSourceUserId}>
-                {person.name}
-                {person.staffRole ? ` · ${person.staffRole}` : ""}
-              </option>
-            ))}
-          </select>
+            placeholder="Search unassigned…"
+            ariaLabel="Search unassigned people"
+            emptyText="No matching unassigned people."
+            disabled={busy}
+          />
         </Field>
       )}
-      {childListed ? (
-        <Field label="Reports to">
-          <select
-            value={parent}
-            onChange={(event) => setParent(event.target.value)}
-            className={fieldClass}
-            disabled={!child}
-          >
-            <option value="">No one (top of chain)</option>
-            {parentOptions.map((person) => (
-              <option key={person.mergedSourceUserId} value={person.mergedSourceUserId}>
-                {person.name}
-                {person.staffRole ? ` · ${person.staffRole}` : ""}
-              </option>
-            ))}
-          </select>
-        </Field>
-      ) : (
-        <p className="rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          {childName} has no access to this company, so they cannot report to anyone on its chart.
-        </p>
-      )}
+      <Field label="Reports to">
+        {parentName ? (
+          <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">
+            Selected: <span className="font-medium text-zinc-900 dark:text-zinc-100">{parentName}</span>
+          </p>
+        ) : (
+          <p className="mb-2 text-xs text-zinc-500">Selected: No one (top of chain)</p>
+        )}
+        <PersonSearchPicker
+          people={parentOptions}
+          selectedId={parent}
+          query={parentQuery}
+          onQueryChange={setParentQuery}
+          onSelect={setParent}
+          placeholder="Search people on this chart…"
+          ariaLabel="Search reports-to person"
+          emptyText="No matching people on this chart."
+          disabled={busy || !child}
+          allowClear
+          clearLabel="No one (top of chain)"
+        />
+      </Field>
       {child && (reportsHere.length > 0 || teamsHere.length > 0) ? (
         <div className="rounded-xl border border-zinc-200 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
           {reportsHere.length > 0 ? <p>People reporting here: {reportsHere.join(", ")}</p> : null}
@@ -1366,7 +1570,7 @@ function PersonChainEditor({
         <Button
           type="submit"
           className="rounded-lg"
-          disabled={busy || !child || !childListed || parent === currentParent}
+          disabled={busy || !child || parent === currentParent}
         >
           Save
         </Button>

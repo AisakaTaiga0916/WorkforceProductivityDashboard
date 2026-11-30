@@ -21,7 +21,6 @@ import {
   serializeTravelOrder,
   updateTravelOrderAttachments,
 } from "@/modules/work-plans/travel-order-db";
-import { createRfpFromSubmittedTravelOrder } from "@/modules/work-plans/travel-order-rfp";
 import {
   MAX_TRAVEL_ORDER_ATTACHMENTS,
   persistTravelOrderAttachment,
@@ -102,7 +101,8 @@ export async function POST(req: Request) {
               ? Math.floor(r.level)
               : index + 1,
           agentId: typeof r.agentId === "string" ? r.agentId.trim() : "",
-          optional: r.optional === true,
+          // Work Plans: every seat required — never persist optional flags.
+          optional: false,
           alternateAgentIds: Array.isArray(r.alternateAgentIds)
             ? r.alternateAgentIds
                 .filter((id): id is string => typeof id === "string")
@@ -311,21 +311,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  let linkedRfp: Awaited<ReturnType<typeof createRfpFromSubmittedTravelOrder>> | null = null;
-  try {
-    linkedRfp = await createRfpFromSubmittedTravelOrder(travelOrder);
-  } catch (err) {
-    console.error("[field-assignment] auto-create RFP from travel order failed:", err);
-  }
+  // Phase 1A: Work Plan submit must not create a linked Request for Payment.
+  // Standalone RFP remains under Requests. Historical linked tickets stay read-only.
 
   return NextResponse.json(
     {
       kpi: { id: kpi.id, isFieldAssignment: true },
       travelOrder: serializeTravelOrder(travelOrder),
-      linkedRfp,
-      linkedRfpError: linkedRfp
-        ? undefined
-        : "Travel order was created, but the linked Request for Payment could not be created. Open the travel order to retry.",
     },
     { status: 201 },
   );

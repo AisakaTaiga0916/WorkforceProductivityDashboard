@@ -404,10 +404,13 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
 
   const showDashboard =
     !isStaff || !permissionState.loaded || hasAnyDashboardPermission(permissionState.permissions);
+  // Workforce is Admin / Super Admin by default (hierarchy.read|manage). Employees lack both.
   const showWorkforce =
     isElevatedPlatformRole(role) ||
     role === "Admin" ||
-    (permissionState.loaded && permissionState.permissions.has("hierarchy.read"));
+    (permissionState.loaded &&
+      (permissionState.permissions.has("hierarchy.read") ||
+        permissionState.permissions.has("hierarchy.manage")));
   const sections = filterSectionsByModules(sectionsForRole(role, showWorkforce), modules).flatMap((section) => {
     const items = section.items.filter((item) => showDashboard || !item.approvalsBadge);
     return items.length > 0 ? [{ ...section, items }] : [];

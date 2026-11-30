@@ -11,7 +11,7 @@ import { encodeTeamContextCookie } from "@/modules/platform/scope/team-access-co
 
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
-/** GET /api/me/team-context — switcher options for multi-team leads / parents. */
+/** GET /api/me/team-context — switcher options (leads/parents, or all teams for Super Admin). */
 export async function GET() {
   const session = await safeGetServerSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -19,12 +19,14 @@ export async function GET() {
   return NextResponse.json({
     teams: access.teams,
     currentTeamId: access.currentTeamId,
+    global: access.global,
   });
 }
 
 /**
  * POST /api/me/team-context — body `{ teamId: string | "all" }`.
- * Only teams the user leads or parents. Remembered in a cookie bound to the account.
+ * Leads/parents: their teams. Super Admin: any active org-chart team.
+ * Remembered in a cookie bound to the account.
  */
 export async function POST(req: Request) {
   const session = await safeGetServerSession();

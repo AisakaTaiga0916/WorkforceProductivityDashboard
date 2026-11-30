@@ -1,5 +1,8 @@
 /**
- * Workforce Org. Chart in a company context.
+ * Workforce Org. Chart **View/Manage** display filter (UI lens only).
+ *
+ * Do **not** feed these filtered id sets into Work Plan path resolution
+ * (`resolveWorkPlanOrgChartApprovalPath`) — recommendations walk the full graph.
  *
  * Teams (`org_chart_sections`) belong to one company, but the chart is group-wide:
  * a team's parent may sit in another company. In company A we show A's teams plus

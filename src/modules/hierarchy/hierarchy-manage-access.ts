@@ -11,55 +11,83 @@ import { NextResponse } from "next/server";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
 import { PERMISSION_CATALOG } from "@/modules/platform/rbac/permission-catalog";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
-import { ADMIN_ROLE_KEY } from "@/modules/platform/rbac/rbac-seed";
+import { ADMIN_ROLE_KEY, EMPLOYEE_ROLE_KEY } from "@/modules/platform/rbac/rbac-seed";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
 import {
   chartOnlyOrgMutationAllowed,
   orgChartMutationCompanyAllowed,
 } from "@/modules/hierarchy/hierarchy-manage-scope";
 
+const READ_KEY = "hierarchy.read";
 const MANAGE_KEY = "hierarchy.manage";
+const HIERARCHY_KEYS = [READ_KEY, MANAGE_KEY] as const;
 
 let seedPromise: Promise<void> | null = null;
 
 /**
- * Idempotent: upsert `hierarchy.manage` and grant it to the Admin system role.
- * Super Admin already receives the full catalog at read time. Employee is not granted.
+ * Idempotent: upsert Workforce hierarchy keys, grant them to Admin, and revoke
+ * them from Employee (Employees should not see Workforce by default).
+ * Super Admin already receives the full catalog at read time.
  */
 export function ensureHierarchyManageSeeded(): Promise<void> {
   seedPromise ??= (async () => {
-    const def = PERMISSION_CATALOG.find((p) => p.key === MANAGE_KEY);
-    if (!def) return;
-    const permission = await prismaPrimary.permission.upsert({
-      where: { key: MANAGE_KEY },
-      create: {
-        key: def.key,
-        resource: def.resource,
-        action: def.action,
-        description: def.description,
-      },
-      update: {
-        resource: def.resource,
-        action: def.action,
-        description: def.description,
-      },
-    });
-    const admin = await prismaPrimary.role.findUnique({
-      where: { key: ADMIN_ROLE_KEY },
-      select: { id: true },
-    });
-    if (!admin) return;
-    await prismaPrimary.rolePermission.upsert({
-      where: {
-        roleId_permissionId: { roleId: admin.id, permissionId: permission.id },
-      },
-      create: { roleId: admin.id, permissionId: permission.id },
-      update: {},
-    });
+    const permissionIds: string[] = [];
+    for (const key of HIERARCHY_KEYS) {
+      const def = PERMISSION_CATALOG.find((p) => p.key === key);
+      if (!def) continue;
+      const permission = await prismaPrimary.permission.upsert({
+        where: { key },
+        create: {
+          key: def.key,
+          resource: def.resource,
+          action: def.action,
+          description: def.description,
+        },
+        update: {
+          resource: def.resource,
+          action: def.action,
+          description: def.description,
+        },
+      });
+      permissionIds.push(permission.id);
+    }
+    if (permissionIds.length === 0) return;
+
+    const [admin, employee] = await Promise.all([
+      prismaPrimary.role.findUnique({
+        where: { key: ADMIN_ROLE_KEY },
+        select: { id: true },
+      }),
+      prismaPrimary.role.findUnique({
+        where: { key: EMPLOYEE_ROLE_KEY },
+        select: { id: true },
+      }),
+    ]);
+
+    if (admin) {
+      for (const permissionId of permissionIds) {
+        await prismaPrimary.rolePermission.upsert({
+          where: {
+            roleId_permissionId: { roleId: admin.id, permissionId },
+          },
+          create: { roleId: admin.id, permissionId },
+          update: {},
+        });
+      }
+    }
+
+    if (employee) {
+      await prismaPrimary.rolePermission.deleteMany({
+        where: {
+          roleId: employee.id,
+          permissionId: { in: permissionIds },
+        },
+      });
+    }
   })().catch((error: unknown) => {
     seedPromise = null;
     console.warn(
-      "[hierarchy.manage] seed skipped:",
+      "[hierarchy.workforce] seed skipped:",
       error instanceof Error ? error.message.split("\n")[0] : error,
     );
   });

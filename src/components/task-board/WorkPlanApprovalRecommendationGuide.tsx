@@ -107,15 +107,8 @@ export function WorkPlanApprovalRecommendationGuide({
                         )}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={cn(
-                              "rounded-full px-1.5 py-px text-[10px] font-semibold",
-                              seat.recommendedOptional
-                                ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                                : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
-                            )}
-                          >
-                            {seat.recommendedOptional ? "Optional" : "Required"}
+                          <span className="rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
+                            Required
                           </span>
                         </div>
                         <p

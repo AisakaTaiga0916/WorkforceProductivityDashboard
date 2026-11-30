@@ -10,20 +10,34 @@ type TeamOption = {
   name: string;
   companyId: string | null;
   companyName: string | null;
-  reason: "head" | "parent" | "both";
+  reason: "head" | "parent" | "both" | "admin";
 };
 
 type ContextResponse = {
   teams?: TeamOption[];
   currentTeamId?: string | null;
+  global?: boolean;
 };
 
 export const TEAM_CONTEXT_CHANGED_EVENT = "team-context-changed";
 const ALL = "all";
 
+function teamOptionLabel(team: TeamOption, teams: TeamOption[]) {
+  const base =
+    team.companyName && teams.some((other) => other.companyId !== team.companyId)
+      ? `${team.name} · ${team.companyName}`
+      : team.name;
+  if (team.reason === "admin") return base;
+  if (team.reason === "head") return `${base} (lead)`;
+  if (team.reason === "parent") return `${base} (parent)`;
+  return `${base} (lead/parent)`;
+}
+
 /**
- * Shell team switcher for org-chart leads / parents who own multiple teams.
- * Choice is remembered server-side (cookie) and scopes boards to that team tree.
+ * Shell team switcher.
+ * - Super Admin: all active org-chart teams + "All teams"
+ * - Leads/parents: teams they own (shown when 2+)
+ * Choice is remembered server-side (cookie) and scopes boards / org-chart lens.
  */
 export function TeamSwitcher({
   fallbackLabel,
@@ -57,7 +71,9 @@ export function TeamSwitcher({
   }, []);
 
   const teams = context?.teams ?? [];
-  const canSwitch = teams.length > 1;
+  const global = context?.global === true;
+  // Super Admin always gets the switcher (All teams + catalog). Others need 2+ owned teams.
+  const canSwitch = global || teams.length > 1;
   const value = context?.currentTeamId ?? ALL;
 
   async function switchTo(next: string) {
@@ -112,10 +128,7 @@ export function TeamSwitcher({
         <option value={ALL}>All teams</option>
         {teams.map((t) => (
           <option key={t.id} value={t.id}>
-            {t.companyName && teams.some((o) => o.companyId !== t.companyId)
-              ? `${t.name} · ${t.companyName}`
-              : t.name}
-            {t.reason === "head" ? " (lead)" : t.reason === "parent" ? " (parent)" : " (lead/parent)"}
+            {teamOptionLabel(t, teams)}
           </option>
         ))}
       </select>

@@ -42,7 +42,7 @@ export const WORK_PLAN_WIZARD_STEPS: Array<{
   { id: "general", label: "General", title: "I. General Information" },
   { id: "details", label: "Details", title: "II. Travel Order Details" },
   { id: "people", label: "People", title: "III. Personnel Involved" },
-  { id: "budget", label: "Budget", title: "IV. Budget" },
+  { id: "budget", label: "Budget", title: "IV. Budget (optional)" },
   { id: "justification", label: "Justification", title: "V. Justification" },
   { id: "results", label: "Results", title: "VI. Expected Results / Key Deliverables (optional)" },
   { id: "approval", label: "Approval", title: "VII. Management Approval" },
@@ -60,32 +60,18 @@ export function isWorkPlanSectionComplete(
   const m = draft.workPlan;
   switch (sectionId) {
     case "general":
-      return Boolean(
-        m.departmentBusinessUnit.trim() &&
-          m.requestingParty.trim() &&
-          (m.personInChargeName?.trim() || m.personInChargeAgentId?.trim()) &&
-          m.datePrepared.trim() &&
-          m.budgetRequiredBy.trim(),
-      );
+      return isWorkPlanGeneralSectionComplete(m);
     case "details":
       return Boolean(
         m.activityProposedWorkPlan.trim() &&
           m.purposeObjective.trim() &&
-          m.implementationPeriod.trim() &&
+          displayWorkPlanImplementationPeriod(m) &&
           workPlanVenueLabels(m).length > 0,
       );
     case "people":
-      return (
-        m.personnel.some(
-          (p) =>
-            p.name.trim() && p.positionDepartment.trim() && p.responsibilityRole.trim(),
-        ) &&
-        (!m.driverPresent || m.personnel.some((p) => p.isDriver && p.name.trim()))
-      );
+      return isWorkPlanPeopleSectionComplete(m);
     case "budget":
-      return m.budgetLines.some(
-        (l) => l.particulars.trim() && parseWorkPlanAmount(l.amount) != null,
-      );
+      return isWorkPlanBudgetSectionComplete(m);
     case "justification":
       return Boolean(m.justification.trim());
     case "results":
@@ -99,6 +85,7 @@ export function isWorkPlanSectionComplete(
         return filled.every((r) => r.deliverable.trim() && r.targetDate.trim());
       }
     case "approval":
+      // All listed seats are required (optional flags ignored / treated as required).
       return (
         draft.approvalLevels.length > 0 &&
         draft.approvalLevels.every((l) => l.agentId.trim()) &&
@@ -124,7 +111,11 @@ export const WPMA_COO_POSITION_CODE = "WPMA_COO";
 /** @deprecated */
 export const WPMA_CEO_POSITION_CODE = "WPMA_CEO";
 
+export type WorkPlanPersonnelMode = "only_me" | "me_and_others";
+
 export type WorkPlanPersonnelRow = {
+  /** Roster agent id when picked from company users (optional for free-typed names). */
+  agentId?: string | null;
   name: string;
   positionDepartment: string;
   responsibilityRole: string;
@@ -145,9 +136,9 @@ export type WorkPlanExpectedResult = {
 
 export type WorkPlanVenue = {
   label: string;
-  /** Planned start (YYYY-MM-DD). */
+  /** @deprecated Unused in intake; visit Start/End buttons own timing. Kept for legacy meta. */
   startAt: string;
-  /** Planned end (YYYY-MM-DD). */
+  /** @deprecated Unused in intake; visit Start/End buttons own timing. Kept for legacy meta. */
   endAt: string;
 };
 
@@ -170,18 +161,40 @@ export type WorkPlanTravelBlock = {
 
 export type WorkPlanMeta = {
   formatVersion: typeof WORK_PLAN_FORMAT_VERSION;
+  /** Display label for Department / Business Unit (company name). */
   departmentBusinessUnit: string;
+  /** Company team id for Department / BU select (nullable for legacy free-text). */
+  departmentCompanyTeamId: string | null;
+  /** Display label for Requesting Party (section / team name). */
   requestingParty: string;
+  /** Org-chart section id for Requesting Party select. */
+  requestingPartySectionId: string | null;
   personInChargeAgentId: string | null;
   personInChargeName: string | null;
   datePrepared: string;
+  /** Optional deadline for budget; not required when budget is skipped. */
   budgetRequiredBy: string;
   purposeObjective: string;
+  /** Short activity title (required). */
   activityProposedWorkPlan: string;
+  /** Optional longer activity detail / notes. */
+  activityDetail: string;
+  /**
+   * Display / legacy period text. Prefer `implementationStartAt` (single day)
+   * when present; this string is kept in sync for older readers and list chips.
+   */
   implementationPeriod: string;
+  /** Planned implementation date (YYYY-MM-DD). */
+  implementationStartAt: string;
+  /** Same as `implementationStartAt` (kept for legacy readers). */
+  implementationEndAt: string;
   /** Joined venue labels (newline-separated) for older readers. */
   venueLocation: string;
   venues: WorkPlanVenue[];
+  /**
+   * Legacy optional outcome on the details step. Prefer Expected Results (VI);
+   * kept for historical tickets that already stored a value.
+   */
   expectedOutcome: string;
   personnel: WorkPlanPersonnelRow[];
   totalPersonnel: number;
@@ -191,6 +204,13 @@ export type WorkPlanMeta = {
   totalEstimatedBudget: string;
   justification: string;
   expectedResults: WorkPlanExpectedResult[];
+  /**
+   * When true, budget is explicitly skipped (total ₱0). Prefer this over empty lines.
+   * Does not create a Request for Payment.
+   */
+  budgetNotRequired: boolean;
+  /** People step: requestor-only vs requestor + others. */
+  personnelMode: WorkPlanPersonnelMode;
   /** When true, optional travel fields are part of this Work Plan. */
   includesTravel: boolean;
   travel: WorkPlanTravelBlock | null;
@@ -217,13 +237,69 @@ export function joinWorkPlanVenues(venues: readonly WorkPlanVenue[]): string {
   return venues.map((v) => v.label.trim()).filter(Boolean).join("\n");
 }
 
+/** Format YYYY-MM-DD start/end into the legacy `implementationPeriod` display string. */
+export function formatWorkPlanImplementationPeriod(
+  startAt: string,
+  endAt: string,
+): string {
+  const start = startAt.trim();
+  const end = endAt.trim();
+  if (!start && !end) return "";
+  if (start && (!end || end === start)) return start;
+  if (!start) return end;
+  return `${start} – ${end}`;
+}
+
+/** True when implementation is a single calendar day (end empty or equal to start). */
+export function isWorkPlanImplementationSingleDay(meta: {
+  implementationStartAt?: string | null;
+  implementationEndAt?: string | null;
+}): boolean {
+  const start = (meta.implementationStartAt ?? "").trim();
+  const end = (meta.implementationEndAt ?? "").trim();
+  return Boolean(start && (!end || end === start));
+}
+
+/**
+ * Prefer structured dates; fall back to legacy free-text `implementationPeriod`.
+ */
+export function displayWorkPlanImplementationPeriod(meta: {
+  implementationPeriod?: string | null;
+  implementationStartAt?: string | null;
+  implementationEndAt?: string | null;
+}): string {
+  const fromDates = formatWorkPlanImplementationPeriod(
+    meta.implementationStartAt ?? "",
+    meta.implementationEndAt ?? "",
+  );
+  if (fromDates) return fromDates;
+  return (meta.implementationPeriod ?? "").trim();
+}
+
+/** Try to pull YYYY-MM-DD start/end out of a legacy period string. */
+export function parseImplementationPeriodDates(raw: string): {
+  startAt: string;
+  endAt: string;
+} {
+  const text = raw.trim();
+  if (!text) return { startAt: "", endAt: "" };
+  const range = text.match(
+    /^(\d{4}-\d{2}-\d{2})\s*[–—-]\s*(\d{4}-\d{2}-\d{2})$/,
+  );
+  if (range) {
+    return { startAt: range[1]!, endAt: range[2]! };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return { startAt: text, endAt: text };
+  }
+  return { startAt: "", endAt: "" };
+}
+
 export function filledWorkPlanVenues(
   meta: Pick<WorkPlanMeta, "venues" | "venueLocation">,
 ): WorkPlanVenue[] {
   const rows = (meta.venues ?? []).map((v) => emptyVenue(v));
-  const labeled = rows.filter(
-    (v) => v.label.trim() || v.startAt.trim() || v.endAt.trim(),
-  );
+  const labeled = rows.filter((v) => v.label.trim());
   if (labeled.length > 0) return labeled;
   return workPlanVenueLabels(meta).map((label) => emptyVenue({ label }));
 }
@@ -275,6 +351,7 @@ export function emptyPersonnelRow(
   partial?: Partial<WorkPlanPersonnelRow>,
 ): WorkPlanPersonnelRow {
   return {
+    agentId: partial?.agentId?.trim() || null,
     name: partial?.name ?? "",
     positionDepartment: partial?.positionDepartment ?? "",
     responsibilityRole: partial?.responsibilityRole ?? "",
@@ -282,27 +359,81 @@ export function emptyPersonnelRow(
   };
 }
 
+export function normalizeWorkPlanPersonnelMode(
+  raw: unknown,
+): WorkPlanPersonnelMode {
+  return raw === "me_and_others" ? "me_and_others" : "only_me";
+}
+
+export function isWorkPlanGeneralSectionComplete(meta: WorkPlanMeta): boolean {
+  return Boolean(
+    meta.departmentBusinessUnit.trim() &&
+      meta.requestingParty.trim() &&
+      (meta.personInChargeName?.trim() || meta.personInChargeAgentId?.trim()) &&
+      meta.datePrepared.trim(),
+  );
+}
+
+export function isWorkPlanBudgetSectionComplete(meta: WorkPlanMeta): boolean {
+  if (meta.budgetNotRequired === true) return true;
+  return meta.budgetLines.some(
+    (l) => l.particulars.trim() && parseWorkPlanAmount(l.amount) != null,
+  );
+}
+
+export function isWorkPlanPeopleSectionComplete(meta: WorkPlanMeta): boolean {
+  const named = meta.personnel.filter((p) => p.name.trim());
+  if (named.length === 0) return false;
+  if (meta.personnelMode === "only_me" && named.length !== 1) return false;
+  const rowsOk = named.every(
+    (p) => p.name.trim() && p.responsibilityRole.trim(),
+  );
+  if (!rowsOk) return false;
+  if (meta.driverPresent && !named.some((p) => p.isDriver)) return false;
+  return true;
+}
+
+/** Same person by agent id or case-insensitive name. */
+export function isSameWorkPlanPerson(
+  a: Pick<WorkPlanPersonnelRow, "agentId" | "name">,
+  b: Pick<WorkPlanPersonnelRow, "agentId" | "name">,
+): boolean {
+  const aId = (a.agentId ?? "").trim();
+  const bId = (b.agentId ?? "").trim();
+  if (aId && bId) return aId === bId;
+  const aName = a.name.trim().toLowerCase();
+  const bName = b.name.trim().toLowerCase();
+  return Boolean(aName && bName && aName === bName);
+}
+
 /** Org-chart defaults for a new Work Plan (requestor + department head). */
 export type WorkPlanRequestorDefaults = {
   requestorAgentId?: string | null;
   requestorName?: string | null;
   requestorRole?: string | null;
+  sectionId?: string | null;
   sectionName?: string | null;
   majorSectionName?: string | null;
+  designatedCompanyTeamId?: string | null;
   designatedCompanyName?: string | null;
   departmentHeadAgentId?: string | null;
   departmentHeadName?: string | null;
 };
 
-/** Fill empty Requesting Party, PIC, and Personnel Involved from org-chart defaults. */
+/**
+ * Fill empty General / People fields from org-chart defaults.
+ * Never overwrites non-empty values (safe for restored drafts).
+ */
 export function applyWorkPlanRequestorDefaults(
   draft: WorkPlanDraft,
   defaults: WorkPlanRequestorDefaults | null | undefined,
 ): WorkPlanDraft {
   if (!defaults) return draft;
   const wp = draft.workPlan;
+  const sectionId = defaults.sectionId?.trim() || "";
   const sectionName = defaults.sectionName?.trim() || "";
   const majorName = defaults.majorSectionName?.trim() || "";
+  const designatedCompanyId = defaults.designatedCompanyTeamId?.trim() || "";
   const designatedCompany = defaults.designatedCompanyName?.trim() || "";
   const designation = sectionName || majorName;
   const requestorName = defaults.requestorName?.trim() || "";
@@ -316,8 +447,16 @@ export function applyWorkPlanRequestorDefaults(
     next.departmentBusinessUnit = designatedCompany;
     changed = true;
   }
+  if (!next.departmentCompanyTeamId?.trim() && designatedCompanyId) {
+    next.departmentCompanyTeamId = designatedCompanyId;
+    changed = true;
+  }
   if (!next.requestingParty.trim() && designation) {
     next.requestingParty = designation;
+    changed = true;
+  }
+  if (!next.requestingPartySectionId?.trim() && sectionId) {
+    next.requestingPartySectionId = sectionId;
     changed = true;
   }
   if (!next.personInChargeName?.trim() && !next.personInChargeAgentId?.trim() && (headName || headId)) {
@@ -325,16 +464,22 @@ export function applyWorkPlanRequestorDefaults(
     next.personInChargeAgentId = headId || null;
     changed = true;
   }
+  if (!next.datePrepared.trim()) {
+    next.datePrepared = workPlanTodayDate();
+    changed = true;
+  }
   const hasNamedPersonnel = next.personnel.some((p) => p.name.trim());
   if (!hasNamedPersonnel && requestorName) {
     next.personnel = [
       emptyPersonnelRow({
+        agentId: defaults.requestorAgentId?.trim() || null,
         name: requestorName,
         positionDepartment: designation || requestorRole,
         responsibilityRole: requestorRole || "Requestor",
       }),
     ];
     next.totalPersonnel = 1;
+    next.personnelMode = "only_me";
     changed = true;
   }
   let confirmationByAgentId = draft.confirmationByAgentId;
@@ -383,17 +528,35 @@ export function emptyWorkPlanMeta(partial?: Partial<WorkPlanMeta>): WorkPlanMeta
       ? partial!.expectedResults!.map((r) => emptyExpectedResult(r))
       : [emptyExpectedResult()];
   const venues = venuesFromPartial(partial);
+  const legacyPeriod = partial?.implementationPeriod ?? "";
+  const parsedPeriod = parseImplementationPeriodDates(legacyPeriod);
+  // Implementation is a single calendar day; keep end in sync for legacy readers.
+  const implementationDay =
+    (partial?.implementationStartAt ?? "").trim() ||
+    (partial?.implementationEndAt ?? "").trim() ||
+    parsedPeriod.startAt ||
+    parsedPeriod.endAt;
+  const implementationStartAt = implementationDay;
+  const implementationEndAt = implementationDay;
+  const implementationPeriod =
+    formatWorkPlanImplementationPeriod(implementationStartAt, implementationEndAt) ||
+    legacyPeriod;
   return {
     formatVersion: WORK_PLAN_FORMAT_VERSION,
     departmentBusinessUnit: partial?.departmentBusinessUnit ?? "",
+    departmentCompanyTeamId: partial?.departmentCompanyTeamId?.trim() || null,
     requestingParty: partial?.requestingParty ?? "",
+    requestingPartySectionId: partial?.requestingPartySectionId?.trim() || null,
     personInChargeAgentId: partial?.personInChargeAgentId ?? null,
     personInChargeName: partial?.personInChargeName ?? null,
     datePrepared: partial?.datePrepared ?? workPlanTodayDate(),
     budgetRequiredBy: partial?.budgetRequiredBy ?? "",
     purposeObjective: partial?.purposeObjective ?? "",
     activityProposedWorkPlan: partial?.activityProposedWorkPlan ?? "",
-    implementationPeriod: partial?.implementationPeriod ?? "",
+    activityDetail: partial?.activityDetail ?? "",
+    implementationPeriod,
+    implementationStartAt,
+    implementationEndAt,
     venues,
     venueLocation: joinWorkPlanVenues(venues) || (partial?.venueLocation ?? ""),
     expectedOutcome: partial?.expectedOutcome ?? "",
@@ -407,6 +570,8 @@ export function emptyWorkPlanMeta(partial?: Partial<WorkPlanMeta>): WorkPlanMeta
     totalEstimatedBudget: partial?.totalEstimatedBudget ?? "",
     justification: partial?.justification ?? "",
     expectedResults,
+    budgetNotRequired: partial?.budgetNotRequired === true,
+    personnelMode: normalizeWorkPlanPersonnelMode(partial?.personnelMode),
     includesTravel: partial?.includesTravel === true,
     travel:
       partial?.includesTravel === true
@@ -449,7 +614,8 @@ export function emptyWorkPlanDraft(partial?: Partial<WorkPlanDraft> & {
               ? Math.floor(lvl.level)
               : i + 1,
           agentId: typeof lvl.agentId === "string" ? lvl.agentId : "",
-          optional: lvl.optional === true,
+          // Work Plans: all seats required (legacy optional drafts treated as required).
+          optional: false,
           alternateAgentIds: Array.isArray(lvl.alternateAgentIds)
             ? lvl.alternateAgentIds.filter((id): id is string => typeof id === "string")
             : [],
@@ -525,7 +691,11 @@ export function deriveWorkPlanOrderRequest(meta: WorkPlanMeta): string {
 export function buildWorkPlanApprovalLevelsFromSeats(
   seats: readonly TravelOrderOrgChartPathSeat[],
 ): TravelOrderApprovalLevelDraft[] {
-  return buildApprovalLevelsFromOrgChartPath(seats);
+  // Work Plans never use optional middle seats — every recommended seat is required.
+  return buildApprovalLevelsFromOrgChartPath(seats).map((lvl) => ({
+    ...lvl,
+    optional: false,
+  }));
 }
 
 /** Build store-ready levels with Layer labels from recommended seats. */
@@ -537,7 +707,7 @@ export function buildWorkPlanApprovalLevelsForStore(
   return seats.map((seat) => ({
     level: seat.sequenceLevel,
     agentId: seat.agentId?.trim() || "",
-    optional: seat.recommendedOptional === true,
+    optional: false,
     alternateAgentIds: seat.alternateAgents
       .map((a) => a.agentId?.trim() || "")
       .filter(Boolean)
@@ -597,31 +767,29 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
   if (!m.datePrepared.trim()) {
     return "Date Prepared is required.";
   }
-  if (!m.budgetRequiredBy.trim()) {
-    return "Budget Required By is required.";
-  }
+  // Budget Required By is optional — never blocks a no-budget plan.
   if (!m.activityProposedWorkPlan.trim()) {
-    return "Activity / Proposed Travel Order is required.";
+    return "Activity is required.";
   }
   if (!m.purposeObjective.trim()) {
     return "Purpose / Objective is required.";
   }
-  if (!m.implementationPeriod.trim()) {
-    return "Date / Period of Implementation is required.";
+  if (!m.implementationStartAt.trim() && !displayWorkPlanImplementationPeriod(m)) {
+    return "Implementation date is required.";
   }
   if (workPlanVenueLabels(m).length === 0) {
-    return "Add at least one venue / location.";
+    return "Add at least one location.";
   }
 
   const namedPersonnel = m.personnel.filter((p) => p.name.trim());
   if (namedPersonnel.length === 0) {
     return "Add at least one person under Personnel Involved.";
   }
+  if (m.personnelMode === "only_me" && namedPersonnel.length !== 1) {
+    return "Only me mode allows exactly one person (the requestor).";
+  }
   for (let i = 0; i < namedPersonnel.length; i++) {
     const p = namedPersonnel[i]!;
-    if (!p.positionDepartment.trim()) {
-      return `Position / Department is required for personnel row ${i + 1}.`;
-    }
     if (!p.responsibilityRole.trim()) {
       return `Responsibility / Role is required for personnel row ${i + 1}.`;
     }
@@ -630,20 +798,22 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
     return "Select at least one driver among Personnel Involved.";
   }
 
-  const filledBudget = m.budgetLines.filter(
-    (l) => l.particulars.trim() || l.basisQuantity.trim() || l.amount.trim(),
-  );
-  if (filledBudget.length === 0) {
-    return "Add at least one budget line.";
-  }
-  for (let i = 0; i < filledBudget.length; i++) {
-    const line = filledBudget[i]!;
-    if (!line.particulars.trim()) {
-      return `Particulars / Expense is required for budget row ${i + 1}.`;
+  if (!m.budgetNotRequired) {
+    const filledBudget = m.budgetLines.filter(
+      (l) => l.particulars.trim() || l.basisQuantity.trim() || l.amount.trim(),
+    );
+    if (filledBudget.length === 0) {
+      return "Add at least one budget line, or check “No budget required”.";
     }
-    const amt = parseWorkPlanAmount(line.amount);
-    if (amt == null || amt < 0) {
-      return `Enter a valid amount for budget row ${i + 1}.`;
+    for (let i = 0; i < filledBudget.length; i++) {
+      const line = filledBudget[i]!;
+      if (!line.particulars.trim()) {
+        return `Particulars / Expense is required for budget row ${i + 1}.`;
+      }
+      const amt = parseWorkPlanAmount(line.amount);
+      if (amt == null || amt < 0) {
+        return `Enter a valid amount for budget row ${i + 1}.`;
+      }
     }
   }
 
@@ -695,16 +865,19 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
       }),
     )
     .filter((p) => p.name.trim() || p.positionDepartment.trim() || p.responsibilityRole.trim());
-  const budgetLines = meta.budgetLines
-    .map((l) => emptyBudgetLine(l))
-    .filter((l) => l.particulars.trim() || l.basisQuantity.trim() || l.amount.trim());
+  const budgetNotRequired = meta.budgetNotRequired === true;
+  const budgetLines = budgetNotRequired
+    ? []
+    : meta.budgetLines
+        .map((l) => emptyBudgetLine(l))
+        .filter((l) => l.particulars.trim() || l.basisQuantity.trim() || l.amount.trim());
   const expectedResults = meta.expectedResults
     .map((r) => emptyExpectedResult(r))
     .filter((r) => r.deliverable.trim() || r.targetDate.trim());
   const venues = (meta.venues ?? [])
-    .map((v) => emptyVenue(v))
+    .map((v) => emptyVenue({ label: v.label }))
     .filter((v) => v.label.trim());
-  const total = sumWorkPlanBudgetLines(budgetLines);
+  const total = budgetNotRequired ? 0 : sumWorkPlanBudgetLines(budgetLines);
   const includesTravel = meta.includesTravel === true;
   const travel = includesTravel
     ? emptyWorkPlanTravelBlock({
@@ -714,12 +887,35 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
           .filter((l) => l.label),
       })
     : null;
+  // Implementation is a single calendar day; keep end in sync for legacy readers.
+  const implementationDay =
+    (meta.implementationStartAt ?? "").trim() ||
+    (meta.implementationEndAt ?? "").trim();
+  const implementationStartAt = implementationDay;
+  const implementationEndAt = implementationDay;
+  const implementationPeriod =
+    formatWorkPlanImplementationPeriod(implementationStartAt, implementationEndAt) ||
+    (meta.implementationPeriod ?? "").trim();
+  const namedCount = personnel.filter((p) => p.name.trim()).length;
   return emptyWorkPlanMeta({
     ...meta,
+    activityDetail: (meta.activityDetail ?? "").trim(),
+    implementationStartAt,
+    implementationEndAt,
+    implementationPeriod,
     personnel: personnel.length > 0 ? personnel : [emptyPersonnelRow()],
-    totalPersonnel: personnel.filter((p) => p.name.trim()).length,
+    totalPersonnel: namedCount,
+    personnelMode:
+      namedCount > 1
+        ? "me_and_others"
+        : normalizeWorkPlanPersonnelMode(meta.personnelMode),
     driverPresent,
-    budgetLines: budgetLines.length > 0 ? budgetLines : [emptyBudgetLine()],
+    budgetNotRequired,
+    budgetLines: budgetNotRequired
+      ? [emptyBudgetLine()]
+      : budgetLines.length > 0
+        ? budgetLines
+        : [emptyBudgetLine()],
     totalEstimatedBudget: formatWorkPlanAmount(total),
     expectedResults: expectedResults.length > 0 ? expectedResults : [emptyExpectedResult()],
     venues: venues.length > 0 ? venues : [emptyVenue()],

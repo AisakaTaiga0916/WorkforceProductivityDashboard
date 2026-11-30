@@ -1,15 +1,19 @@
 /**
- * Team switcher context for org-chart leads / parents who own multiple teams.
- * Cookie-backed, parallel to company-access.
+ * Team switcher context: org-chart leads/parents (their teams) and Super Admin
+ * (full active team catalog). Cookie-backed, parallel to company-access.
  */
 
 import { cache } from "react";
 import { cookies } from "next/headers";
 import type { Session } from "next-auth";
 import { prisma } from "@/modules/platform/db/prisma";
+import { isElevatedPlatformRole } from "@/lib/staff-role";
 import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
-import { loadSwitchableOrgChartTeamsForMergedUser } from "@/modules/platform/scope/org-chart-switchable-teams";
+import {
+  loadAllActiveOrgChartTeams,
+  loadSwitchableOrgChartTeamsForMergedUser,
+} from "@/modules/platform/scope/org-chart-switchable-teams";
 import {
   CURRENT_TEAM_COOKIE,
   canAccessTeam,
@@ -27,38 +31,44 @@ export {
 } from "./team-access-core";
 
 export {
+  loadAllActiveOrgChartTeams,
   loadSwitchableOrgChartTeamsForMergedUser,
   loadOrgChartRoleCompanyIdsForMergedUser,
 } from "@/modules/platform/scope/org-chart-switchable-teams";
 
-async function findPortalAccountId(userId: string | null, email: string | null): Promise<string | null> {
+async function findPortalAccount(
+  userId: string | null,
+  email: string | null,
+): Promise<{ id: string; role: string } | null> {
+  const select = { id: true, role: true } as const;
   if (userId) {
-    const byId = await prisma.portalAccount.findUnique({
-      where: { id: userId },
-      select: { id: true },
-    });
-    if (byId) return byId.id;
+    const byId = await prisma.portalAccount.findUnique({ where: { id: userId }, select });
+    if (byId) return byId;
   }
   const e = email?.trim().toLowerCase();
   if (!e) return null;
-  const byEmail = await prisma.portalAccount.findUnique({
-    where: { email: e },
-    select: { id: true },
-  });
-  return byEmail?.id ?? null;
+  return prisma.portalAccount.findUnique({ where: { email: e }, select });
 }
 
 const loadTeamAccessCached = cache(
   async (
     userId: string | null,
     email: string | null,
+    role: string,
     currentCompanyId: string | null,
   ): Promise<TeamAccess> => {
-    const [portalAccountId, mergedId] = await Promise.all([
-      findPortalAccountId(userId, email),
+    const [portal, mergedId] = await Promise.all([
+      findPortalAccount(userId, email),
       resolveMergedSourceUserIdForSessionEmail(email),
     ]);
-    const teams = await loadSwitchableOrgChartTeamsForMergedUser(mergedId, currentCompanyId);
+    const portalAccountId = portal?.id ?? null;
+    // Session role when present; else portal legacy role (email-only board scopes).
+    const global = isElevatedPlatformRole(role) || isElevatedPlatformRole(portal?.role);
+    // Super Admin: full group team catalog (company switcher does not gate this list).
+    // Leads/parents: only teams they head or parent (optionally within current company).
+    const teams = global
+      ? await loadAllActiveOrgChartTeams(null)
+      : await loadSwitchableOrgChartTeamsForMergedUser(mergedId, currentCompanyId);
 
     let cookieValue: string | undefined;
     try {
@@ -69,6 +79,7 @@ const loadTeamAccessCached = cache(
 
     return {
       portalAccountId,
+      global,
       teams,
       currentTeamId: pickCurrentTeamId({
         portalAccountId,
@@ -85,6 +96,7 @@ export async function getTeamAccess(session: Session | null | undefined): Promis
   return loadTeamAccessCached(
     session?.user?.id ?? null,
     session?.user?.email?.trim().toLowerCase() ?? null,
+    session?.user?.role ?? "",
     companyId,
   );
 }
@@ -111,7 +123,7 @@ export async function resolveViewerTeamIdForEmail(
       "@/modules/platform/scope/company-access-core"
     );
     const { cookies: cookieStore } = await import("next/headers");
-    const portalAccountId = await findPortalAccountId(null, e);
+    const portalAccountId = (await findPortalAccount(null, e))?.id ?? null;
     const raw = (await cookieStore()).get(CURRENT_COMPANY_COOKIE)?.value;
     const decoded = decodeCompanyContextCookie(raw);
     if (portalAccountId && decoded?.portalAccountId === portalAccountId) {
@@ -120,6 +132,6 @@ export async function resolveViewerTeamIdForEmail(
   } catch {
     companyId = null;
   }
-  const access = await loadTeamAccessCached(null, e, companyId);
+  const access = await loadTeamAccessCached(null, e, "", companyId);
   return access.currentTeamId;
 }
