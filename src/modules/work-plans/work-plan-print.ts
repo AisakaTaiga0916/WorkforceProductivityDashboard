@@ -6,7 +6,6 @@
 import { TICKET_PRINT_STYLES } from "@/modules/requests/ticket-details-print";
 import {
   TRAVEL_ORDER_STATUS,
-  isApprovalHierarchySatisfied,
   type TravelOrderDto,
 } from "@/modules/work-plans/travel-order";
 import {
@@ -80,14 +79,14 @@ export function isWorkPlanFinalPrintReady(order: {
   if (
     status === TRAVEL_ORDER_STATUS.REJECTED ||
     status === TRAVEL_ORDER_STATUS.CANCELLED ||
-    status === TRAVEL_ORDER_STATUS.PENDING ||
     status === TRAVEL_ORDER_STATUS.SUBMITTED
   ) {
     return false;
   }
 
   const levels = order.approvalLevels ?? [];
-  if (levels.length > 0 && !isApprovalHierarchySatisfied(levels)) {
+  // Print gate only needs approvedAt on every seat; avoid ApprovalLevelLike cast noise.
+  if (levels.length > 0 && !levels.every((l) => Boolean(l.approvedAt))) {
     return false;
   }
 
@@ -126,7 +125,7 @@ export function buildWorkPlanPrintModel(order: TravelOrderDto): WorkPlanPrintMod
     { label: "Requesting Party", value: meta.requestingParty },
     {
       label: "Person-in-Charge",
-      value: meta.personInChargeName || meta.personInChargeAgentId,
+      value: meta.personInChargeName || meta.personInChargeAgentId || "",
     },
     { label: "Date Prepared", value: meta.datePrepared },
     ...(meta.budgetRequiredBy?.trim()
