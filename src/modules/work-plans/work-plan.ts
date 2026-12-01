@@ -211,7 +211,7 @@ export type WorkPlanMeta = {
   budgetNotRequired: boolean;
   /** People step: requestor-only vs requestor + others. */
   personnelMode: WorkPlanPersonnelMode;
-  /** When true, optional travel fields are part of this Work Plan. */
+  /** Trip ticket toggle: optional travel fields + Gate Pass on this Work Plan. */
   includesTravel: boolean;
   travel: WorkPlanTravelBlock | null;
 };

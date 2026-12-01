@@ -173,6 +173,14 @@ export default async function WorkforcePage({
                 select: { id: true, label: true, sortOrder: true },
                 orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
               },
+              oics: {
+                select: {
+                  nodeId: true,
+                  sortOrder: true,
+                  node: { select: { id: true, personName: true } },
+                },
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              },
               _count: { select: { memberships: true } },
             },
           }),
@@ -230,6 +238,9 @@ export default async function WorkforcePage({
       if (section.headNodeId) referencedNodeIds.add(section.headNodeId);
       if (section.displayLeadNodeId) referencedNodeIds.add(section.displayLeadNodeId);
       if (section.reportsToNodeId) referencedNodeIds.add(section.reportsToNodeId);
+      for (const oic of section.oics ?? []) {
+        if (oic.nodeId) referencedNodeIds.add(oic.nodeId);
+      }
     }
     scopedOrgNodes = scopedOrgNodes.filter(
       (node) =>
@@ -275,6 +286,10 @@ export default async function WorkforcePage({
           reportsToRole: s.reportsToNode?.personRole ?? null,
           reportsToCompanyName: s.reportsToNode?.companyName ?? null,
           roles: s.roles,
+          oicNodeIds: (s.oics ?? []).map((row) => row.nodeId),
+          oicNames: (s.oics ?? [])
+            .map((row) => row.node?.personName?.trim() || "")
+            .filter(Boolean),
           memberCount: s._count.memberships,
         };
       })

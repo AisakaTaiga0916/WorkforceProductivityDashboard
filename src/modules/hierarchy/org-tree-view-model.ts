@@ -13,6 +13,9 @@ export type OrgTreeSectionInput = {
   sortOrder?: number;
   displayLeadNodeId?: string | null;
   displayLeadName?: string | null;
+  /** Officer-in-Charge node ids for this team. */
+  oicNodeIds?: string[] | null;
+  oicNames?: string[] | null;
   reportsToUserId?: string | null;
 };
 
@@ -48,6 +51,7 @@ export type OrgTreePerson = {
   name: string;
   role: string | null;
   isLead: boolean;
+  isOic: boolean;
 };
 
 /**
@@ -60,6 +64,7 @@ export type OrgTreeTeam = {
   name: string;
   depth: number;
   leadName: string | null;
+  oicNames: string[];
   /** Person nodes only. */
   mergedSourceUserId?: string;
   role?: string | null;
@@ -117,6 +122,7 @@ export function buildOrgTreeViewModel(input: {
       if (!activeIds.has(teamId) || seen.has(teamId)) continue;
       seen.add(teamId);
       const team = activeById.get(teamId);
+      const oicIds = new Set(team?.oicNodeIds ?? []);
       const list = membersByTeam.get(teamId) ?? [];
       list.push({
         key: `${teamId}:${node.id}`,
@@ -124,6 +130,7 @@ export function buildOrgTreeViewModel(input: {
         name: node.personName,
         role: node.personRole,
         isLead: team?.displayLeadNodeId === node.id,
+        isOic: oicIds.has(node.id),
       });
       membersByTeam.set(teamId, list);
     }
@@ -162,19 +169,27 @@ export function buildOrgTreeViewModel(input: {
   function build(section: OrgTreeSectionInput, depth: number): OrgTreeTeam {
     visited.add(section.id);
     const members = [...(membersByTeam.get(section.id) ?? [])].sort(
-      (a, b) => Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name),
+      (a, b) =>
+        Number(b.isLead) - Number(a.isLead) ||
+        Number(b.isOic) - Number(a.isOic) ||
+        a.name.localeCompare(b.name),
     );
     const children = (childrenOf.get(section.id) ?? [])
       .filter((child) => !visited.has(child.id))
       .map((child) => build(child, depth + 1));
     const people = new Set(members.map((member) => member.mergedSourceUserId));
     for (const child of children) collectPeople(child, people);
+    const oicNames =
+      (section.oicNames ?? []).map((name) => name.trim()).filter(Boolean).length > 0
+        ? (section.oicNames ?? []).map((name) => name.trim()).filter(Boolean)
+        : members.filter((member) => member.isOic).map((member) => member.name);
     return {
       kind: "team",
       id: section.id,
       name: section.name,
       depth,
       leadName: section.displayLeadName?.trim() || null,
+      oicNames,
       members,
       children,
       totalPeople: people.size,
@@ -224,6 +239,7 @@ export function buildOrgTreeViewModel(input: {
       name: person.name,
       depth,
       leadName: null,
+      oicNames: [],
       mergedSourceUserId: mergedId,
       role: person.staffRole || null,
       members: [],
@@ -266,6 +282,7 @@ export function buildOrgTreeViewModel(input: {
       name: person.name,
       role: person.staffRole || null,
       isLead: false,
+      isOic: false,
     });
   }
   for (const node of input.nodes) {
@@ -280,6 +297,7 @@ export function buildOrgTreeViewModel(input: {
       name: node.personName,
       role: node.personRole,
       isLead: false,
+      isOic: false,
     });
   }
   unassigned.sort(byName);

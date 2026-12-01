@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   emptyPersonnelRow,
+  emptyWorkPlanTravelBlock,
   isSameWorkPlanPerson,
   type WorkPlanMeta,
   type WorkPlanPersonnelMode,
@@ -335,24 +336,49 @@ export function WorkPlanPeopleSection({
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
-          <input
-            type="checkbox"
-            checked={meta.driverPresent}
-            disabled={disabled}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              onChange({
-                ...meta,
-                driverPresent: checked,
-                personnel: checked
-                  ? meta.personnel
-                  : meta.personnel.map((p) => ({ ...p, isDriver: false })),
-              });
-            }}
-          />
-          Driver present
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              checked={meta.includesTravel === true}
+              disabled={disabled}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                onChange({
+                  ...meta,
+                  includesTravel: checked,
+                  travel: checked
+                    ? meta.travel ??
+                      emptyWorkPlanTravelBlock({ driverPresent: meta.driverPresent })
+                    : null,
+                });
+              }}
+            />
+            Trip ticket
+          </label>
+          <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              checked={meta.driverPresent}
+              disabled={disabled}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                onChange({
+                  ...meta,
+                  driverPresent: checked,
+                  personnel: checked
+                    ? meta.personnel
+                    : meta.personnel.map((p) => ({ ...p, isDriver: false })),
+                  travel:
+                    meta.includesTravel && meta.travel
+                      ? { ...meta.travel, driverPresent: checked }
+                      : meta.travel,
+                });
+              }}
+            />
+            Driver present
+          </label>
+        </div>
         {mode === "me_and_others" ? (
           <div className="flex flex-wrap gap-2">
             <Button

@@ -70,8 +70,11 @@ Until the chart simplification lands, treat these as contracts:
 2. `org_chart_node_section_memberships` is the single source of truth for team
    membership; `org_chart_nodes.section_id` is a primary-team mirror.
 3. `OrgChartSection.headNodeId` still decides task completion verification.
-   Workforce Manage Chart does not write it. The chart "Lead" is
-   `displayLeadNodeId` and is display-only.
+   Manage Chart Lead (`displayLeadNodeId`) also writes `headNodeId` so Lead and
+   verification stay aligned. Work Plan recommendations use Lead
+   (`displayLeadNodeId`, else `headNodeId`) and insert team OICs
+   (`org_chart_section_oics`) before that Lead; if the requestor is an OIC,
+   their OIC seat is skipped so Lead comes first.
 4. Either/or links were removed from the UI and API; the
    `org_chart_either_or_links` table and `parent_either_or_link_id` column are
    unused and can be dropped in a later migration.
@@ -81,8 +84,9 @@ Until the chart simplification lands, treat these as contracts:
    shell company switcher is a display lens and does not gate edits. Workflow
    (requests, work plans, tasks) stays team-driven. `hierarchy.update` stays
    off the Admin template. Employees hold `hierarchy.read` only. The display
-   lead and label cards are not approval seats. Removing a team clears that
-   team's memberships (those people become Unassigned) and deletes the team.
+   lead, OIC badges, and label cards are edited from Manage Chart. Removing a
+   team clears that team's memberships (those people become Unassigned) and
+   deletes the team.
    Child teams block removal until they are re-parented or removed. Company
    membership is unchanged.
 6. Workforce Org Chart uses the sidebar company switcher as a view lens. A

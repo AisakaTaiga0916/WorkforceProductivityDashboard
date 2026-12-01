@@ -38,6 +38,7 @@ import {
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
   type WorkPlanRequestorDefaults,
 } from "@/modules/work-plans/work-plan";
+import { buildTeamApprovalSeatsBeforeParents } from "@/modules/work-plans/work-plan-section-approval-seats";
 import type { TravelOrderRecommendedConfirmer } from "@/modules/work-plans/travel-order-org-chart-path";
 
 const AUDIT_COMMITTEE_SECTION_RE = /^audit\s*committee$/i;
@@ -209,9 +210,49 @@ function emptyFallbackSeat(): TravelOrderOrgChartPathSeat {
 
 type StaffRow = { agentId: string; name: string; mergedSourceUserId: string };
 
+type SectionWalkRow = {
+  id: string;
+  name: string;
+  parentId: string | null;
+  headNodeId: string | null;
+  displayLeadNodeId: string | null;
+  oics: Array<{ nodeId: string; sortOrder: number }>;
+};
+
+function personFromNodeId(
+  nodeId: string | null | undefined,
+  opts: {
+    requestorAgentId: string;
+    agentByMergedId: Map<string, { agentId: string; name: string }>;
+    layerByNodeId: Map<string, number>;
+    nodeById: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
+  },
+): {
+  nodeId: string;
+  agentId: string | null;
+  agentName: string | null;
+  mergedSourceUserId: string;
+  orgChartLayer: number;
+} | null {
+  const id = nodeId?.trim();
+  if (!id) return null;
+  const node = opts.nodeById.get(id);
+  const merged = node?.mergedSourceUserId?.trim() || "";
+  if (!merged) return null;
+  const staff = opts.agentByMergedId.get(merged);
+  return {
+    nodeId: id,
+    agentId: staff?.agentId ?? null,
+    agentName: staff?.name?.trim() || node?.personName?.trim() || null,
+    mergedSourceUserId: merged,
+    orgChartLayer:
+      opts.layerByNodeId.get(id) ?? WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
+  };
+}
+
 /**
- * Walk section parents from the requestor's deepest membership and collect each
- * section head who is not the requestor (e.g. sub-dept staff → Engelbert → …).
+ * Walk section parents from the requestor's deepest membership. For each team:
+ * OICs (skip requestor) then Lead (`displayLeadNodeId` else `headNodeId`).
  */
 async function resolveSectionHeadAncestors(opts: {
   requestorAgentId: string;
@@ -249,49 +290,64 @@ async function resolveSectionHeadAncestors(opts: {
   let departmentHeadAgentId: string | null = null;
   let departmentHeadName: string | null = null;
   let confirmerSectionName: string | null = null;
-  let current = section;
+  let currentId = section?.id ?? null;
   const visiting = new Set<string>();
 
-  while (current && !visiting.has(current.id)) {
-    visiting.add(current.id);
-    if (current.headNodeId) {
-      const headNode =
-        opts.nodeById.get(current.headNodeId) ??
-        (await prisma.orgChartNode.findUnique({
-          where: { id: current.headNodeId },
-          select: { id: true, mergedSourceUserId: true, personName: true },
-        }));
-      const merged = headNode?.mergedSourceUserId?.trim() || "";
-      if (merged) {
-        const headStaff = opts.agentByMergedId.get(merged);
-        const headAgentId = headStaff?.agentId ?? null;
-        // Skip the requestor when they head their own sub-department — keep walking
-        // to the parent section (e.g. Rogeric → Engelbert).
-        if (headAgentId && headAgentId !== opts.requestorAgentId) {
-          const layer =
-            (headNode?.id ? opts.layerByNodeId.get(headNode.id) : undefined) ??
-            WORK_PLAN_APPROVAL_TOP_ORG_LAYER;
-          sectionHeads.push({
-            orgChartLayer: layer,
-            agentId: headAgentId,
-            agentName: headStaff?.name?.trim() || headNode?.personName?.trim() || null,
-            mergedSourceUserId: merged,
-            alternateAgents: [],
-          });
-          if (!departmentHeadAgentId) {
-            departmentHeadAgentId = headAgentId;
-            departmentHeadName =
-              headStaff?.name?.trim() || headNode?.personName?.trim() || null;
-            confirmerSectionName = current.name?.trim() || null;
-          }
-        }
+  while (currentId && !visiting.has(currentId)) {
+    visiting.add(currentId);
+    const current = (await prisma.orgChartSection.findUnique({
+      where: { id: currentId },
+      select: {
+        id: true,
+        name: true,
+        parentId: true,
+        headNodeId: true,
+        displayLeadNodeId: true,
+        oics: {
+          select: { nodeId: true, sortOrder: true },
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        },
+      },
+    })) as SectionWalkRow | null;
+    if (!current) break;
+
+    const oics = current.oics
+      .map((row) => personFromNodeId(row.nodeId, opts))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+    const lead =
+      personFromNodeId(current.displayLeadNodeId, opts) ??
+      personFromNodeId(current.headNodeId, opts);
+
+    const seats = buildTeamApprovalSeatsBeforeParents(
+      { oics, lead },
+      opts.requestorAgentId,
+    );
+    for (const seat of seats) {
+      if (!seat.agentId) continue;
+      sectionHeads.push({
+        orgChartLayer: seat.orgChartLayer,
+        agentId: seat.agentId,
+        agentName: seat.agentName,
+        mergedSourceUserId: seat.mergedSourceUserId,
+        alternateAgents: [],
+      });
+      if (!departmentHeadAgentId && lead?.agentId === seat.agentId) {
+        departmentHeadAgentId = seat.agentId;
+        departmentHeadName = seat.agentName;
+        confirmerSectionName = current.name?.trim() || null;
       }
     }
+    // Confirmer defaults to the first Lead/head encountered even when skipped as requestor.
+    if (!departmentHeadAgentId && lead?.agentId && lead.agentId !== opts.requestorAgentId) {
+      departmentHeadAgentId = lead.agentId;
+      departmentHeadName = lead.agentName;
+      confirmerSectionName = current.name?.trim() || null;
+    } else if (!departmentHeadAgentId && lead?.agentId === opts.requestorAgentId) {
+      // Requestor is Lead — confirmer stays unset here; parent walk may fill it.
+    }
+
     if (!current.parentId) break;
-    current = await prisma.orgChartSection.findUnique({
-      where: { id: current.parentId },
-      select: { id: true, name: true, parentId: true, headNodeId: true },
-    });
+    currentId = current.parentId;
   }
 
   return {

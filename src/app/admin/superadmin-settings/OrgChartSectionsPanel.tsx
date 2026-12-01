@@ -43,7 +43,7 @@ export type OrgChartSectionRow = {
   companyTeamId: string | null;
   companyName: string | null;
   headNodeId: string | null;
-  /** Chart label only. Not the task-verification head. */
+  /** Team Lead badge; used as Lead seat in Work Plan recommendations. */
   displayLeadNodeId?: string | null;
   displayLeadName?: string | null;
   headName: string | null;
@@ -56,6 +56,9 @@ export type OrgChartSectionRow = {
   reportsToRole?: string | null;
   reportsToCompanyName?: string | null;
   roles: OrgChartSectionRoleRow[];
+  /** Officer-in-Charge node ids (1+). Approve before Lead on Work Plans. */
+  oicNodeIds?: string[];
+  oicNames?: string[];
   memberCount: number;
 };
 

@@ -75,6 +75,11 @@ function serializeSection(s: {
     companyName: string | null;
   } | null;
   roles?: Array<{ id: string; label: string; sortOrder: number }> | null;
+  oics?: Array<{
+    nodeId: string;
+    sortOrder: number;
+    node?: { id: string; personName: string } | null;
+  }> | null;
   _count: { memberships: number };
   createdAt: Date;
   updatedAt: Date;
@@ -83,6 +88,9 @@ function serializeSection(s: {
   const headPortalRole = headMergedId
     ? portalRoleByMergedId?.get(headMergedId) ?? null
     : null;
+  const oicRows = [...(s.oics ?? [])].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.nodeId.localeCompare(b.nodeId),
+  );
   return {
     id: s.id,
     name: s.name,
@@ -109,6 +117,10 @@ function serializeSection(s: {
       label: r.label,
       sortOrder: r.sortOrder,
     })),
+    oicNodeIds: oicRows.map((row) => row.nodeId),
+    oicNames: oicRows
+      .map((row) => row.node?.personName?.trim() || "")
+      .filter(Boolean),
     memberCount: s._count.memberships,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
@@ -153,6 +165,14 @@ const sectionInclude = {
   roles: {
     select: { id: true, label: true, sortOrder: true },
     orderBy: [{ sortOrder: "asc" as const }, { label: "asc" as const }],
+  },
+  oics: {
+    select: {
+      nodeId: true,
+      sortOrder: true,
+      node: { select: { id: true, personName: true } },
+    },
+    orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }],
   },
   _count: { select: { memberships: true } },
 };
@@ -301,6 +321,9 @@ async function clearHeadsForNodes(nodeIds: string[]) {
   await prismaPrimary.orgChartSection.updateMany({
     where: { displayLeadNodeId: { in: nodeIds } },
     data: { displayLeadNodeId: null },
+  });
+  await prismaPrimary.orgChartSectionOic.deleteMany({
+    where: { nodeId: { in: nodeIds } },
   });
 }
 
@@ -569,6 +592,9 @@ export async function PATCH(req: Request) {
         where: { id: sectionId!, displayLeadNodeId: { in: nodeIds } },
         data: { displayLeadNodeId: null },
       });
+      await prismaPrimary.orgChartSectionOic.deleteMany({
+        where: { sectionId: sectionId!, nodeId: { in: nodeIds } },
+      });
       await prismaPrimary.orgChartNodeSectionMembership.deleteMany({
         where: { nodeId: { in: nodeIds }, sectionId: sectionId! },
       });
@@ -615,7 +641,8 @@ export async function PATCH(req: Request) {
     return NextResponse.json(await serializeSectionWithHeadPortalRole(updated as any));
   }
 
-  // Display lead only. Does not write headNodeId, so task verification is unchanged.
+  // Team Lead badge. Also mirrors headNodeId so Work Plan recommendations and
+  // task verification stay aligned with the Lead shown on the chart.
   if (body.displayLeadNodeId !== undefined) {
     const resolved = await resolveHeadNodeId(id, body.displayLeadNodeId);
     if ("error" in resolved) {
@@ -623,7 +650,46 @@ export async function PATCH(req: Request) {
     }
     const updated = await prismaPrimary.orgChartSection.update({
       where: { id },
-      data: { displayLeadNodeId: resolved.headNodeId },
+      data: {
+        displayLeadNodeId: resolved.headNodeId,
+        headNodeId: resolved.headNodeId,
+      },
+      include: sectionIncludeArgs,
+    });
+    return NextResponse.json(await serializeSectionWithHeadPortalRole(updated as any));
+  }
+
+  // Replace OIC list for this team (0+ members of the section).
+  if (body.oicNodeIds !== undefined) {
+    if (!Array.isArray(body.oicNodeIds)) {
+      return NextResponse.json({ error: "oicNodeIds must be an array." }, { status: 400 });
+    }
+    const rawIds = body.oicNodeIds
+      .map((value) => String(value ?? "").trim())
+      .filter(Boolean);
+    const uniqueIds = [...new Set(rawIds)];
+    for (const nodeId of uniqueIds) {
+      const resolved = await resolveHeadNodeId(id, nodeId);
+      if ("error" in resolved) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+      }
+    }
+    await prismaPrimary.$transaction([
+      prismaPrimary.orgChartSectionOic.deleteMany({ where: { sectionId: id } }),
+      ...(uniqueIds.length
+        ? [
+            prismaPrimary.orgChartSectionOic.createMany({
+              data: uniqueIds.map((nodeId, index) => ({
+                sectionId: id,
+                nodeId,
+                sortOrder: index,
+              })),
+            }),
+          ]
+        : []),
+    ]);
+    const updated = await prismaPrimary.orgChartSection.findUnique({
+      where: { id },
       include: sectionIncludeArgs,
     });
     return NextResponse.json(await serializeSectionWithHeadPortalRole(updated as any));

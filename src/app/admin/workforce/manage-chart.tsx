@@ -733,7 +733,10 @@ export function ManageChart({
               const nameChanged = draft.name !== selected.name;
               const parentChanged = draft.parent !== encodeParent(selected);
               const leadChanged = (draft.leadId || null) !== (selected.displayLeadNodeId ?? null);
-              if (!nameChanged && !parentChanged && !leadChanged) return;
+              const prevOics = [...(selected.oicNodeIds ?? [])].sort().join(",");
+              const nextOics = [...draft.oicNodeIds].sort().join(",");
+              const oicsChanged = prevOics !== nextOics;
+              if (!nameChanged && !parentChanged && !leadChanged && !oicsChanged) return;
               await run(async () => {
                 if (nameChanged || parentChanged) {
                   const res = await fetch("/api/admin/org-chart-sections", {
@@ -756,7 +759,18 @@ export function ManageChart({
                       displayLeadNodeId: draft.leadId || null,
                     }),
                   });
-                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set the display lead."));
+                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set the team lead."));
+                }
+                if (oicsChanged) {
+                  const res = await fetch("/api/admin/org-chart-sections", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      id: selected.id,
+                      oicNodeIds: draft.oicNodeIds,
+                    }),
+                  });
+                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set OICs."));
                 }
                 await reload();
                 onMessage(`Saved “${draft.name}”.`);
@@ -1302,7 +1316,12 @@ function TeamEditor({
   roster: PersonnelRosterRow[];
   busy: boolean;
   childrenByParent: Map<string, OrgChartSectionRow[]>;
-  onSave: (draft: { name: string; parent: string; leadId: string }) => Promise<void>;
+  onSave: (draft: {
+    name: string;
+    parent: string;
+    leadId: string;
+    oicNodeIds: string[];
+  }) => Promise<void>;
   onArchive: () => Promise<void>;
   onRestore: () => void;
   onRemoveTeam: () => void;
@@ -1312,11 +1331,18 @@ function TeamEditor({
   const [name, setName] = useState(team.name);
   const [parent, setParent] = useState(encodeParent(team));
   const [leadId, setLeadId] = useState(team.displayLeadNodeId ?? "");
+  const [oicNodeIds, setOicNodeIds] = useState<string[]>(() =>
+    [...(team.oicNodeIds ?? [])].filter(Boolean),
+  );
   const [memberQuery, setMemberQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => {
     if (leadId && !members.some((member) => member.id === leadId)) setLeadId("");
   }, [members, leadId]);
+  useEffect(() => {
+    const memberIdSet = new Set(members.map((member) => member.id));
+    setOicNodeIds((prev) => prev.filter((id) => memberIdSet.has(id)));
+  }, [members]);
   const memberIds = new Set(members.map((member) => member.mergedSourceUserId));
   const childCount = (childrenByParent.get(team.id) ?? []).length;
   const companyId = team.companyTeamId ?? "";
@@ -1364,7 +1390,7 @@ function TeamEditor({
           event.preventDefault();
           const trimmed = name.trim();
           if (!trimmed) return;
-          void onSave({ name: trimmed, parent, leadId });
+          void onSave({ name: trimmed, parent, leadId, oicNodeIds });
         }}
       >
         <Field label="Name">
@@ -1384,7 +1410,10 @@ function TeamEditor({
           extra={extraParent}
           disabled={busy}
         />
-        <Field label="Lead" hint="Display only. This does not decide who can approve requests or work plans.">
+        <Field
+          label="Lead"
+          hint="Work Plan approvals use this Lead seat. OICs approve before Lead unless the requestor is an OIC."
+        >
           <select value={leadId} onChange={(event) => setLeadId(event.target.value)} className={fieldClass}>
             <option value="">None</option>
             {members.map((member) => (
@@ -1393,6 +1422,19 @@ function TeamEditor({
               </option>
             ))}
           </select>
+        </Field>
+        <Field
+          label="OICs"
+          hint="One or more Officers-in-Charge. Toggle members below, then Save."
+        >
+          <p className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200">
+            {oicNodeIds.length === 0
+              ? "None selected"
+              : members
+                  .filter((member) => oicNodeIds.includes(member.id))
+                  .map((member) => member.personName)
+                  .join(", ")}
+          </p>
         </Field>
         <div className="flex items-end">
           <Button type="submit" className="rounded-lg" disabled={busy || !name.trim()}>
@@ -1514,14 +1556,22 @@ function TeamEditor({
           <p className="mt-3 text-xs text-zinc-500">No members yet.</p>
         ) : (
           <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800">
-            {members.map((member) => (
+            {members.map((member) => {
+              const isLead = leadId === member.id;
+              const isOic = oicNodeIds.includes(member.id);
+              return (
               <li key={member.id} className="flex items-center gap-2 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {member.personName}
-                    {team.displayLeadNodeId === member.id ? (
+                    {isLead ? (
                       <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                         Lead
+                      </span>
+                    ) : null}
+                    {isOic ? (
+                      <span className="ml-2 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                        OIC
                       </span>
                     ) : null}
                   </span>
@@ -1529,6 +1579,21 @@ function TeamEditor({
                     {[member.personRole, member.companyName].filter(Boolean).join(" · ")}
                   </span>
                 </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={isOic ? `Remove OIC from ${member.personName}` : `Make ${member.personName} OIC`}
+                  onClick={() =>
+                    setOicNodeIds((prev) =>
+                      prev.includes(member.id)
+                        ? prev.filter((id) => id !== member.id)
+                        : [...prev, member.id],
+                    )
+                  }
+                  className="inline-flex h-8 items-center rounded-lg border border-sky-300 px-2 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-40 dark:border-sky-800 dark:text-sky-200 dark:hover:bg-sky-950/40"
+                >
+                  {isOic ? "Unmark OIC" : "Mark OIC"}
+                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -1540,7 +1605,8 @@ function TeamEditor({
                   Remove
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>
