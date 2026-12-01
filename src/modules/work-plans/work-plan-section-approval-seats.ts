@@ -1,10 +1,12 @@
 /**
- * Per-team Work Plan approval seats: OICs (not the requestor) then Lead.
- * If the requestor is an OIC, their OIC seat is skipped so Lead comes first.
+ * Work Plan approval seats from org-chart team structure:
+ *   OICs → Lead → reports-to person → terminal (HR Head, or Rocelyn for Audit Team)
+ *
+ * If the requestor is an OIC, that OIC seat is skipped so Lead comes first.
  */
 
 export type SectionApprovalPerson = {
-  nodeId: string;
+  nodeId: string | null;
   agentId: string | null;
   agentName: string | null;
   mergedSourceUserId: string;
@@ -16,6 +18,17 @@ export type SectionApprovalTeamInput = {
   oics: SectionApprovalPerson[];
   /** Lead badge person, else department head. */
   lead: SectionApprovalPerson | null;
+};
+
+export type WorkPlanOrgSequenceInput = {
+  /** Deepest team first, then parent teams (nested org). */
+  teamChain: SectionApprovalTeamInput[];
+  /** Team `reportsToUserId` person (may have no org-chart node). */
+  reportsTo: SectionApprovalPerson | null;
+  /**
+   * Last seat: HUMAN RESOURCE Lead for most teams; Rocelyn Cortez for Audit Team.
+   */
+  terminal: SectionApprovalPerson | null;
 };
 
 /**
@@ -43,4 +56,43 @@ export function buildTeamApprovalSeatsBeforeParents(
   for (const oic of team.oics) push(oic);
   push(team.lead);
   return out;
+}
+
+/**
+ * Full Work Plan sequence: OICs/Leads up the team tree → reports-to → terminal.
+ */
+export function buildWorkPlanOrgSequenceSeats(
+  input: WorkPlanOrgSequenceInput,
+  requestorAgentId: string,
+): SectionApprovalPerson[] {
+  const requestor = requestorAgentId.trim();
+  const out: SectionApprovalPerson[] = [];
+  const seen = new Set<string>();
+
+  function push(person: SectionApprovalPerson | null | undefined) {
+    if (!person) return;
+    const agentId = person.agentId?.trim() || null;
+    if (agentId && agentId === requestor) return;
+    const key = agentId || `m:${person.mergedSourceUserId.trim()}`;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(person);
+  }
+
+  for (const team of input.teamChain) {
+    for (const seat of buildTeamApprovalSeatsBeforeParents(team, requestor)) {
+      push(seat);
+    }
+  }
+  push(input.reportsTo);
+  push(input.terminal);
+  return out;
+}
+
+export function isAuditTeamName(name: string | null | undefined): boolean {
+  return /^audit\s*team$/i.test((name ?? "").trim());
+}
+
+export function isHumanResourceTeamName(name: string | null | undefined): boolean {
+  return /^human\s*resources?$/i.test((name ?? "").trim());
 }

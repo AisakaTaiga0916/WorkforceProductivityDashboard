@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { buildTeamApprovalSeatsBeforeParents } from "./work-plan-section-approval-seats";
+import {
+  buildTeamApprovalSeatsBeforeParents,
+  buildWorkPlanOrgSequenceSeats,
+  isAuditTeamName,
+  isHumanResourceTeamName,
+} from "./work-plan-section-approval-seats";
 
 const person = (
   id: string,
   agentId: string,
-  opts?: { layer?: number; merged?: string },
+  opts?: { layer?: number; merged?: string; nodeId?: string | null },
 ) => ({
-  nodeId: id,
+  nodeId: opts?.nodeId === undefined ? id : opts.nodeId,
   agentId,
   agentName: id,
   mergedSourceUserId: opts?.merged ?? `m-${id}`,
@@ -56,5 +61,70 @@ describe("buildTeamApprovalSeatsBeforeParents", () => {
       "a-staff",
     );
     expect(seats.map((s) => s.agentId)).toEqual(["a-lead", "a-oic2"]);
+  });
+});
+
+describe("buildWorkPlanOrgSequenceSeats", () => {
+  it("sequences Lead → reports-to → HR Head for a normal team", () => {
+    const seats = buildWorkPlanOrgSequenceSeats(
+      {
+        teamChain: [{ oics: [], lead: person("magbanua", "a-lead") }],
+        reportsTo: person("engelbert", "a-reports", { nodeId: null, merged: "1687" }),
+        terminal: person("manilyn", "a-hr"),
+      },
+      "a-laurence",
+    );
+    expect(seats.map((s) => s.agentId)).toEqual(["a-lead", "a-reports", "a-hr"]);
+  });
+
+  it("uses Rocelyn as terminal for Audit Team style chains", () => {
+    const seats = buildWorkPlanOrgSequenceSeats(
+      {
+        teamChain: [
+          {
+            oics: [person("ailyn", "a-oic")],
+            lead: person("juan", "a-lead"),
+          },
+        ],
+        reportsTo: person("manuel", "a-reports"),
+        terminal: person("rocelyn", "a-rocelyn"),
+      },
+      "a-auditor",
+    );
+    expect(seats.map((s) => s.agentId)).toEqual([
+      "a-oic",
+      "a-lead",
+      "a-reports",
+      "a-rocelyn",
+    ]);
+  });
+
+  it("walks nested teams before reports-to and terminal", () => {
+    const seats = buildWorkPlanOrgSequenceSeats(
+      {
+        teamChain: [
+          { oics: [person("area-oic", "a-area")], lead: null },
+          { oics: [person("main-oic", "a-main")], lead: null },
+        ],
+        reportsTo: person("engelbert", "a-reports"),
+        terminal: person("hr", "a-hr"),
+      },
+      "a-staff",
+    );
+    expect(seats.map((s) => s.agentId)).toEqual([
+      "a-area",
+      "a-main",
+      "a-reports",
+      "a-hr",
+    ]);
+  });
+});
+
+describe("team name helpers", () => {
+  it("detects Audit Team and Human Resource names", () => {
+    expect(isAuditTeamName("AUDIT TEAM")).toBe(true);
+    expect(isAuditTeamName("Audit Committee")).toBe(false);
+    expect(isHumanResourceTeamName("HUMAN RESOURCE")).toBe(true);
+    expect(isHumanResourceTeamName("Human Resources")).toBe(true);
   });
 });

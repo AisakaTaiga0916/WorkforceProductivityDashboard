@@ -39,11 +39,17 @@ import {
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
   type WorkPlanRequestorDefaults,
 } from "@/modules/work-plans/work-plan";
-import { buildTeamApprovalSeatsBeforeParents } from "@/modules/work-plans/work-plan-section-approval-seats";
+import {
+  buildWorkPlanOrgSequenceSeats,
+  isAuditTeamName,
+  isHumanResourceTeamName,
+  type SectionApprovalPerson,
+} from "@/modules/work-plans/work-plan-section-approval-seats";
 import type { TravelOrderRecommendedConfirmer } from "@/modules/work-plans/travel-order-org-chart-path";
 
 const AUDIT_COMMITTEE_SECTION_RE = /^audit\s*committee$/i;
 const INTERNAL_AUDIT_SECTION_RE = /^internal\s*audit$/i;
+const ROCELYN_NAME_RE = /rocelyn/i;
 
 /**
  * When Audit Committee head is in the chain, ensure Internal Audit head
@@ -217,43 +223,61 @@ type SectionWalkRow = {
   parentId: string | null;
   headNodeId: string | null;
   displayLeadNodeId: string | null;
+  reportsToUserId: string | null;
   oics: Array<{ nodeId: string; sortOrder: number }>;
 };
 
-function personFromNodeId(
-  nodeId: string | null | undefined,
-  opts: {
-    requestorAgentId: string;
-    agentByMergedId: Map<string, { agentId: string; name: string }>;
-    layerByNodeId: Map<string, number>;
-    nodeById: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
-  },
-): {
-  nodeId: string;
-  agentId: string | null;
-  agentName: string | null;
-  mergedSourceUserId: string;
-  orgChartLayer: number;
-} | null {
-  const id = nodeId?.trim();
-  if (!id) return null;
-  const node = opts.nodeById.get(id);
-  const merged = node?.mergedSourceUserId?.trim() || "";
+type PersonResolveOpts = {
+  agentByMergedId: Map<string, { agentId: string; name: string }>;
+  layerByNodeId: Map<string, number>;
+  nodeById: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
+  nodeByMergedId: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
+};
+
+function personFromMergedId(
+  mergedSourceUserId: string | null | undefined,
+  opts: PersonResolveOpts,
+): SectionApprovalPerson | null {
+  const merged = String(mergedSourceUserId ?? "").trim();
   if (!merged) return null;
   const staff = opts.agentByMergedId.get(merged);
+  const node = opts.nodeByMergedId.get(merged);
   return {
-    nodeId: id,
+    nodeId: node?.id ?? null,
     agentId: staff?.agentId ?? null,
     agentName: staff?.name?.trim() || node?.personName?.trim() || null,
     mergedSourceUserId: merged,
     orgChartLayer:
-      opts.layerByNodeId.get(id) ?? WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
+      (node?.id ? opts.layerByNodeId.get(node.id) : undefined) ??
+      WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
+  };
+}
+
+function personFromNodeId(
+  nodeId: string | null | undefined,
+  opts: PersonResolveOpts,
+): SectionApprovalPerson | null {
+  const id = nodeId?.trim();
+  if (!id) return null;
+  const node = opts.nodeById.get(id);
+  return personFromMergedId(node?.mergedSourceUserId, opts);
+}
+
+function toAncestor(seat: SectionApprovalPerson): TravelOrderOrgChartAncestor | null {
+  if (!seat.agentId) return null;
+  return {
+    orgChartLayer: seat.orgChartLayer,
+    agentId: seat.agentId,
+    agentName: seat.agentName,
+    mergedSourceUserId: seat.mergedSourceUserId,
+    alternateAgents: [],
   };
 }
 
 /**
- * Walk section parents from the requestor's deepest membership. For each team:
- * OICs (skip requestor) then Lead (`displayLeadNodeId` else `headNodeId`).
+ * Org-chart sequence for Work Plans:
+ * OICs → Lead (deepest team, then parents) → reports-to → HR Head
+ * (Audit Team: last seat is Rocelyn Cortez instead of HR Head).
  */
 async function resolveSectionHeadAncestors(opts: {
   requestorAgentId: string;
@@ -261,6 +285,7 @@ async function resolveSectionHeadAncestors(opts: {
   agentByMergedId: Map<string, { agentId: string; name: string }>;
   layerByNodeId: Map<string, number>;
   nodeById: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
+  nodeByMergedId: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
 }): Promise<{
   sectionHeads: TravelOrderOrgChartAncestor[];
   departmentHeadAgentId: string | null;
@@ -287,9 +312,20 @@ async function resolveSectionHeadAncestors(opts: {
   const section = context?.selected ?? null;
   const major = context?.main ?? section;
 
-  const sectionHeads: TravelOrderOrgChartAncestor[] = [];
-  let departmentHeadAgentId: string | null = null;
-  let departmentHeadName: string | null = null;
+  const resolveOpts: PersonResolveOpts = {
+    agentByMergedId: opts.agentByMergedId,
+    layerByNodeId: opts.layerByNodeId,
+    nodeById: opts.nodeById,
+    nodeByMergedId: opts.nodeByMergedId,
+  };
+
+  const teamChain: Array<{
+    oics: SectionApprovalPerson[];
+    lead: SectionApprovalPerson | null;
+  }> = [];
+  let reportsToMergedId: string | null = null;
+  let deepestIsAudit = false;
+  let deepestLead: SectionApprovalPerson | null = null;
   let confirmerSectionName: string | null = null;
   let currentId = section?.id ?? null;
   const visiting = new Set<string>();
@@ -304,6 +340,7 @@ async function resolveSectionHeadAncestors(opts: {
         parentId: true,
         headNodeId: true,
         displayLeadNodeId: true,
+        reportsToUserId: true,
         oics: {
           select: { nodeId: true, sortOrder: true },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -312,43 +349,81 @@ async function resolveSectionHeadAncestors(opts: {
     })) as SectionWalkRow | null;
     if (!current) break;
 
-    const oics = current.oics
-      .map((row) => personFromNodeId(row.nodeId, opts))
-      .filter((p): p is NonNullable<typeof p> => Boolean(p));
-    const lead =
-      personFromNodeId(current.displayLeadNodeId, opts) ??
-      personFromNodeId(current.headNodeId, opts);
-
-    const seats = buildTeamApprovalSeatsBeforeParents(
-      { oics, lead },
-      opts.requestorAgentId,
-    );
-    for (const seat of seats) {
-      if (!seat.agentId) continue;
-      sectionHeads.push({
-        orgChartLayer: seat.orgChartLayer,
-        agentId: seat.agentId,
-        agentName: seat.agentName,
-        mergedSourceUserId: seat.mergedSourceUserId,
-        alternateAgents: [],
-      });
-      if (!departmentHeadAgentId && lead?.agentId === seat.agentId) {
-        departmentHeadAgentId = seat.agentId;
-        departmentHeadName = seat.agentName;
-        confirmerSectionName = current.name?.trim() || null;
-      }
+    if (current.id === section?.id) {
+      deepestIsAudit = isAuditTeamName(current.name);
     }
-    // Confirmer defaults to the first Lead/head encountered even when skipped as requestor.
-    if (!departmentHeadAgentId && lead?.agentId && lead.agentId !== opts.requestorAgentId) {
-      departmentHeadAgentId = lead.agentId;
-      departmentHeadName = lead.agentName;
+
+    const oics = current.oics
+      .map((row) => personFromNodeId(row.nodeId, resolveOpts))
+      .filter((p): p is SectionApprovalPerson => Boolean(p));
+    const lead =
+      personFromNodeId(current.displayLeadNodeId, resolveOpts) ??
+      personFromNodeId(current.headNodeId, resolveOpts);
+    teamChain.push({ oics, lead });
+
+    if (!deepestLead && lead) {
+      deepestLead = lead;
       confirmerSectionName = current.name?.trim() || null;
-    } else if (!departmentHeadAgentId && lead?.agentId === opts.requestorAgentId) {
-      // Requestor is Lead — confirmer stays unset here; parent walk may fill it.
+    }
+    if (!reportsToMergedId && current.reportsToUserId?.trim()) {
+      reportsToMergedId = current.reportsToUserId.trim();
     }
 
     if (!current.parentId) break;
     currentId = current.parentId;
+  }
+
+  let terminal: SectionApprovalPerson | null = null;
+  if (deepestIsAudit) {
+    const rocelynStaff = [...opts.agentByMergedId.entries()].find(([, row]) =>
+      ROCELYN_NAME_RE.test(row.name),
+    );
+    terminal = rocelynStaff
+      ? personFromMergedId(rocelynStaff[0], resolveOpts)
+      : null;
+  } else {
+    const hrSection = await prisma.orgChartSection.findFirst({
+      where: {
+        OR: [
+          { name: { equals: "HUMAN RESOURCE", mode: "insensitive" } },
+          { name: { equals: "HUMAN RESOURCES", mode: "insensitive" } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        displayLeadNodeId: true,
+        headNodeId: true,
+      },
+    });
+    if (hrSection && isHumanResourceTeamName(hrSection.name)) {
+      terminal =
+        personFromNodeId(hrSection.displayLeadNodeId, resolveOpts) ??
+        personFromNodeId(hrSection.headNodeId, resolveOpts);
+    }
+  }
+
+  const sequenced = buildWorkPlanOrgSequenceSeats(
+    {
+      teamChain,
+      reportsTo: personFromMergedId(reportsToMergedId, resolveOpts),
+      terminal,
+    },
+    opts.requestorAgentId,
+  );
+
+  const sectionHeads = sequenced
+    .map(toAncestor)
+    .filter((a): a is TravelOrderOrgChartAncestor => Boolean(a));
+
+  let departmentHeadAgentId: string | null = null;
+  let departmentHeadName: string | null = null;
+  if (deepestLead?.agentId && deepestLead.agentId !== opts.requestorAgentId) {
+    departmentHeadAgentId = deepestLead.agentId;
+    departmentHeadName = deepestLead.agentName;
+  } else if (sectionHeads[0]) {
+    departmentHeadAgentId = sectionHeads[0].agentId;
+    departmentHeadName = sectionHeads[0].agentName;
   }
 
   return {
@@ -464,12 +539,20 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   const agentByMergedId = new Map(
     staff
       .filter((s) => s.mergedSourceUserId)
-      .map((s) => [s.mergedSourceUserId, { agentId: s.agentId, name: s.name }] as const),
+      .map(
+        (s) =>
+          [
+            String(s.mergedSourceUserId).trim(),
+            { agentId: s.agentId, name: s.name },
+          ] as const,
+      ),
   );
 
   const parentByNodeId = orgChartReportingParentByNodeId(orgNodes, sections);
   const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
-  const nodeByMergedId = new Map(orgNodes.map((n) => [n.mergedSourceUserId, n]));
+  const nodeByMergedId = new Map(
+    orgNodes.map((n) => [String(n.mergedSourceUserId).trim(), n] as const),
+  );
   const nodeById = new Map(orgNodes.map((n) => [n.id, n]));
 
   const sectionHeadResult = await resolveSectionHeadAncestors({
@@ -478,6 +561,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     agentByMergedId,
     layerByNodeId,
     nodeById,
+    nodeByMergedId,
   });
 
   const defaults = await resolveWorkPlanRequestorDefaults(
@@ -525,24 +609,22 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     }
   }
 
-  // Prefer team OIC/Lead seats ahead of people-chart parents. Do NOT drop section
-  // seats by people-chart layer: many Leads are roots (layer 1) on the people
-  // graph even though they must approve Work Plans for their team. People
-  // ancestors already exclude Layer 1 during the walk above.
-  const mergedAncestors = mergeTravelOrderApprovalAncestors({
-    sectionHeads: sectionHeadResult.sectionHeads,
-    peopleAncestors,
-  });
-
-  // Audit Committee: Internal Audit head (Ailyn) then Audit Committee head (Juan Miguel).
-  const orderedAncestors = ensureInternalAuditBeforeAuditCommittee({
-    ancestors: mergedAncestors,
-    requestorAgentId: agentId,
-    sections,
-    nodeById,
-    agentByMergedId,
-    layerByNodeId,
-  });
+  // Org sequence (Lead → reports-to → HR / Rocelyn) is authoritative when present.
+  // People-chart ancestors are fallback only when the requestor has no team seats.
+  const orderedAncestors =
+    sectionHeadResult.sectionHeads.length > 0
+      ? sectionHeadResult.sectionHeads
+      : ensureInternalAuditBeforeAuditCommittee({
+          ancestors: mergeTravelOrderApprovalAncestors({
+            sectionHeads: [],
+            peopleAncestors,
+          }),
+          requestorAgentId: agentId,
+          sections,
+          nodeById,
+          agentByMergedId,
+          layerByNodeId,
+        });
 
   const seats =
     sectionHeadResult.sectionHeads.length > 0

@@ -71,10 +71,9 @@ Until the chart simplification lands, treat these as contracts:
    membership; `org_chart_nodes.section_id` is a primary-team mirror.
 3. `OrgChartSection.headNodeId` still decides task completion verification.
    Manage Chart Lead (`displayLeadNodeId`) also writes `headNodeId` so Lead and
-   verification stay aligned. Work Plan recommendations use Lead
-   (`displayLeadNodeId`, else `headNodeId`) and insert team OICs
-   (`org_chart_section_oics`) before that Lead; if the requestor is an OIC,
-   their OIC seat is skipped so Lead comes first.
+   verification stay aligned. Work Plan recommendations follow org-chart order:
+   team OICs → Lead → team `reportsToUserId` → HUMAN RESOURCE Lead. Audit Team
+   ends with Rocelyn Cortez instead of HR. Requestor OIC/Lead seats are skipped.
 4. Either/or links were removed from the UI and API; the
    `org_chart_either_or_links` table and `parent_either_or_link_id` column are
    unused and can be dropped in a later migration.
