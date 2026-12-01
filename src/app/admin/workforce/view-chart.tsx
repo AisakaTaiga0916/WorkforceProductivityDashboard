@@ -210,7 +210,7 @@ export function ViewChart({
               Org Chart · Full view
             </p>
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {companyOptions[0]?.name ?? "Company"}
+              Group org chart
             </p>
           </div>
         ) : null}
