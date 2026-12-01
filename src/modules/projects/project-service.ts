@@ -2,6 +2,10 @@ import { Prisma } from "@prisma/client/primary";
 import { prisma } from "@/modules/platform/db/prisma";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
+import {
+  resolveViewerOrgChartSectionScope,
+  roleUsesCompanyDepartmentTaskAssignScope,
+} from "@/modules/platform/scope/org-chart-section-scope";
 import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
 import {
   isProjectStatusValue,
@@ -31,6 +35,11 @@ export type ProjectViewer = {
   isGlobal: boolean;
   operatorAgentId: string | null;
   companyIds: string[];
+  /**
+   * Org-chart membership tree (focused team). When set for Admin/Personnel,
+   * list/detail visibility keys off these agents instead of company alone.
+   */
+  sectionAgentIds: string[];
 };
 
 export async function resolveProjectViewer(session: {
@@ -38,34 +47,70 @@ export async function resolveProjectViewer(session: {
 }): Promise<ProjectViewer> {
   const role = session.user.role;
   const isGlobal = role === "SuperAdmin" || role === "HighAdmin";
-  const [ops, companyIds] = await Promise.all([
+  const [ops, companyIds, sectionScope] = await Promise.all([
     resolveOpsPermissions(session),
     isGlobal ? Promise.resolve([] as string[]) : resolveStaffCompanyIds(session.user.email),
+    !isGlobal && roleUsesCompanyDepartmentTaskAssignScope(role)
+      ? resolveViewerOrgChartSectionScope(session.user.email)
+      : Promise.resolve({ sectionIds: [] as string[], agentIds: [] as string[] }),
   ]);
   return {
     role,
     isGlobal,
     operatorAgentId: ops.operator?.id ?? null,
     companyIds,
+    sectionAgentIds: sectionScope.agentIds,
   };
 }
 
-/** Company membership, project lead, or phase/item assignment. Globals see everything. */
+function personalProjectWhere(agentId: string): Prisma.ProjectWhereInput[] {
+  return [
+    { leadAgentId: agentId },
+    { phases: { some: { assignedAgentId: agentId } } },
+    { phases: { some: { items: { some: { assignedAgentId: agentId } } } } },
+    {
+      phases: {
+        some: { items: { some: { assignees: { some: { agentId } } } } },
+      },
+    },
+  ];
+}
+
+/** Org-chart membership agents, project lead, or phase/item assignment. Globals see everything. */
 export function projectWhereForViewer(viewer: ProjectViewer): Prisma.ProjectWhereInput {
   if (viewer.isGlobal) return {};
   const ors: Prisma.ProjectWhereInput[] = [];
-  if (viewer.companyIds.length > 0) {
-    ors.push({ scopedCompanyTeamId: { in: viewer.companyIds } });
-  }
-  if (viewer.operatorAgentId) {
-    ors.push({ leadAgentId: viewer.operatorAgentId });
-    ors.push({ phases: { some: { assignedAgentId: viewer.operatorAgentId } } });
-    ors.push({ phases: { some: { items: { some: { assignedAgentId: viewer.operatorAgentId } } } } });
+
+  // Admin / Personnel with org-chart membership: team tree agents (not company-wide).
+  if (viewer.sectionAgentIds.length > 0) {
+    ors.push({ leadAgentId: { in: viewer.sectionAgentIds } });
+    ors.push({
+      phases: { some: { assignedAgentId: { in: viewer.sectionAgentIds } } },
+    });
     ors.push({
       phases: {
-        some: { items: { some: { assignees: { some: { agentId: viewer.operatorAgentId } } } } },
+        some: {
+          items: { some: { assignedAgentId: { in: viewer.sectionAgentIds } } },
+        },
       },
     });
+    ors.push({
+      phases: {
+        some: {
+          items: {
+            some: {
+              assignees: { some: { agentId: { in: viewer.sectionAgentIds } } },
+            },
+          },
+        },
+      },
+    });
+  } else if (viewer.companyIds.length > 0) {
+    ors.push({ scopedCompanyTeamId: { in: viewer.companyIds } });
+  }
+
+  if (viewer.operatorAgentId) {
+    ors.push(...personalProjectWhere(viewer.operatorAgentId));
   }
   return ors.length > 0 ? { OR: ors } : { id: "__none__" };
 }

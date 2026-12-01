@@ -260,6 +260,28 @@ describe("work plan validation", () => {
     });
     assert.match(validateWorkPlanDraft(taggedNoVehicle) ?? "", /vehicle/i);
 
+    const taggedNoPlate = emptyWorkPlanDraft({
+      workPlan: emptyWorkPlanMeta({
+        ...completeMeta(),
+        driverPresent: true,
+        personnel: [
+          {
+            name: "Jane Doe",
+            positionDepartment: "IT / Ops",
+            responsibilityRole: "Lead",
+            isDriver: true,
+            vehicle: "Service vehicle",
+          },
+        ],
+      }),
+      approvalLevels: [
+        { level: 1, agentId: "mgr1", optional: false },
+        { level: 2, agentId: "mgr2", optional: false },
+      ],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.match(validateWorkPlanDraft(taggedNoPlate) ?? "", /plate/i);
+
     const tagged = emptyWorkPlanDraft({
       workPlan: emptyWorkPlanMeta({
         ...completeMeta(),
@@ -270,7 +292,8 @@ describe("work plan validation", () => {
             positionDepartment: "IT / Ops",
             responsibilityRole: "Lead",
             isDriver: true,
-            vehicle: "COMPANY_VAN",
+            vehicle: "Service vehicle",
+            plateNumber: "ABC-1234",
           },
         ],
       }),

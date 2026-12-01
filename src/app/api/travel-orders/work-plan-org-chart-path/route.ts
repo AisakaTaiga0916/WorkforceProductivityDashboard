@@ -48,7 +48,15 @@ export async function GET(req: Request) {
 
     // Defaults only (entity / print) — resolver does not scope the graph by this id.
     const companyTeamId = await resolveAgentDesignatedCompanyId(agentId);
-    const path = await resolveWorkPlanOrgChartApprovalPath(agentId, { companyTeamId });
+    const includesTravelRaw = searchParams.get("includesTravel")?.trim().toLowerCase() ?? "";
+    const includesTravel =
+      includesTravelRaw === "1" ||
+      includesTravelRaw === "true" ||
+      includesTravelRaw === "yes";
+    const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
+      companyTeamId,
+      includesTravel,
+    });
     return NextResponse.json(path);
   } catch (error) {
     console.error("[work-plan-org-chart-path]", error);

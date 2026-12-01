@@ -121,8 +121,10 @@ export type WorkPlanPersonnelRow = {
   responsibilityRole: string;
   /** Tagged as a driver when Driver Present is on. */
   isDriver: boolean;
-  /** Vehicle used by this driver (preset value, e.g. COMPANY_VAN). */
+  /** Free-text vehicle description when this person is the driver. */
   vehicle?: string;
+  /** Plate number for the driver's vehicle. */
+  plateNumber?: string;
 };
 
 export type WorkPlanBudgetLine = {
@@ -152,6 +154,7 @@ export type WorkPlanTravelLocation = {
 export type WorkPlanTravelBlock = {
   locations: WorkPlanTravelLocation[];
   vehicle: string;
+  plateNumber: string;
   driverPresent: boolean;
   driverAgentId: string;
   driverLicenseNo: string;
@@ -341,6 +344,7 @@ export function emptyWorkPlanTravelBlock(
   return {
     locations,
     vehicle: partial?.vehicle ?? "",
+    plateNumber: partial?.plateNumber ?? "",
     driverPresent: partial?.driverPresent === true,
     driverAgentId: partial?.driverAgentId ?? "",
     driverLicenseNo: partial?.driverLicenseNo ?? "",
@@ -360,6 +364,7 @@ export function emptyPersonnelRow(
     responsibilityRole: partial?.responsibilityRole ?? "",
     isDriver,
     vehicle: isDriver ? (partial?.vehicle ?? "").trim() : "",
+    plateNumber: isDriver ? (partial?.plateNumber ?? "").trim() : "",
   };
 }
 
@@ -804,8 +809,12 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
   if (m.driverPresent) {
     const drivers = namedPersonnel.filter((p) => p.isDriver);
     for (const driver of drivers) {
+      const who = driver.name.trim() || "personnel";
       if (!(driver.vehicle ?? "").trim()) {
-        return `Select a vehicle for driver ${driver.name.trim() || "personnel"}.`;
+        return `Enter a vehicle for driver ${who}.`;
+      }
+      if (!(driver.plateNumber ?? "").trim()) {
+        return `Enter a plate number for driver ${who}.`;
       }
     }
   }
@@ -875,6 +884,7 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
         ...p,
         isDriver: driverPresent && p.isDriver === true,
         vehicle: driverPresent && p.isDriver === true ? p.vehicle : "",
+        plateNumber: driverPresent && p.isDriver === true ? p.plateNumber : "",
       }),
     )
     .filter((p) => p.name.trim() || p.positionDepartment.trim() || p.responsibilityRole.trim());
@@ -906,6 +916,10 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
           vehicle:
             (primaryDriver?.vehicle ?? "").trim() ||
             (meta.travel?.vehicle ?? "").trim() ||
+            "",
+          plateNumber:
+            (primaryDriver?.plateNumber ?? "").trim() ||
+            (meta.travel?.plateNumber ?? "").trim() ||
             "",
         })
       : null;

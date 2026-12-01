@@ -221,6 +221,7 @@ export function WorkPlanOrderCard({
                 <th className="py-1 pr-2">Responsibility / Role</th>
                 {meta.driverPresent ? <th className="py-1">Driver</th> : null}
                 {meta.driverPresent ? <th className="py-1">Vehicle</th> : null}
+                {meta.driverPresent ? <th className="py-1">Plate #</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -237,6 +238,13 @@ export function WorkPlanOrderCard({
                     <td className="py-1.5">
                       {row.isDriver
                         ? travelOrderVehicleLabel(row.vehicle || meta.travel?.vehicle)
+                        : "—"}
+                    </td>
+                  ) : null}
+                  {meta.driverPresent ? (
+                    <td className="py-1.5">
+                      {row.isDriver
+                        ? (row.plateNumber || meta.travel?.plateNumber || "").trim() || "—"
                         : "—"}
                     </td>
                   ) : null}
@@ -326,6 +334,14 @@ export function WorkPlanOrderCard({
             <Field
               label="Vehicle"
               value={order.vehicle || meta.travel?.vehicle || "—"}
+            />
+            <Field
+              label="Plate #"
+              value={
+                meta.travel?.plateNumber?.trim() ||
+                meta.personnel.find((p) => p.isDriver)?.plateNumber?.trim() ||
+                "—"
+              }
             />
             {meta.travel?.driverPresent || order.driverPresent ? (
               <Field

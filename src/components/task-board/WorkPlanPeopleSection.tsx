@@ -14,8 +14,6 @@ import {
   type WorkPlanPersonnelMode,
   type WorkPlanPersonnelRow,
 } from "@/modules/work-plans/work-plan";
-import { TRAVEL_ORDER_VEHICLE_OPTIONS } from "@/modules/work-plans/travel-order";
-
 type AgentOpt = {
   id: string;
   name: string;
@@ -341,25 +339,6 @@ export function WorkPlanPeopleSection({
           <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
             <input
               type="checkbox"
-              checked={meta.includesTravel === true}
-              disabled={disabled}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                onChange({
-                  ...meta,
-                  includesTravel: checked,
-                  travel: checked
-                    ? meta.travel ??
-                      emptyWorkPlanTravelBlock({ driverPresent: meta.driverPresent })
-                    : null,
-                });
-              }}
-            />
-            Trip ticket
-          </label>
-          <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
-            <input
-              type="checkbox"
               checked={meta.driverPresent}
               disabled={disabled}
               onChange={(e) => {
@@ -370,9 +349,10 @@ export function WorkPlanPeopleSection({
                   personnel: checked
                     ? meta.personnel
                     : meta.personnel.map((p) => ({ ...p, isDriver: false })),
-                  travel:
-                    meta.includesTravel && meta.travel
-                      ? { ...meta.travel, driverPresent: checked }
+                  travel: meta.travel
+                    ? { ...meta.travel, driverPresent: checked }
+                    : meta.includesTravel
+                      ? emptyWorkPlanTravelBlock({ driverPresent: checked })
                       : meta.travel,
                 });
               }}
@@ -525,6 +505,7 @@ export function WorkPlanPeopleSection({
                                     ...p,
                                     isDriver: checked,
                                     vehicle: checked ? p.vehicle ?? "" : "",
+                                    plateNumber: checked ? p.plateNumber ?? "" : "",
                                   }
                                 : p,
                             ),
@@ -535,37 +516,70 @@ export function WorkPlanPeopleSection({
                     </label>
                   ) : null}
                   {meta.driverPresent && row.isDriver ? (
-                    <label className="flex w-44 flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
-                      Vehicle
-                      <select
-                        value={(row.vehicle ?? "").trim()}
-                        disabled={disabled}
-                        onChange={(e) => {
-                          const vehicle = e.target.value;
-                          patchPersonnel(
-                            meta.personnel.map((p, i) =>
-                              i === index ? { ...p, vehicle } : p,
-                            ),
-                            {
-                              travel: emptyWorkPlanTravelBlock({
-                                ...(meta.travel ?? undefined),
-                                driverPresent: true,
-                                driverAgentId: row.agentId?.trim() || meta.travel?.driverAgentId || "",
-                                vehicle,
-                              }),
-                            },
-                          );
-                        }}
-                        className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-xs font-normal text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                      >
-                        <option value="">Select vehicle…</option>
-                        {TRAVEL_ORDER_VEHICLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className="flex w-44 flex-col gap-2">
+                      <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                        Vehicle
+                        <Input
+                          value={row.vehicle ?? ""}
+                          disabled={disabled}
+                          placeholder="e.g. Service vehicle"
+                          onChange={(e) => {
+                            const vehicle = e.target.value;
+                            patchPersonnel(
+                              meta.personnel.map((p, i) =>
+                                i === index ? { ...p, vehicle } : p,
+                              ),
+                              {
+                                travel: emptyWorkPlanTravelBlock({
+                                  ...(meta.travel ?? undefined),
+                                  driverPresent: true,
+                                  driverAgentId:
+                                    row.agentId?.trim() ||
+                                    meta.travel?.driverAgentId ||
+                                    "",
+                                  vehicle,
+                                  plateNumber:
+                                    row.plateNumber ??
+                                    meta.travel?.plateNumber ??
+                                    "",
+                                }),
+                              },
+                            );
+                          }}
+                          className="h-8 px-2 text-xs"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                        Plate #
+                        <Input
+                          value={row.plateNumber ?? ""}
+                          disabled={disabled}
+                          placeholder="e.g. ABC-1234"
+                          onChange={(e) => {
+                            const plateNumber = e.target.value;
+                            patchPersonnel(
+                              meta.personnel.map((p, i) =>
+                                i === index ? { ...p, plateNumber } : p,
+                              ),
+                              {
+                                travel: emptyWorkPlanTravelBlock({
+                                  ...(meta.travel ?? undefined),
+                                  driverPresent: true,
+                                  driverAgentId:
+                                    row.agentId?.trim() ||
+                                    meta.travel?.driverAgentId ||
+                                    "",
+                                  vehicle:
+                                    row.vehicle ?? meta.travel?.vehicle ?? "",
+                                  plateNumber,
+                                }),
+                              },
+                            );
+                          }}
+                          className="h-8 px-2 text-xs"
+                        />
+                      </label>
+                    </div>
                   ) : null}
                   {mode === "me_and_others" && !lockedRequestor ? (
                     <button
