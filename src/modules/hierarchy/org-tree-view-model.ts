@@ -181,14 +181,15 @@ export function buildOrgTreeViewModel(input: {
     };
   }
 
-  const hasMembership = (mergedId: string, companyId: string) =>
-    (rosterById.get(mergedId)?.membershipCompanyIds ?? []).includes(companyId);
+  // Company on a person-parent row is designation/storage only. Do not require
+  // user_companies membership in that company — both people just need to exist
+  // on the roster so the group chart can render the leader chain.
   const personParentOf = new Map<string, string | null>();
   for (const link of input.personParents ?? []) {
     if (!companyIds.has(link.companyId)) continue;
-    if (!hasMembership(link.mergedSourceUserId, link.companyId)) continue;
+    if (!rosterById.has(link.mergedSourceUserId)) continue;
     const parentId = link.parentMergedSourceUserId?.trim() || null;
-    if (parentId && !hasMembership(parentId, link.companyId)) continue;
+    if (parentId && !rosterById.has(parentId)) continue;
     personParentOf.set(link.mergedSourceUserId, parentId);
   }
   const personIds = new Set([

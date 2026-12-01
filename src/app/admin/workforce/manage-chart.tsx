@@ -72,26 +72,36 @@ function resolvePersonHomeCompanyId(
   preferredCompanyId?: string | null,
 ): string {
   const optionIds = new Set(companyOptions.map((company) => company.id));
+  // Keep an existing link on its designation company.
   if (existingLinkCompanyId && optionIds.has(existingLinkCompanyId)) {
     return existingLinkCompanyId;
   }
+  // Shell company lens is the designation when registering on that chart.
   const preferred = (preferredCompanyId ?? "").trim();
-  if (preferred && optionIds.has(preferred)) {
-    if (
-      !person ||
-      (person.membershipCompanyIds ?? []).includes(preferred) ||
-      personInCompany(person, preferred)
-    ) {
-      return preferred;
-    }
-  }
+  if (preferred && optionIds.has(preferred)) return preferred;
   if (!person) return companyOptions[0]?.id ?? "";
-  const membership = (person.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
+  const memberships = person.membershipCompanyIds ?? [];
+  const membership = memberships.find((id) => optionIds.has(id));
   if (membership) return membership;
   if (person.teamId && optionIds.has(person.teamId)) return person.teamId;
   const fromIds = person.companyIds.find((id) => optionIds.has(id));
   if (fromIds) return fromIds;
   return companyOptions[0]?.id ?? "";
+}
+
+/** Prefer the company designation of the person they report to (same chart). */
+function resolveParentChainCompanyId(
+  parentMergedSourceUserId: string | null,
+  links: OrgChartPersonParentRow[],
+  companyOptions: CompanyOption[],
+): string | null {
+  if (!parentMergedSourceUserId) return null;
+  const optionIds = new Set(companyOptions.map((company) => company.id));
+  const asChild = links.find((link) => link.mergedSourceUserId === parentMergedSourceUserId);
+  if (asChild && optionIds.has(asChild.companyId)) return asChild.companyId;
+  const asParent = links.find((link) => link.parentMergedSourceUserId === parentMergedSourceUserId);
+  if (asParent && optionIds.has(asParent.companyId)) return asParent.companyId;
+  return null;
 }
 
 /** Parent picker value: "" (none), "team:<id>", or "person:<mergedSourceUserId>". */
@@ -268,10 +278,15 @@ export function ManageChart({
     await run(async () => {
       const person = roster.find((row) => row.mergedSourceUserId === child);
       const existing = personParents.find((link) => link.mergedSourceUserId === child);
+      const parentChainCompanyId = resolveParentChainCompanyId(
+        parent,
+        personParents,
+        companyOptions,
+      );
       const companyId = resolvePersonHomeCompanyId(
         person,
         companyOptions,
-        existing?.companyId,
+        existing?.companyId ?? parentChainCompanyId,
         currentCompanyId,
       );
       if (!companyId) {

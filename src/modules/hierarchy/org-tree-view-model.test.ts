@@ -174,13 +174,21 @@ describe("person → person leader chain", () => {
     expect(model.unassigned.map((p) => p.name)).not.toEqual(expect.arrayContaining(["Cleo", "Omar", "Grace"]));
   });
 
-  it("ignores links to people without a membership in the company, or from another company", () => {
+  it("ignores links tagged for a company outside the chart lens", () => {
     const model = chain([
-      { companyId: COMPANY, mergedSourceUserId: "ceo", parentMergedSourceUserId: "ho" },
       { companyId: "co-b", mergedSourceUserId: "gm", parentMergedSourceUserId: "ho" },
     ]);
+    // Base chain still places Cleo at the top; the co-b-tagged link is ignored.
     expect(model.roots[0]!.name).toBe("Cleo");
     expect(model.roots.some((root) => root.name === "Hal")).toBe(false);
+  });
+
+  it("keeps a leader-chain link when the designation company is not a membership", () => {
+    const model = chain([
+      { companyId: COMPANY, mergedSourceUserId: "ceo", parentMergedSourceUserId: "ho" },
+    ]);
+    expect(model.roots[0]!).toMatchObject({ kind: "person", name: "Hal" });
+    expect(model.roots[0]!.children[0]!).toMatchObject({ kind: "person", name: "Cleo" });
   });
 
   it("finds a team through a person higher up the chain", () => {
