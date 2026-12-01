@@ -56,6 +56,7 @@ import {
   handleSetJobOrderExecutionAssignee,
   handleSetJobOrderWorkers,
 } from "@/modules/requests/job-order-execution-service";
+import { handleRejectRequestApproval } from "@/modules/requests/request-approval-reject";
 
 /** NextResponse.json cannot serialize BigInt (e.g. Team.hrisCompanyId). */
 function jsonSafe<T>(value: T): T {
@@ -709,6 +710,19 @@ export async function PATCH(
       });
       if (res instanceof NextResponse) return res;
       return NextResponse.json(res.ticket);
+    }
+
+    if (action === "reject_request_approval") {
+      const res = await handleRejectRequestApproval({
+        ticketId: id,
+        ticket,
+        session,
+        body,
+        operatorAgentId: operator?.id ?? null,
+        isAdminOrAgent,
+      });
+      if (res instanceof NextResponse) return res;
+      return NextResponse.json(res.ticket ? await ticketJsonWithAssigneeColor(res.ticket) : {});
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

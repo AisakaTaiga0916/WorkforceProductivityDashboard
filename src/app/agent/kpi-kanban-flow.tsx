@@ -4899,10 +4899,10 @@ export function AgentKpiKanbanFlow({
                     busy={busyId === activeTask.id}
                     compact
                     approveLabel="Verify"
-                    returnLabel="Reject"
-                    requireCommentOnReturn
+                    rejectLabel="Reject"
+                    requireRemarksOnReject
                     onApprove={() => void submitCompletionVerification(activeTask.id, "approve")}
-                    onReturn={(comment) =>
+                    onReject={(comment) =>
                       void submitCompletionVerification(activeTask.id, "reject", comment)
                     }
                   />
@@ -5842,8 +5842,8 @@ export function AgentKpiKanbanFlow({
                                   busy={busyId === r.id}
                                   compact
                                   approveLabel="Verify"
-                                  returnLabel="Reject"
-                                  requireCommentOnReturn
+                                  rejectLabel="Reject"
+                                  requireRemarksOnReject
                                   onApprove={() =>
                                     void submitCompletionVerification(
                                       r.id,
@@ -5852,7 +5852,7 @@ export function AgentKpiKanbanFlow({
                                       sub.id,
                                     )
                                   }
-                                  onReturn={(comment) =>
+                                  onReject={(comment) =>
                                     void submitCompletionVerification(
                                       r.id,
                                       "reject",
@@ -5877,10 +5877,10 @@ export function AgentKpiKanbanFlow({
                         busy={busyId === r.id}
                         compact
                         approveLabel="Verify"
-                        returnLabel="Reject"
-                        requireCommentOnReturn
+                        rejectLabel="Reject"
+                        requireRemarksOnReject
                         onApprove={() => void submitCompletionVerification(r.id, "approve")}
-                        onReturn={(comment) =>
+                        onReject={(comment) =>
                           void submitCompletionVerification(r.id, "reject", comment)
                         }
                       />

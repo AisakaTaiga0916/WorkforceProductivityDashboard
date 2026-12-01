@@ -214,6 +214,11 @@ export type WorkPlanMeta = {
   /** When true, optional travel fields are part of this Work Plan. */
   includesTravel: boolean;
   travel: WorkPlanTravelBlock | null;
+  /**
+   * Trip Ticket mode: drops the final (most senior / Layer 2) approver from the
+   * Management Approval chain. Confirmer is unchanged.
+   */
+  tripTicket: boolean;
 };
 
 /** Create-time draft for Work Plan (UI + offline). */
@@ -579,6 +584,7 @@ export function emptyWorkPlanMeta(partial?: Partial<WorkPlanMeta>): WorkPlanMeta
         : partial?.travel
           ? emptyWorkPlanTravelBlock(partial.travel)
           : null,
+    tripTicket: partial?.tripTicket === true,
   };
 }
 
@@ -688,11 +694,54 @@ export function deriveWorkPlanOrderRequest(meta: WorkPlanMeta): string {
   return (activity || purpose || "Travel Order for Management Approval").slice(0, 500);
 }
 
+export type WorkPlanApprovalSeatOptions = {
+  /** Drop the final (most senior) seat when Trip Ticket is on. */
+  tripTicket?: boolean;
+};
+
+/**
+ * Trip Ticket removes the last recommended seat (Layer 2 / final approver).
+ * Keeps at least one seat when the chain would otherwise be empty.
+ */
+export function workPlanApprovalSeatsForTripTicket(
+  seats: readonly TravelOrderOrgChartPathSeat[],
+  tripTicket: boolean,
+): TravelOrderOrgChartPathSeat[] {
+  if (!tripTicket || seats.length <= 1) return [...seats];
+  return seats.slice(0, -1).map((seat, index) => ({
+    ...seat,
+    sequenceLevel: index + 1,
+  }));
+}
+
+/** Drop the last approval level when Trip Ticket is on (keeps ≥1 level). */
+export function truncateApprovalLevelsForTripTicket(
+  levels: readonly TravelOrderApprovalLevelDraft[],
+): TravelOrderApprovalLevelDraft[] {
+  if (levels.length <= 1) {
+    return levels.map((lvl, index) => ({
+      ...lvl,
+      level: index + 1,
+      optional: false,
+    }));
+  }
+  return levels.slice(0, -1).map((lvl, index) => ({
+    ...lvl,
+    level: index + 1,
+    optional: false,
+  }));
+}
+
 export function buildWorkPlanApprovalLevelsFromSeats(
   seats: readonly TravelOrderOrgChartPathSeat[],
+  options?: WorkPlanApprovalSeatOptions,
 ): TravelOrderApprovalLevelDraft[] {
+  const effective = workPlanApprovalSeatsForTripTicket(
+    seats,
+    options?.tripTicket === true,
+  );
   // Work Plans never use optional middle seats — every recommended seat is required.
-  return buildApprovalLevelsFromOrgChartPath(seats).map((lvl) => ({
+  return buildApprovalLevelsFromOrgChartPath(effective).map((lvl) => ({
     ...lvl,
     optional: false,
   }));
@@ -701,10 +750,15 @@ export function buildWorkPlanApprovalLevelsFromSeats(
 /** Build store-ready levels with Layer labels from recommended seats. */
 export function buildWorkPlanApprovalLevelsForStore(
   seats: readonly TravelOrderOrgChartPathSeat[],
+  options?: WorkPlanApprovalSeatOptions,
 ): Array<
   TravelOrderApprovalLevelDraft & { label?: string; roleCode?: string | null }
 > {
-  return seats.map((seat) => ({
+  const effective = workPlanApprovalSeatsForTripTicket(
+    seats,
+    options?.tripTicket === true,
+  );
+  return effective.map((seat) => ({
     level: seat.sequenceLevel,
     agentId: seat.agentId?.trim() || "",
     optional: false,
@@ -922,5 +976,6 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
     venueLocation: joinWorkPlanVenues(venues),
     includesTravel,
     travel,
+    tripTicket: meta.tripTicket === true,
   });
 }

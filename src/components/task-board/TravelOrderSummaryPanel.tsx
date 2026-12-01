@@ -18,6 +18,7 @@ import {
 } from "@/components/task-board/TravelOrderGatePassFields";
 import { WorkPlanOrderCard } from "@/components/task-board/WorkPlanOrderCard";
 import { TravelOrderLocationVisitList } from "@/components/task-board/TravelOrderLocationVisitList";
+import { ApprovalDecisionControls } from "@/components/ui/approval-stepper";
 import { cn } from "@/lib/cn";
 import { isWorkPlanOrder, workPlanUsesGatePass } from "@/modules/work-plans/work-plan";
 import {
@@ -207,11 +208,6 @@ export function TravelOrderSummaryPanel({
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [declineDraft, setDeclineDraft] = useState<{
-    orderId: string;
-    asConfirmer: boolean;
-    reason: string;
-  } | null>(null);
   const [mapLoc, setMapLoc] = useState<{
     label: string;
     kind: "start" | "end";
@@ -614,7 +610,6 @@ export function TravelOrderSummaryPanel({
         throw new Error(body.error ?? "Could not decline the travel order.");
       }
       replaceOrder(body.travelOrder);
-      setDeclineDraft(null);
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : "Could not decline the travel order.");
     } finally {
@@ -1095,7 +1090,7 @@ export function TravelOrderSummaryPanel({
       <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-4 text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
         {source === "visible"
           ? personnelGuard
-            ? "No approved (running) travel orders to process for Gate Pass right now."
+            ? "No pending or approved work plans / travel orders for the Gate Pass kiosk right now."
             : "No travel orders are visible to your account yet."
           : "No travel orders on this task yet."}
       </p>
@@ -1104,16 +1099,20 @@ export function TravelOrderSummaryPanel({
 
   const focusId = focusTravelOrderId?.trim() || null;
   const visibleOrders = (focusId ? orders.filter((o) => o.id === focusId) : orders).filter(
-    (o) =>
-      !personnelGuard ||
-      (isTravelOrderRunning(o.status) &&
-        (!isWorkPlanOrder(o) || workPlanUsesGatePass(o))),
+    (o) => {
+      if (!personnelGuard) return true;
+      const pendingOrRunning =
+        o.status === TRAVEL_ORDER_STATUS.SUBMITTED || isTravelOrderRunning(o.status);
+      if (!pendingOrRunning) return false;
+      // Work Plans without travel/Gate Pass stay off the guard kiosk.
+      return !isWorkPlanOrder(o) || workPlanUsesGatePass(o);
+    },
   );
   if (visibleOrders.length === 0) {
     return (
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
         {personnelGuard
-          ? "No approved (running) travel orders to process for Gate Pass right now."
+          ? "No pending or approved work plans / travel orders for the Gate Pass kiosk right now."
           : "This travel order is no longer available."}
       </p>
     );
@@ -1126,7 +1125,7 @@ export function TravelOrderSummaryPanel({
         {gatePassOnly ? (
           <p className="rounded-lg border border-zinc-200 bg-white/70 px-2.5 py-2 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-zinc-300">
             {personnelGuard
-              ? "Gate Pass kiosk: details and approvals are view-only. Record Guard on Duty and Start / End on the Gate Pass page."
+              ? "Gate Pass kiosk: pending approvals are view-only. Gate Pass Start / End unlocks after the work plan is fully approved."
               : "View-only mode: details and approvals cannot be changed here. Gate Pass is visible only to Personnel-Guard while the trip is running."}
           </p>
         ) : null}
@@ -1156,14 +1155,19 @@ export function TravelOrderSummaryPanel({
             const usesGatePass = workPlanUsesGatePass(order);
             const showGatePassPage = usesGatePass && (!running || personnelGuard);
             const allowGatePassActualCapture =
-              personnelGuard && approved && !rejected && !cancelled;
+              personnelGuard && running && !rejected && !cancelled;
             const isAssignedTraveler = isTravelOrderTraveler(operatorAgentId, order);
             const showLocationsTab = true;
             const gatePassPage: TravelOrderFormPage = showLocationsTab ? 4 : 3;
             const approvalsPage: TravelOrderFormPage = showLocationsTab ? 3 : 2;
             const locationsPage: TravelOrderFormPage = 2;
+            // Pending: open Approvals (view-only). Fully approved: open Gate Pass.
             const defaultPage: TravelOrderFormPage =
-              personnelGuard && showGatePassPage ? gatePassPage : 1;
+              personnelGuard && running && showGatePassPage
+                ? gatePassPage
+                : personnelGuard
+                  ? approvalsPage
+                  : 1;
             const rawFormPage = orderPages[order.id] ?? defaultPage;
             const formPage: TravelOrderFormPage =
               !showGatePassPage && rawFormPage === gatePassPage ? 1 : rawFormPage;
@@ -1300,19 +1304,21 @@ export function TravelOrderSummaryPanel({
            * Before approval, everyone who can open the order still sees Gate Pass setup.
            */
           const showGatePassPage = !running || personnelGuard;
-          /** Only Personnel-Guard captures Gate Pass Start/End / Guard on Duty. */
+          /** Only Personnel-Guard captures Gate Pass Start/End / Guard on Duty (APPROVED). */
           const allowGatePassActualCapture =
             personnelGuard &&
-            approved &&
+            running &&
             !rejected &&
             !cancelled;
 
           const defaultPage: TravelOrderFormPage =
-            personnelGuard && showGatePassPage
+            personnelGuard && running && showGatePassPage
               ? 3
-              : canApproveThis || canConfirmThis
+              : personnelGuard
                 ? 2
-                : 1;
+                : canApproveThis || canConfirmThis
+                  ? 2
+                  : 1;
           const rawFormPage = orderPages[order.id] ?? defaultPage;
           const formPage: TravelOrderFormPage =
             !showGatePassPage && rawFormPage === 3 ? 1 : rawFormPage;
@@ -1785,90 +1791,19 @@ export function TravelOrderSummaryPanel({
                               {canApproveThis &&
                               actionableLevel &&
                               actionableLevel.level === lvl.level ? (
-                                <div className="mt-2 space-y-2">
-                                  <div className="flex flex-col gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        busyKey === `approve-${order.id}` ||
-                                        busyKey === `reject-${order.id}` ||
-                                        declineDraft?.orderId === order.id
-                                      }
-                                      onClick={() => void approveOrder(order)}
-                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                    >
-                                      {busyKey === `approve-${order.id}` ? (
-                                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                      ) : null}
-                                      Approve
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        busyKey === `approve-${order.id}` ||
-                                        busyKey === `reject-${order.id}`
-                                      }
-                                      onClick={() =>
-                                        setDeclineDraft({
-                                          orderId: order.id,
-                                          asConfirmer: false,
-                                          reason: "",
-                                        })
-                                      }
-                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-200"
-                                    >
-                                      Do not approve
-                                    </button>
-                                  </div>
-                                  {declineDraft?.orderId === order.id &&
-                                  !declineDraft.asConfirmer ? (
-                                    <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/5 p-2.5">
-                                      <label className="block space-y-1">
-                                        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-rose-800 dark:text-rose-300">
-                                          Why are you declining?
-                                        </span>
-                                        <textarea
-                                          value={declineDraft.reason}
-                                          onChange={(e) =>
-                                            setDeclineDraft((prev) =>
-                                              prev ? { ...prev, reason: e.target.value } : prev,
-                                            )
-                                          }
-                                          rows={3}
-                                          maxLength={2000}
-                                          placeholder="Explain why this travel order is not approved…"
-                                          className="w-full rounded-lg border border-rose-400/40 bg-white px-2.5 py-2 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-rose-500 dark:border-rose-500/30 dark:bg-zinc-950 dark:text-zinc-100"
-                                        />
-                                      </label>
-                                      <div className="flex flex-wrap gap-2">
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            busyKey === `reject-${order.id}` ||
-                                            !declineDraft.reason.trim()
-                                          }
-                                          onClick={() =>
-                                            void rejectOrder(order, false, declineDraft.reason)
-                                          }
-                                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                          {busyKey === `reject-${order.id}` ? (
-                                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                          ) : null}
-                                          Submit decline
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={busyKey === `reject-${order.id}`}
-                                          onClick={() => setDeclineDraft(null)}
-                                          className="inline-flex items-center rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ) : null}
-                                </div>
+                                <ApprovalDecisionControls
+                                  className="mt-2"
+                                  compact
+                                  busy={
+                                    busyKey === `approve-${order.id}` ||
+                                    busyKey === `reject-${order.id}`
+                                  }
+                                  approveLabel="Approve"
+                                  rejectLabel="Reject"
+                                  remarksPlaceholder="Optional for approve — required if you reject"
+                                  onApprove={() => void approveOrder(order)}
+                                  onReject={(remarks) => void rejectOrder(order, false, remarks)}
+                                />
                               ) : null}
                               </div>
                             </div>
@@ -1907,90 +1842,19 @@ export function TravelOrderSummaryPanel({
                                 {agent.name}
                               </p>
                               {showApproveUnderName ? (
-                                <div className="mt-2 space-y-2">
-                                  <div className="flex flex-col gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        busyKey === `approve-${order.id}` ||
-                                        busyKey === `reject-${order.id}` ||
-                                        declineDraft?.orderId === order.id
-                                      }
-                                      onClick={() => void approveOrder(order)}
-                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                    >
-                                      {busyKey === `approve-${order.id}` ? (
-                                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                      ) : null}
-                                      Approve
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        busyKey === `approve-${order.id}` ||
-                                        busyKey === `reject-${order.id}`
-                                      }
-                                      onClick={() =>
-                                        setDeclineDraft({
-                                          orderId: order.id,
-                                          asConfirmer: false,
-                                          reason: "",
-                                        })
-                                      }
-                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-200"
-                                    >
-                                      Do not approve
-                                    </button>
-                                  </div>
-                                  {declineDraft?.orderId === order.id &&
-                                  !declineDraft.asConfirmer ? (
-                                    <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/5 p-2.5">
-                                      <label className="block space-y-1">
-                                        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-rose-800 dark:text-rose-300">
-                                          Why are you declining?
-                                        </span>
-                                        <textarea
-                                          value={declineDraft.reason}
-                                          onChange={(e) =>
-                                            setDeclineDraft((prev) =>
-                                              prev ? { ...prev, reason: e.target.value } : prev,
-                                            )
-                                          }
-                                          rows={3}
-                                          maxLength={2000}
-                                          placeholder="Explain why this travel order is not approved…"
-                                          className="w-full rounded-lg border border-rose-400/40 bg-white px-2.5 py-2 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-rose-500 dark:border-rose-500/30 dark:bg-zinc-950 dark:text-zinc-100"
-                                        />
-                                      </label>
-                                      <div className="flex flex-wrap gap-2">
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            busyKey === `reject-${order.id}` ||
-                                            !declineDraft.reason.trim()
-                                          }
-                                          onClick={() =>
-                                            void rejectOrder(order, false, declineDraft.reason)
-                                          }
-                                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                          {busyKey === `reject-${order.id}` ? (
-                                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                          ) : null}
-                                          Submit decline
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={busyKey === `reject-${order.id}`}
-                                          onClick={() => setDeclineDraft(null)}
-                                          className="inline-flex items-center rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ) : null}
-                                </div>
+                                <ApprovalDecisionControls
+                                  className="mt-2"
+                                  compact
+                                  busy={
+                                    busyKey === `approve-${order.id}` ||
+                                    busyKey === `reject-${order.id}`
+                                  }
+                                  approveLabel="Approve"
+                                  rejectLabel="Reject"
+                                  remarksPlaceholder="Optional for approve — required if you reject"
+                                  onApprove={() => void approveOrder(order)}
+                                  onReject={(remarks) => void rejectOrder(order, false, remarks)}
+                                />
                               ) : null}
                             </div>
                             );
@@ -2004,23 +1868,19 @@ export function TravelOrderSummaryPanel({
                               —
                             </p>
                             {canApproveThis ? (
-                              <div className="mt-2 flex flex-col gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    busyKey === `approve-${order.id}` ||
-                                    busyKey === `reject-${order.id}` ||
-                                    declineDraft?.orderId === order.id
-                                  }
-                                  onClick={() => void approveOrder(order)}
-                                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  {busyKey === `approve-${order.id}` ? (
-                                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                  ) : null}
-                                  Approve travel order
-                                </button>
-                              </div>
+                              <ApprovalDecisionControls
+                                className="mt-2"
+                                compact
+                                busy={
+                                  busyKey === `approve-${order.id}` ||
+                                  busyKey === `reject-${order.id}`
+                                }
+                                approveLabel="Approve"
+                                rejectLabel="Reject"
+                                remarksPlaceholder="Optional for approve — required if you reject"
+                                onApprove={() => void approveOrder(order)}
+                                onReject={(remarks) => void rejectOrder(order, false, remarks)}
+                              />
                             ) : null}
                           </div>
                         )}
@@ -2071,94 +1931,29 @@ export function TravelOrderSummaryPanel({
                         </p>
                       ) : canConfirmThis ? (
                         <div className="mt-2 space-y-2">
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              disabled={
-                                !confirmReady ||
-                                busyKey === `confirm-${order.id}` ||
-                                busyKey === `reject-${order.id}` ||
-                                declineDraft?.orderId === order.id
-                              }
-                              onClick={() => void confirmOrder(order)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-200"
-                            >
-                              {busyKey === `confirm-${order.id}` ? (
-                                <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                              ) : null}
-                              Confirm travel order
-                            </button>
-                            <button
-                              type="button"
-                              disabled={
-                                busyKey === `confirm-${order.id}` ||
-                                busyKey === `reject-${order.id}`
-                              }
-                              onClick={() =>
-                                setDeclineDraft({
-                                  orderId: order.id,
-                                  asConfirmer: true,
-                                  reason: "",
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-200"
-                            >
-                              Do not confirm
-                            </button>
-                          </div>
+                          <ApprovalDecisionControls
+                            compact
+                            busy={
+                              busyKey === `confirm-${order.id}` ||
+                              busyKey === `reject-${order.id}`
+                            }
+                            approveLabel="Confirm"
+                            rejectLabel="Reject"
+                            approveDisabled={!confirmReady}
+                            remarksPlaceholder="Optional for confirm — required if you reject"
+                            onApprove={() => void confirmOrder(order)}
+                            onReject={(remarks) => void rejectOrder(order, true, remarks)}
+                          />
                           {!confirmReady ? (
                             <p className="text-[11px] text-zinc-500">
-                              {hasGatePass
-                                ? "Confirm unlocks after Gate Pass Actual Arrival End is captured."
-                                : "Confirm unlocks after every location visit is completed."}
+                              {isWorkPlanOrder(order)
+                                ? hasGatePass || workPlanUsesGatePass(order)
+                                  ? "Confirm unlocks after Gate Pass End and every location visit are completed."
+                                  : "Confirm unlocks after every location visit is completed."
+                                : hasGatePass
+                                  ? "Confirm unlocks after Gate Pass Actual Arrival End is captured."
+                                  : "Confirm unlocks after every location visit is completed."}
                             </p>
-                          ) : null}
-                          {declineDraft?.orderId === order.id && declineDraft.asConfirmer ? (
-                            <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/5 p-2.5">
-                              <label className="block space-y-1">
-                                <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-rose-800 dark:text-rose-300">
-                                  Why are you declining confirmation?
-                                </span>
-                                <textarea
-                                  value={declineDraft.reason}
-                                  onChange={(e) =>
-                                    setDeclineDraft((prev) =>
-                                      prev ? { ...prev, reason: e.target.value } : prev,
-                                    )
-                                  }
-                                  rows={3}
-                                  maxLength={2000}
-                                  placeholder="Explain why confirmation is declined…"
-                                  className="w-full rounded-lg border border-rose-400/40 bg-white px-2.5 py-2 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-rose-500 dark:border-rose-500/30 dark:bg-zinc-950 dark:text-zinc-100"
-                                />
-                              </label>
-                              <div className="flex flex-wrap gap-2">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    busyKey === `reject-${order.id}` ||
-                                    !declineDraft.reason.trim()
-                                  }
-                                  onClick={() =>
-                                    void rejectOrder(order, true, declineDraft.reason)
-                                  }
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  {busyKey === `reject-${order.id}` ? (
-                                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                                  ) : null}
-                                  Submit decline
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `reject-${order.id}`}
-                                  onClick={() => setDeclineDraft(null)}
-                                  className="inline-flex items-center rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
                           ) : null}
                         </div>
                       ) : order.confirmationByAgentId && approved ? (

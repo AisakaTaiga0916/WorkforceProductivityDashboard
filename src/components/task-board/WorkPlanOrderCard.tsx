@@ -1,9 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/field";
 import {
   canApproveTravelOrderNow,
   canCancelTravelOrderNow,
@@ -16,7 +13,10 @@ import {
   type TravelOrderDto,
 } from "@/modules/work-plans/travel-order";
 import { travelOrderApprovalGridClass } from "@/components/task-board/TravelOrderPageNav";
-import { ApprovalStepper } from "@/components/ui/approval-stepper";
+import {
+  ApprovalDecisionControls,
+  ApprovalStepper,
+} from "@/components/ui/approval-stepper";
 import { travelOrderApprovalUiSteps } from "@/modules/work-plans/travel-order-ui";
 import { cn } from "@/lib/cn";
 import {
@@ -81,9 +81,6 @@ export function WorkPlanOrderCard({
   onDecline,
   onCancel,
 }: WorkPlanOrderCardProps) {
-  const [declining, setDeclining] = useState(false);
-  const [decliningAsConfirmer, setDecliningAsConfirmer] = useState(false);
-  const [declineReason, setDeclineReason] = useState("");
   if (!isWorkPlanOrder(order) || !order.workPlanMeta) return null;
   const meta: WorkPlanMeta = order.workPlanMeta;
   const showDetails = view !== "approvals";
@@ -135,6 +132,7 @@ export function WorkPlanOrderCard({
               Approvals {approvedCount} of {Math.max(levels.length, 1)}
             </span>
             {meta.includesTravel ? <span>Includes travel</span> : null}
+            {meta.tripTicket ? <span>Trip Ticket</span> : null}
           </p>
         </div>
         <WorkPlanPrintButton order={order} />
@@ -411,10 +409,27 @@ export function WorkPlanOrderCard({
             Fully approved.
           </p>
         ) : null}
+        {!gatePassOnly && !rejected && !cancelled && !confirmed && canApprove ? (
+          <ApprovalStepper
+            className="mt-1"
+            steps={travelOrderApprovalUiSteps({
+              levels,
+              actionableLevel: actionable?.level ?? null,
+            })}
+            canAct
+            busy={busy}
+            compact
+            approveLabel="Approve"
+            rejectLabel="Reject"
+            requireRemarksOnReject
+            onApprove={() => onApprove(order)}
+            onReject={(remarks) => onDecline(order, (remarks ?? "").trim(), false)}
+          />
+        ) : null}
       </Section>
 
       <Section title="To be Confirmed by">
-        <div className="rounded-lg border border-orange-400/30 bg-orange-500/[0.05] px-2.5 py-2 dark:border-orange-500/25">
+        <div className="space-y-2 rounded-lg border border-orange-400/30 bg-orange-500/[0.05] px-2.5 py-2 dark:border-orange-500/25">
           <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {order.confirmationByAgent?.name || order.confirmationByAgentId || "Unassigned"}
           </p>
@@ -433,116 +448,45 @@ export function WorkPlanOrderCard({
               {canConfirm
                 ? confirmReady
                   ? "Awaiting your confirmation"
-                  : "Waiting for every approver to sign"
+                  : "Waiting for Gate Pass End and every location visit to be completed"
                 : "Waiting for confirmation"}
             </p>
           ) : (
-            <p className="mt-0.5 text-xs text-zinc-500">After approvals</p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              After approvals, locations, and Gate Pass (when travel is included)
+            </p>
           )}
+          {!gatePassOnly && !rejected && !cancelled && !confirmed && canConfirm ? (
+            <ApprovalDecisionControls
+              compact
+              busy={busy}
+              approveLabel="Confirm"
+              rejectLabel="Reject"
+              approveDisabled={!confirmReady}
+              remarksPlaceholder="Optional for confirm — required if you reject"
+              onApprove={() => onConfirm(order)}
+              onReject={(remarks) => onDecline(order, remarks, true)}
+            />
+          ) : null}
+          {!gatePassOnly && canConfirm && !confirmReady && !rejected && !cancelled && !confirmed ? (
+            <p className="text-[11px] text-zinc-500">
+              Confirm unlocks after the trip is running, every location visit is completed, and Gate
+              Pass End is captured (when travel is included).
+            </p>
+          ) : null}
         </div>
       </Section>
 
-      {!gatePassOnly && !rejected && !cancelled && !confirmed ? (
-        <div className="space-y-2">
-          {declining ? (
-            <div className="space-y-2 rounded-lg border border-rose-400/40 bg-rose-500/5 p-2.5">
-              <Textarea
-                rows={3}
-                value={declineReason}
-                placeholder={
-                  decliningAsConfirmer
-                    ? "Reason for declining confirmation…"
-                    : "Reason for returning…"
-                }
-                onChange={(e) => setDeclineReason(e.target.value)}
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || !declineReason.trim()}
-                  onClick={() => onDecline(order, declineReason.trim(), decliningAsConfirmer)}
-                >
-                  Confirm return
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setDeclining(false);
-                    setDecliningAsConfirmer(false);
-                    setDeclineReason("");
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {canApprove ? (
-                <ApprovalStepper
-                  steps={travelOrderApprovalUiSteps({
-                    levels,
-                    actionableLevel: actionable?.level ?? null,
-                  })}
-                  canAct
-                  busy={busy}
-                  compact
-                  approveLabel="Approve"
-                  returnLabel="Return"
-                  requireCommentOnReturn
-                  onApprove={() => onApprove(order)}
-                  onReturn={(comment) => onDecline(order, (comment ?? "").trim(), false)}
-                />
-              ) : null}
-              {canConfirm || canCancel ? (
-                <div className="flex flex-wrap gap-2">
-                  {canConfirm ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || !confirmReady}
-                      onClick={() => onConfirm(order)}
-                    >
-                      {busyKey === `confirm-${order.id}` ? (
-                        <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                      ) : null}
-                      Confirm travel order
-                    </Button>
-                  ) : null}
-                  {canConfirm ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setDecliningAsConfirmer(true);
-                        setDeclining(true);
-                      }}
-                    >
-                      Do not confirm
-                    </Button>
-                  ) : null}
-                  {canCancel ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => onCancel(order)}
-                    >
-                      Cancel travel order
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
+      {!gatePassOnly && !rejected && !cancelled && !confirmed && canCancel ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onCancel(order)}
+        >
+          Cancel travel order
+        </Button>
       ) : null}
         </>
       ) : null}

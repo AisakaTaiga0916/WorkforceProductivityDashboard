@@ -22,6 +22,8 @@ import {
   formatWorkPlanImplementationPeriod,
   isWorkPlanImplementationSingleDay,
   isWorkPlanOrder,
+  truncateApprovalLevelsForTripTicket,
+  workPlanApprovalSeatsForTripTicket,
   workPlanUsesGatePass,
   normalizeWorkPlanMetaForStore,
   parseImplementationPeriodDates,
@@ -483,6 +485,64 @@ describe("work plan approval seats", () => {
     assert.equal(levels.length, 2);
   });
 
+  it("Trip Ticket drops the final (Layer 2) approver from recommended seats", () => {
+    const seats = buildTravelOrderRecommendedPathFromChain([
+      {
+        orgChartLayer: 3,
+        agentId: "mgr3",
+        agentName: "Manager Three",
+        mergedSourceUserId: "m3",
+      },
+      {
+        orgChartLayer: 2,
+        agentId: "mgr2",
+        agentName: "Manager Two",
+        mergedSourceUserId: "m2",
+      },
+    ]);
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsFromSeats(seats).map((l) => l.agentId),
+      ["mgr3", "mgr2"],
+    );
+    const tripSeats = workPlanApprovalSeatsForTripTicket(seats, true);
+    assert.deepEqual(
+      tripSeats.map((s) => s.agentId),
+      ["mgr3"],
+    );
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsFromSeats(seats, { tripTicket: true }).map(
+        (l) => l.agentId,
+      ),
+      ["mgr3"],
+    );
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsForStore(seats, { tripTicket: true }).map(
+        (l) => l.agentId,
+      ),
+      ["mgr3"],
+    );
+    assert.deepEqual(
+      truncateApprovalLevelsForTripTicket([
+        { level: 1, agentId: "mgr3", optional: false },
+        { level: 2, agentId: "mgr2", optional: false },
+      ]).map((l) => l.agentId),
+      ["mgr3"],
+    );
+    // Never empty the chain when only one seat exists.
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsFromSeats(seats.slice(0, 1), {
+        tripTicket: true,
+      }).map((l) => l.agentId),
+      ["mgr3"],
+    );
+    assert.equal(emptyWorkPlanMeta({ tripTicket: true }).tripTicket, true);
+    assert.equal(
+      normalizeWorkPlanMetaForStore(emptyWorkPlanMeta({ tripTicket: true }))
+        .tripTicket,
+      true,
+    );
+  });
+
   it("detects work plan orders by meta", () => {
     assert.equal(isWorkPlanOrder({ workPlanMeta: null }), false);
     assert.equal(
@@ -513,7 +573,37 @@ describe("work plan approval seats", () => {
     );
   });
 
-  it("is confirm-ready after approvals without location visits", () => {
+  it("requires locations + Gate Pass End before confirm when Work Plan includes travel", () => {
+    assert.equal(
+      isTravelOrderConfirmReady({
+        status: "APPROVED",
+        workPlanMeta: emptyWorkPlanMeta({ includesTravel: true }),
+        gatePassIncluded: true,
+        actualDepartureEndedAt: null,
+        locations: [
+          {
+            startedAt: "2026-12-01T01:00:00.000Z",
+            endedAt: "2026-12-01T02:00:00.000Z",
+          },
+        ],
+      }),
+      false,
+    );
+    assert.equal(
+      isTravelOrderConfirmReady({
+        status: "APPROVED",
+        workPlanMeta: emptyWorkPlanMeta({ includesTravel: true }),
+        gatePassIncluded: true,
+        actualDepartureEndedAt: "2026-12-01T03:00:00.000Z",
+        locations: [
+          {
+            startedAt: "2026-12-01T01:00:00.000Z",
+            endedAt: "2026-12-01T02:00:00.000Z",
+          },
+        ],
+      }),
+      true,
+    );
     assert.equal(
       isTravelOrderConfirmReady({
         status: "APPROVED",

@@ -885,16 +885,18 @@ export async function findTravelOrdersByCompanyTeamId(
  * - Requestor (creator) or listed traveler / driver
  * - Designated approver (flat or any hierarchical seat) or confirmer
  *
- * Personnel-Guard (`gatePassOnly`): site-wide kiosk list of running (APPROVED)
- * trips. Guards are often not travelers and may lack a merged company match, so
+ * Personnel-Guard (`gatePassOnly`): site-wide kiosk list of pending (SUBMITTED)
+ * and running (APPROVED) trips. Gate Pass capture stays APPROVED-only in the UI.
+ * Guards are often not travelers and may lack a merged company match, so
  * company/personal visibility is not applied.
  */
 export async function findTravelOrdersVisibleToAgent(input: {
   companyTeamId: string | null;
   agentId: string | null;
   /**
-   * When true (Personnel-Guard), list all APPROVED (running) travel orders for
-   * Gate Pass capture — not limited to gate_pass_included or company membership.
+   * When true (Personnel-Guard / Employee Guard), list SUBMITTED + APPROVED
+   * travel orders / work plans site-wide — not limited to gate_pass_included or
+   * company membership. Capture remains locked until APPROVED.
    */
   gatePassOnly?: boolean;
   /**
@@ -975,8 +977,8 @@ export async function findTravelOrdersVisibleToAgent(input: {
 
   let whereSql: Prisma.Sql;
   if (input.gatePassOnly) {
-    // Gate kiosk: every running trip is eligible for Gate Pass Start/End.
-    whereSql = Prisma.sql`t.status = ${TRAVEL_ORDER_STATUS.APPROVED}`;
+    // Gate kiosk: pending approvals + running trips (capture only when APPROVED).
+    whereSql = Prisma.sql`t.status IN (${TRAVEL_ORDER_STATUS.SUBMITTED}, ${TRAVEL_ORDER_STATUS.APPROVED})`;
   } else if (input.allVisible) {
     // Platform-wide view (SuperAdmin / elevated admin without company scope).
     whereSql = Prisma.sql`TRUE`;

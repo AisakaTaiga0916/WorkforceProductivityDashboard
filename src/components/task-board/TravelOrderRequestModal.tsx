@@ -39,7 +39,9 @@ import {
   formatWorkPlanAmount,
   isWorkPlanSectionComplete,
   sumWorkPlanBudgetLines,
+  truncateApprovalLevelsForTripTicket,
   validateWorkPlanDraft,
+  workPlanApprovalSeatsForTripTicket,
   workPlanVenueLabels,
   type WorkPlanDraft,
   type WorkPlanSectionId,
@@ -445,7 +447,9 @@ export function TravelOrderRequestModal({
             if (confirmerId) next = { ...next, confirmationByAgentId: confirmerId };
           }
           if (next.approvalLevels.some((l) => l.agentId.trim())) return next;
-          const levels = buildWorkPlanApprovalLevelsFromSeats(body.seats ?? []);
+          const levels = buildWorkPlanApprovalLevelsFromSeats(body.seats ?? [], {
+            tripTicket: next.workPlan.tripTicket === true,
+          });
           if (levels.length === 0) return next;
           return { ...next, approvalLevels: levels };
         });
@@ -565,7 +569,9 @@ export function TravelOrderRequestModal({
       if (current.approvalLevels.length === 0) {
         return {
           ...current,
-          approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats),
+          approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
+            tripTicket: current.workPlan.tripTicket === true,
+          }),
         };
       }
       const next = current.approvalLevels.map((level) =>
@@ -588,7 +594,9 @@ export function TravelOrderRequestModal({
     if (draft.approvalLevels.length === 0 && orgPath?.seats?.length) {
       draftToValidate = {
         ...draft,
-        approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats),
+        approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
+          tripTicket: draft.workPlan.tripTicket === true,
+        }),
       };
       setDraft(draftToValidate);
     } else if (draft.approvalLevels.length === 0) {
@@ -704,15 +712,43 @@ export function TravelOrderRequestModal({
 
   function applyOrgChartRecommendations() {
     if (!orgPath?.seats?.length && !orgPath?.recommendedConfirmation?.agentId) return;
-    const levels = orgPath.seats?.length
-      ? buildWorkPlanApprovalLevelsFromSeats(orgPath.seats)
-      : [];
-    const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
-    setDraft((prev) => ({
-      ...prev,
-      approvalLevels: levels.length > 0 ? levels : prev.approvalLevels,
-      confirmationByAgentId: confirmerId || prev.confirmationByAgentId,
-    }));
+    setDraft((prev) => {
+      const levels = orgPath.seats?.length
+        ? buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
+            tripTicket: prev.workPlan.tripTicket === true,
+          })
+        : [];
+      const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
+      return {
+        ...prev,
+        approvalLevels: levels.length > 0 ? levels : prev.approvalLevels,
+        confirmationByAgentId: confirmerId || prev.confirmationByAgentId,
+      };
+    });
+    setError(null);
+  }
+
+  function setTripTicket(enabled: boolean) {
+    setDraft((prev) => {
+      const nextWorkPlan = { ...prev.workPlan, tripTicket: enabled };
+      if (orgPath?.seats?.length) {
+        return {
+          ...prev,
+          workPlan: nextWorkPlan,
+          approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
+            tripTicket: enabled,
+          }),
+        };
+      }
+      if (enabled) {
+        return {
+          ...prev,
+          workPlan: nextWorkPlan,
+          approvalLevels: truncateApprovalLevelsForTripTicket(prev.approvalLevels),
+        };
+      }
+      return { ...prev, workPlan: nextWorkPlan };
+    });
     setError(null);
   }
 
@@ -850,8 +886,27 @@ export function TravelOrderRequestModal({
 
         {wizardStep.id === "approval" ? (
           <div className="space-y-3">
+            <label className="inline-flex w-full items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={draft.workPlan.tripTicket === true}
+                disabled={busy}
+                onChange={(e) => setTripTicket(e.target.checked)}
+              />
+              <span>
+                <span className="font-semibold">Trip Ticket</span>
+                <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                  Remove the final approver (most senior / Layer 2) from this work plan.
+                  Earlier managers and the confirmer stay required.
+                </span>
+              </span>
+            </label>
             <WorkPlanApprovalRecommendationGuide
-              seats={orgPath?.seats ?? []}
+              seats={workPlanApprovalSeatsForTripTicket(
+                orgPath?.seats ?? [],
+                draft.workPlan.tripTicket === true,
+              )}
               requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
               confirmation={
                 orgPath?.recommendedConfirmation?.agentId?.trim() ||
@@ -899,7 +954,10 @@ export function TravelOrderRequestModal({
               Approvals run in the order listed. Only the people saved on this work plan can
               approve — org chart changes later do not rewrite this list. After all approvers
               sign, the confirmer closes the work plan. Every seat is required; you can change
-              any suggested person.
+              any suggested person
+              {draft.workPlan.tripTicket
+                ? ". Trip Ticket is on, so the final Layer 2 approver is omitted."
+                : "."}
             </p>
           </div>
         ) : null}

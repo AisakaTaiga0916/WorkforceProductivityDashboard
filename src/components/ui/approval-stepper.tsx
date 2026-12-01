@@ -33,14 +33,40 @@ export type ApprovalStepperProps = {
   /** Compact layout for narrow panels: hides sublabels, smaller comment box. */
   compact?: boolean;
   approveLabel?: string;
+  rejectLabel?: string;
+  /** Extra disable for Approve only (Reject still available). */
+  approveDisabled?: boolean;
+  /** @deprecated Prefer `rejectLabel`. */
   returnLabel?: string;
-  /** When true, Return stays disabled until a comment is entered. */
+  /**
+   * When true (default whenever a reject handler is provided), Reject stays
+   * blocked until Remarks are entered. Approve never requires remarks.
+   */
+  requireRemarksOnReject?: boolean;
+  /** @deprecated Prefer `requireRemarksOnReject`. */
   requireCommentOnReturn?: boolean;
   /** Shown instead of the "Waiting on …" hint when !canAct (e.g. blocked prerequisites). */
   blockedHint?: string | null;
-  onApprove?: (comment?: string) => void | Promise<void>;
-  /** When omitted, the Return button is hidden. */
-  onReturn?: (comment?: string) => void | Promise<void>;
+  onApprove?: (remarks?: string) => void | Promise<void>;
+  /** When omitted, the Reject button is hidden. */
+  onReject?: (remarks?: string) => void | Promise<void>;
+  /** @deprecated Prefer `onReject`. */
+  onReturn?: (remarks?: string) => void | Promise<void>;
+  className?: string;
+};
+
+export type ApprovalDecisionControlsProps = {
+  busy?: boolean;
+  compact?: boolean;
+  approveLabel?: string;
+  rejectLabel?: string;
+  /** Extra disable for Approve (e.g. confirm not ready). */
+  approveDisabled?: boolean;
+  showReject?: boolean;
+  requireRemarksOnReject?: boolean;
+  remarksPlaceholder?: string;
+  onApprove?: (remarks?: string) => void | Promise<void>;
+  onReject?: (remarks: string) => void | Promise<void>;
   className?: string;
 };
 
@@ -92,7 +118,123 @@ function stepSublabel(step: ApprovalStep): string | null {
 }
 
 /**
- * Shared approval chrome: a step rail plus an Approve/Return strip.
+ * Remarks (optional) under the actor, then Approve / Reject.
+ * Reject requires remarks when `requireRemarksOnReject` is true (default).
+ */
+export function ApprovalDecisionControls({
+  busy = false,
+  compact = false,
+  approveLabel = "Approve",
+  rejectLabel = "Reject",
+  approveDisabled = false,
+  showReject = true,
+  requireRemarksOnReject = true,
+  remarksPlaceholder,
+  onApprove,
+  onReject,
+  className,
+}: ApprovalDecisionControlsProps) {
+  const [remarks, setRemarks] = useState("");
+  const [rejectAttempted, setRejectAttempted] = useState(false);
+  const remarksId = useId();
+  const trimmed = remarks.trim();
+  const rejectBlocked = Boolean(showReject && requireRemarksOnReject && !trimmed);
+  const showRejectHint = rejectAttempted && rejectBlocked;
+
+  const clear = () => {
+    setRemarks("");
+    setRejectAttempted(false);
+  };
+
+  return (
+    <div className={cn("space-y-2", className)}>
+      <label className="block space-y-1" htmlFor={remarksId}>
+        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+          Remarks{" "}
+          <span className="font-semibold normal-case tracking-normal text-zinc-400">
+            {showRejectHint ? "(required to reject)" : "(optional)"}
+          </span>
+        </span>
+        <Textarea
+          id={remarksId}
+          value={remarks}
+          onChange={(event) => {
+            setRemarks(event.target.value);
+            if (event.target.value.trim()) setRejectAttempted(false);
+          }}
+          rows={compact ? 2 : 3}
+          maxLength={2000}
+          disabled={busy}
+          placeholder={
+            remarksPlaceholder ??
+            (requireRemarksOnReject
+              ? "Optional for approve — required if you reject"
+              : "Optional remarks")
+          }
+          className={cn(
+            "min-h-0",
+            compact && "text-xs",
+            showRejectHint && "border-rose-400 focus-visible:ring-rose-500/40",
+          )}
+        />
+      </label>
+      {showRejectHint ? (
+        <p className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+          Add remarks before rejecting.
+        </p>
+      ) : null}
+      <div className="flex flex-col gap-1.5">
+        {onApprove ? (
+          <button
+            type="button"
+            disabled={busy || approveDisabled}
+            onClick={() => {
+              void (async () => {
+                await onApprove(trimmed ? trimmed : undefined);
+                clear();
+              })();
+            }}
+            // Avoid bg-emerald-* — globals.css remaps those to near-black / dark ink.
+            className={cn(
+              "inline-flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors",
+              "border-[#059669] bg-[#059669] text-white hover:bg-[#047857] hover:border-[#047857]",
+              "dark:border-[#34d399] dark:bg-[#10b981] dark:text-[#022c22] dark:hover:bg-[#34d399] dark:hover:border-[#6ee7b7]",
+              "disabled:cursor-not-allowed disabled:opacity-50",
+            )}
+          >
+            {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+            {busy ? "Working…" : approveLabel}
+          </button>
+        ) : null}
+        {showReject && onReject ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              if (rejectBlocked) {
+                setRejectAttempted(true);
+                return;
+              }
+              void (async () => {
+                await onReject(trimmed);
+                clear();
+              })();
+            }}
+            className="w-full border-rose-500/50 bg-rose-500/10 text-rose-800 hover:bg-rose-500/20 dark:text-rose-200"
+          >
+            {busy && <Loader2 className="mr-1 size-3 animate-spin" />}
+            {rejectLabel}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shared approval chrome: a step rail plus Remarks → Approve / Reject.
  * Display + callbacks only — no workflow rules live here.
  */
 export function ApprovalStepper({
@@ -101,27 +243,26 @@ export function ApprovalStepper({
   busy = false,
   compact = false,
   approveLabel = "Approve",
-  returnLabel = "Return",
-  requireCommentOnReturn = false,
+  rejectLabel,
+  approveDisabled = false,
+  returnLabel,
+  requireRemarksOnReject,
+  requireCommentOnReturn,
   blockedHint = null,
   onApprove,
+  onReject,
   onReturn,
   className,
 }: ApprovalStepperProps) {
-  const [comment, setComment] = useState("");
-  const commentId = useId();
-
   if (steps.length === 0) return null;
 
   const current = findCurrentApprovalStep(steps);
-  const showActions = canAct && Boolean(current) && Boolean(onApprove);
-  const returnNeedsComment = requireCommentOnReturn && !comment.trim();
-
-  const submit = async (handler: (comment?: string) => void | Promise<void>) => {
-    const trimmed = comment.trim();
-    await handler(trimmed ? trimmed : undefined);
-    setComment("");
-  };
+  const rejectHandler = onReject ?? onReturn;
+  const showActions =
+    canAct && Boolean(current) && (Boolean(onApprove) || Boolean(rejectHandler));
+  const resolvedRejectLabel = rejectLabel ?? returnLabel ?? "Reject";
+  const resolvedRequireRemarks =
+    requireRemarksOnReject ?? requireCommentOnReturn ?? Boolean(rejectHandler);
 
   return (
     <section
@@ -181,42 +322,26 @@ export function ApprovalStepper({
 
       {showActions && current && (
         <div className="space-y-2 border-t border-border pt-3">
-          <label className="sr-only" htmlFor={commentId}>
-            Comment
-          </label>
-          <Textarea
-            id={commentId}
-            value={comment}
-            onChange={(event) => setComment(event.target.value)}
-            rows={compact ? 1 : 2}
-            disabled={busy}
-            placeholder={requireCommentOnReturn ? "Comment (required to return)" : "Comment (optional)"}
-            className={cn("min-h-0", compact && "text-xs")}
+          {current.actorName ? (
+            <p className="text-sm font-medium text-foreground">{current.actorName}</p>
+          ) : null}
+          <ApprovalDecisionControls
+            busy={busy}
+            compact={compact}
+            approveLabel={approveLabel}
+            rejectLabel={resolvedRejectLabel}
+            approveDisabled={approveDisabled}
+            showReject={Boolean(rejectHandler)}
+            requireRemarksOnReject={resolvedRequireRemarks}
+            onApprove={onApprove}
+            onReject={
+              rejectHandler
+                ? async (remarks) => {
+                    await rejectHandler(remarks);
+                  }
+                : undefined
+            }
           />
-          <div className="flex items-center justify-end gap-2">
-            {onReturn && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy || returnNeedsComment}
-                onClick={() => void submit(onReturn)}
-              >
-                {returnLabel}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                if (onApprove) void submit(onApprove);
-              }}
-            >
-              {busy && <Loader2 className="mr-1 size-3 animate-spin" />}
-              {busy ? "Working…" : approveLabel}
-            </Button>
-          </div>
         </div>
       )}
     </section>

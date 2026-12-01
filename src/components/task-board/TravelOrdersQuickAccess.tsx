@@ -74,7 +74,7 @@ export function TravelOrdersQuickAccess({
           </h1>
           <p className="mt-1.5 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
             {personnelGuard
-              ? "Gate Pass kiosk for approved active trips linked to Travel Orders. View details and approvals, then record Guard on Duty and Gate Pass Start / End."
+              ? "Gate Pass kiosk: view pending and fully approved work plans / travel orders. Gate Pass Start / End unlocks after full approval."
               : "Quick access for Travel Orders. View details and approvals. Gate Pass is handled by Personnel-Guard while a trip is running."}
           </p>
         </div>

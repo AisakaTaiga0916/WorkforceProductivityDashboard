@@ -51,7 +51,10 @@ import {
   type PaymentApprovalStep,
 } from "@/modules/requests/request-for-payment-approval";
 import type { ApprovalUi } from "@/modules/requests/payment-approval-ui";
-import { ApprovalStepper } from "@/components/ui/approval-stepper";
+import {
+  ApprovalDecisionControls,
+  ApprovalStepper,
+} from "@/components/ui/approval-stepper";
 import {
   itemRequisitionAssigneeIdForStep,
   ITEM_REQUISITION_APPROVAL_STEPS,
@@ -1888,11 +1891,7 @@ export function AgentWorkspace({
             <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
               <ApprovalStepper
                 steps={paymentApprovalUi.steps}
-                canAct={
-                  isAgentViewer &&
-                  paymentApprovalUi.canAct &&
-                  canMarkCurrentPaymentDone
-                }
+                canAct={isAgentViewer && paymentApprovalUi.canAct}
                 busy={busy}
                 approveLabel={
                   currentStepNeedsApprovedAck
@@ -1901,7 +1900,13 @@ export function AgentWorkspace({
                       ? `Complete ${PAYMENT_APPROVAL_STEP_LABELS[currentPaymentStep]}`
                       : "Approve"
                 }
+                rejectLabel="Reject"
+                requireRemarksOnReject
+                approveDisabled={!canMarkCurrentPaymentDone}
                 onApprove={() => patch({ action: "complete_payment_approval_step" })}
+                onReject={(remarks) =>
+                  patch({ action: "reject_request_approval", remarks })
+                }
               />
             </div>
           ) : null}
@@ -1965,16 +1970,21 @@ export function AgentWorkspace({
                           </p>
                         ) : null}
                         {paymentApprovalUi ? null : (
-                          <button
-                            type="button"
-                            disabled={busy || !canMarkCurrentPaymentDone}
-                            onClick={() => patch({ action: "complete_payment_approval_step" })}
-                            className="min-h-9 w-full rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                          >
-                            {currentStepNeedsApprovedAck
-                              ? "Done"
-                              : `Complete ${PAYMENT_APPROVAL_STEP_LABELS[currentPaymentStep]}`}
-                          </button>
+                          <ApprovalDecisionControls
+                            compact
+                            busy={busy}
+                            approveLabel={
+                              currentStepNeedsApprovedAck
+                                ? "Done"
+                                : `Complete ${PAYMENT_APPROVAL_STEP_LABELS[currentPaymentStep]}`
+                            }
+                            rejectLabel="Reject"
+                            approveDisabled={!canMarkCurrentPaymentDone}
+                            onApprove={() => patch({ action: "complete_payment_approval_step" })}
+                            onReject={(remarks) =>
+                              patch({ action: "reject_request_approval", remarks })
+                            }
+                          />
                         )}
                       </div>
                     ) : null}
@@ -1994,11 +2004,16 @@ export function AgentWorkspace({
                     ? `Complete ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}`
                     : "Approve"
                 }
+                rejectLabel="Reject"
+                requireRemarksOnReject
                 onApprove={() =>
                   patch({
                     action: "complete_item_requisition_approval_step",
                     items: pricingDraft,
                   })
+                }
+                onReject={(remarks) =>
+                  patch({ action: "reject_request_approval", remarks })
                 }
               />
             </div>
@@ -2029,19 +2044,22 @@ export function AgentWorkspace({
                     </p>
                     {step === currentRequisitionStep && canCompleteCurrentRequisitionStep ? (
                       itemRequisitionApprovalUi ? null : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
+                        <ApprovalDecisionControls
+                          className="mt-2"
+                          compact
+                          busy={busy}
+                          approveLabel={`Complete ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}`}
+                          rejectLabel="Reject"
+                          onApprove={() =>
                             patch({
                               action: "complete_item_requisition_approval_step",
                               items: pricingDraft,
                             })
                           }
-                          className="mt-2 min-h-9 w-full rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                        >
-                          Complete {ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}
-                        </button>
+                          onReject={(remarks) =>
+                            patch({ action: "reject_request_approval", remarks })
+                          }
+                        />
                       )
                     ) : null}
                   </div>
@@ -2060,7 +2078,12 @@ export function AgentWorkspace({
                     ? `Complete ${FUND_TRANSFER_APPROVAL_STEP_LABELS[currentFundTransferStep]}`
                     : "Approve"
                 }
+                rejectLabel="Reject"
+                requireRemarksOnReject
                 onApprove={() => patch({ action: "complete_fund_transfer_approval_step" })}
+                onReject={(remarks) =>
+                  patch({ action: "reject_request_approval", remarks })
+                }
               />
             </div>
           ) : null}
@@ -2091,14 +2114,19 @@ export function AgentWorkspace({
                     </p>
                     {step === currentFundTransferStep && canCompleteCurrentFundTransferStep ? (
                       fundTransferApprovalUi ? null : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => patch({ action: "complete_fund_transfer_approval_step" })}
-                          className="mt-2 min-h-9 w-full rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                        >
-                          Complete {FUND_TRANSFER_APPROVAL_STEP_LABELS[currentFundTransferStep]}
-                        </button>
+                        <ApprovalDecisionControls
+                          className="mt-2"
+                          compact
+                          busy={busy}
+                          approveLabel={`Complete ${FUND_TRANSFER_APPROVAL_STEP_LABELS[currentFundTransferStep]}`}
+                          rejectLabel="Reject"
+                          onApprove={() =>
+                            patch({ action: "complete_fund_transfer_approval_step" })
+                          }
+                          onReject={(remarks) =>
+                            patch({ action: "reject_request_approval", remarks })
+                          }
+                        />
                       )
                     ) : null}
                   </div>
@@ -2110,9 +2138,14 @@ export function AgentWorkspace({
             <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
               <ApprovalStepper
                 steps={jobOrderApprovalUi.steps}
-                canAct={isAgentViewer && jobOrderApprovalUi.canAct}
+                canAct={isAgentViewer && canCompleteCurrentJobOrderStep}
                 busy={busy}
                 approveLabel="Done"
+                rejectLabel="Reject"
+                requireRemarksOnReject
+                approveDisabled={
+                  jobOrderLastStepNeedsJobDone || jobOrderLastStepNeedsJobOutput
+                }
                 blockedHint={
                   canCompleteCurrentJobOrderStep && jobOrderLastStepNeedsJobDone
                     ? "Mark Job Done before completing the final Approved By."
@@ -2121,6 +2154,9 @@ export function AgentWorkspace({
                       : null
                 }
                 onApprove={() => patch({ action: "complete_job_order_approval_step" })}
+                onReject={(remarks) =>
+                  patch({ action: "reject_request_approval", remarks })
+                }
               />
             </div>
           ) : null}
@@ -2166,16 +2202,21 @@ export function AgentWorkspace({
                               Upload Job Output before completing the final approval.
                             </p>
                           ) : null}
-                          <button
-                            type="button"
-                            disabled={
-                              busy || jobOrderLastStepNeedsJobOutput || jobOrderLastStepNeedsJobDone
+                          <ApprovalDecisionControls
+                            compact
+                            busy={busy}
+                            approveLabel="Done"
+                            rejectLabel="Reject"
+                            approveDisabled={
+                              jobOrderLastStepNeedsJobOutput || jobOrderLastStepNeedsJobDone
                             }
-                            onClick={() => patch({ action: "complete_job_order_approval_step" })}
-                            className="min-h-9 w-full rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                          >
-                            Done
-                          </button>
+                            onApprove={() =>
+                              patch({ action: "complete_job_order_approval_step" })
+                            }
+                            onReject={(remarks) =>
+                              patch({ action: "reject_request_approval", remarks })
+                            }
+                          />
                         </div>
                       )
                     ) : null}
@@ -2518,17 +2559,20 @@ export function AgentWorkspace({
                     busy={busy}
                     compact
                     approveLabel="Assign to preferred recipient"
-                    returnLabel="Return to requester"
+                    rejectLabel="Return to requester"
+                    requireRemarksOnReject
                     onApprove={() =>
                       patch({
                         action: "approve_transfer",
                         note: "Transfer accepted — assigned to preferred recipient.",
                       })
                     }
-                    onReturn={() =>
+                    onReject={(remarks) =>
                       patch({
                         action: "reject_transfer",
-                        note: "Transfer declined — returned to requester.",
+                        note:
+                          remarks?.trim() ||
+                          "Transfer declined — returned to requester.",
                       })
                     }
                   />

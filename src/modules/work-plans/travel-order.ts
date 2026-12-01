@@ -299,7 +299,8 @@ export function travelOrderAllLocationsCompleted(
 
 /**
  * Confirm unlock:
- * - Work Plan: after every required approver has signed (status APPROVED)
+ * - Work Plan with travel/Gate Pass: after Gate Pass End + every location visit completed
+ * - Work Plan without travel: after every location visit completed (or no locations)
  * - Travel Order with Gate Pass: after Actual Arrival End is captured
  * - Travel Order without Gate Pass: after every location visit is completed
  */
@@ -315,7 +316,16 @@ export function isTravelOrderConfirmReady(order: {
   workPlanMeta?: unknown;
 }): boolean {
   if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) return false;
-  if (isWorkPlanMeta(order.workPlanMeta)) return true;
+  if (isWorkPlanMeta(order.workPlanMeta)) {
+    const locationsDone = travelOrderAllLocationsCompleted(order);
+    const usesGatePass =
+      order.workPlanMeta.includesTravel === true || order.gatePassIncluded === true;
+    if (usesGatePass) {
+      return Boolean(order.actualDepartureEndedAt) && locationsDone;
+    }
+    const locs = order.locations ?? [];
+    return locs.length === 0 ? true : locationsDone;
+  }
   if (travelOrderHasGatePass(order)) {
     return Boolean(order.actualDepartureEndedAt);
   }
