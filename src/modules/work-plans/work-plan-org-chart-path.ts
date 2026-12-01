@@ -11,8 +11,9 @@
  * filtered node/section sets into this resolver. `opts.companyTeamId` may set
  * designated-company defaults on the form; it must not truncate the ancestor walk.
  *
- * Policy: walk up to Layer 2 (`WORK_PLAN_APPROVAL_TOP_ORG_LAYER`); exclude Layer 1.
- * All recommended seats are required (`recommendedOptional: false`).
+ * Policy: people-chart walk keeps Layer ≥ 2 (`WORK_PLAN_APPROVAL_TOP_ORG_LAYER`)
+ * and excludes Layer 1. Team OIC/Lead seats are always kept (many Leads are
+ * people-chart roots at Layer 1). All recommended seats are required.
  * Special case: Internal Audit head before Audit Committee head (kept).
  */
 
@@ -524,12 +525,12 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     }
   }
 
-  // Prefer section-head superiors (may share a people-chart layer with the requestor)
-  // ahead of people-chart parents so sub-dept heads like Engelbert are not skipped.
+  // Prefer team OIC/Lead seats ahead of people-chart parents. Do NOT drop section
+  // seats by people-chart layer: many Leads are roots (layer 1) on the people
+  // graph even though they must approve Work Plans for their team. People
+  // ancestors already exclude Layer 1 during the walk above.
   const mergedAncestors = mergeTravelOrderApprovalAncestors({
-    sectionHeads: sectionHeadResult.sectionHeads.filter(
-      (a) => a.orgChartLayer >= WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
-    ),
+    sectionHeads: sectionHeadResult.sectionHeads,
     peopleAncestors,
   });
 
