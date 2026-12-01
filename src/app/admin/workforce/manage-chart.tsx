@@ -1168,8 +1168,10 @@ function resolveNewTeamCompanyId(
   teams: OrgChartSectionRow[],
   personParents: OrgChartPersonParentRow[],
   companyOptions: CompanyOption[],
+  roster: PersonnelRosterRow[],
   currentCompanyId?: string | null,
 ): string {
+  const optionIds = new Set(companyOptions.map((company) => company.id));
   const { parentId, reportsToUserId } = decodeParent(parentValue);
   if (parentId) {
     const parentTeam = teams.find((team) => team.id === parentId);
@@ -1182,11 +1184,13 @@ function resolveNewTeamCompanyId(
       companyOptions,
     );
     if (fromParent) return fromParent;
+    const person = roster.find((row) => row.mergedSourceUserId === reportsToUserId);
+    const membership = (person?.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
+    if (membership) return membership;
+    if (person?.teamId && optionIds.has(person.teamId)) return person.teamId;
   }
   const preferred = (currentCompanyId ?? "").trim();
-  if (preferred && companyOptions.some((company) => company.id === preferred)) {
-    return preferred;
-  }
+  if (preferred && optionIds.has(preferred)) return preferred;
   return companyOptions[0]?.id ?? "";
 }
 
@@ -1235,6 +1239,7 @@ function CreateTeamForm({
           teams,
           personParents,
           companyOptions,
+          roster,
           currentCompanyId,
         );
         if (!trimmed || !companyId) return;

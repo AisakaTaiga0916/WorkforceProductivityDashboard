@@ -14,14 +14,9 @@ import {
   hierarchyManageDenied,
 } from "@/modules/hierarchy/hierarchy-manage-access";
 import {
-  mergedUserHasCompanyMembership,
   parseReportsToUserId,
   teamParentConflict,
 } from "@/modules/hierarchy/org-chart-reports-to";
-
-const REPORTS_TO_OUTSIDE_COMPANY =
-  "That person has no access to this team's company. Give them a membership in this company first.";
-const PARENT_OUTSIDE_COMPANY = "The parent team must belong to the same company.";
 
 async function requireChartReader(): Promise<
   { ok: true; session: Session } | { ok: false; response: NextResponse }
@@ -401,12 +396,8 @@ export async function POST(req: Request) {
   }
   const companyDenied = await denyUnlessCompanyMutable(gate.session, companyTeamId);
   if (companyDenied) return companyDenied;
-  if (parentResolved && parentResolved.companyTeamId !== companyTeamId) {
-    return NextResponse.json({ error: PARENT_OUTSIDE_COMPANY }, { status: 400 });
-  }
-  if (reportsToUserId && !(await mergedUserHasCompanyMembership(reportsToUserId, companyTeamId))) {
-    return NextResponse.json({ error: REPORTS_TO_OUTSIDE_COMPANY }, { status: 400 });
-  }
+  // Company on a team is designation only; parent team/person may sit elsewhere
+  // on the group org chart.
 
   const [max] = await prismaPrimary.orgChartSection.findMany({
     where: { parentId },
@@ -800,12 +791,6 @@ export async function PATCH(req: Request) {
         { status: parentResolved.status },
       );
     }
-    const targetCompanyId = body.companyTeamId
-      ? String(body.companyTeamId).trim()
-      : existing.companyTeamId;
-    if (parentResolved && parentResolved.companyTeamId !== targetCompanyId) {
-      return NextResponse.json({ error: PARENT_OUTSIDE_COMPANY }, { status: 400 });
-    }
     data.parentId = parentResolved?.parentId ?? null;
     // Nesting under a department owns the tree edge. Setting reportsToNodeId must
     // NOT clear parentId, and must not reparent people-chart nodes.
@@ -820,19 +805,6 @@ export async function PATCH(req: Request) {
     }
     data.reportsToUserId = reportsToUserId;
     if (reportsToUserId) data.parentId = null;
-  }
-
-  const nextReportsTo =
-    data.reportsToUserId !== undefined ? data.reportsToUserId : existing.reportsToUserId;
-  const nextCompanyId = body.companyTeamId
-    ? String(body.companyTeamId).trim()
-    : existing.companyTeamId;
-  if (
-    nextReportsTo &&
-    (data.reportsToUserId !== undefined || body.companyTeamId !== undefined) &&
-    (!nextCompanyId || !(await mergedUserHasCompanyMembership(nextReportsTo, nextCompanyId)))
-  ) {
-    return NextResponse.json({ error: REPORTS_TO_OUTSIDE_COMPANY }, { status: 400 });
   }
 
   if (body.reportsToNodeId !== undefined) {

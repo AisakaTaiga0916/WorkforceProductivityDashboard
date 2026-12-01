@@ -132,10 +132,10 @@ export function buildOrgTreeViewModel(input: {
   const rosterById = new Map(input.roster.map((person) => [person.mergedSourceUserId, person]));
   function reportsToPerson(section: OrgTreeSectionInput) {
     const id = section.reportsToUserId?.trim();
-    if (!id || !section.companyTeamId) return null;
-    const person = rosterById.get(id);
-    if (!person || !(person.membershipCompanyIds ?? []).includes(section.companyTeamId)) return null;
-    return person;
+    if (!id) return null;
+    // Company on the team is designation only; hang the team under the person
+    // whenever they exist on the group roster.
+    return rosterById.get(id) ?? null;
   }
 
   const childrenOf = new Map<string | null, OrgTreeSectionInput[]>();

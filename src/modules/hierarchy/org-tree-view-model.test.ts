@@ -119,10 +119,12 @@ describe("teams that report to a person", () => {
     expect(model.unassigned.map((person) => person.name)).not.toContain("Grace");
   });
 
-  it("ignores a reports-to person without a membership in the team's company", () => {
+  it("nests teams under a reports-to person even without membership in the designation company", () => {
     const model = withPersonParent(["co-b"]);
-    expect(model.roots.every((root) => root.kind === "team")).toBe(true);
-    expect(model.roots.map((team) => team.name)).toEqual(["Finance", "Operations"]);
+    expect(model.roots).toHaveLength(1);
+    const gm = model.roots[0]!;
+    expect(gm).toMatchObject({ kind: "person", id: "person:gm", name: "Grace" });
+    expect(gm.children.map((team) => team.name)).toEqual(["Finance", "Operations"]);
   });
 
   it("finds a team through its reports-to person", () => {

@@ -88,13 +88,12 @@ Until the chart simplification lands, treat these as contracts:
 6. Workforce Org Chart uses the sidebar company switcher as a view lens. A
    team's parent is another team **or** a person
    (`OrgChartSection.reportsToUserId`, a merged source user id), never both.
-   The person must hold a `user_companies` membership in the team's company;
-   the API rejects anything else. Multi-company leaders appear through
-   membership. When a membership is removed, teams in that company that
-   reported to the person become top level. `reportsToUserId` is display only;
-   work-plan paths still read `reportsToNodeId` and are unchanged.
+   Company on the team is designation only; the reports-to person does not need
+   membership in that designation company. When a membership is removed, teams
+   that reported to the person in companies they no longer belong to become top
+   level. `reportsToUserId` is display only; work-plan paths still read
+   `reportsToNodeId` and are unchanged.
 7. Leader chain: `org_chart_person_parents` stores person → person links with a
-   company designation tag (e.g. GM reports to COO). Both people need a
-   membership in that company; self-links and loops are rejected. Removing a
-   membership drops that person's links in that company. Display only;
-   approval paths keep reading `org_chart_nodes.parent_id`.
+   company designation tag (e.g. GM reports to COO). Self-links and loops are
+   rejected. Removing a membership drops that person's links in that company.
+   Display only; approval paths keep reading `org_chart_nodes.parent_id`.
