@@ -425,7 +425,7 @@ export function WorkforceClient(props: Props) {
       <main className="min-h-dvh bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <div className="mx-auto w-full max-w-none p-2 sm:p-3">
           {sectionsOpened || view === "sections" ? (
-            <WorkforceSectioningClient
+              <WorkforceSectioningClient
               key={props.focusedTeamName ?? "all-teams"}
               initialSections={props.initialOrgSections ?? []}
               initialNodes={props.initialOrgNodes ?? []}
@@ -435,6 +435,7 @@ export function WorkforceClient(props: Props) {
               companyOptions={props.sectionCompanyOptions ?? []}
               chartMode="view"
               focusedTeamName={props.focusedTeamName ?? null}
+              currentCompanyId={props.currentCompanyId ?? null}
               kpiByMergedId={kpiByMergedId}
             />
           ) : null}
@@ -623,6 +624,7 @@ export function WorkforceClient(props: Props) {
                 chartMode={canManageChart && orgTab === "manage" ? "manage" : "view"}
                 kpiByMergedId={kpiByMergedId}
                 focusedTeamName={props.focusedTeamName ?? null}
+                currentCompanyId={props.currentCompanyId ?? null}
               />
             ) : null}
           </div>

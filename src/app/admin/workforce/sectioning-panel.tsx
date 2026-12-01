@@ -24,6 +24,7 @@ export function WorkforceSectioningClient({
   initialPersonParents = [],
   chartMode = "view",
   focusedTeamName = null,
+  currentCompanyId = null,
   kpiByMergedId = {},
 }: {
   initialSections: OrgChartSectionRow[];
@@ -35,6 +36,8 @@ export function WorkforceSectioningClient({
   chartMode?: "view" | "manage";
   /** Sidebar Team switcher lens (null = All teams). */
   focusedTeamName?: string | null;
+  /** Sidebar company lens — designation hint only; does not gate edits. */
+  currentCompanyId?: string | null;
   kpiByMergedId?: Record<string, { overallPercent: number | null; rangeLabel: string }>;
 }) {
   const [sections, setSections] = useState(initialSections);
@@ -79,6 +82,7 @@ export function WorkforceSectioningClient({
           nodes={nodes}
           roster={roster}
           companyOptions={companyOptions}
+          currentCompanyId={currentCompanyId}
           labels={labels}
           personParents={personParents}
           onSectionsChange={setSections}

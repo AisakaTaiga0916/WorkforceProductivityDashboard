@@ -18,6 +18,8 @@ type Props = {
   nodes: OrgChartNodeRow[];
   roster: PersonnelRosterRow[];
   companyOptions: CompanyOption[];
+  /** Shell company lens — preferred designation tag only; does not gate edits. */
+  currentCompanyId?: string | null;
   labels: OrgChartLabelRow[];
   personParents: OrgChartPersonParentRow[];
   onSectionsChange: (sections: OrgChartSectionRow[]) => void;
@@ -62,15 +64,26 @@ function groupChartCandidates(roster: PersonnelRosterRow[], companyOptions: Comp
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Storage tag for a leader-chain link — person's home company, not a chart ACL. */
+/** Designation tag for a leader-chain link — not a chart/edit ACL. */
 function resolvePersonHomeCompanyId(
   person: PersonnelRosterRow | undefined,
   companyOptions: CompanyOption[],
   existingLinkCompanyId?: string | null,
+  preferredCompanyId?: string | null,
 ): string {
   const optionIds = new Set(companyOptions.map((company) => company.id));
   if (existingLinkCompanyId && optionIds.has(existingLinkCompanyId)) {
     return existingLinkCompanyId;
+  }
+  const preferred = (preferredCompanyId ?? "").trim();
+  if (preferred && optionIds.has(preferred)) {
+    if (
+      !person ||
+      (person.membershipCompanyIds ?? []).includes(preferred) ||
+      personInCompany(person, preferred)
+    ) {
+      return preferred;
+    }
   }
   if (!person) return companyOptions[0]?.id ?? "";
   const membership = (person.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
@@ -119,6 +132,7 @@ export function ManageChart({
   nodes,
   roster,
   companyOptions,
+  currentCompanyId = null,
   labels,
   onSectionsChange,
   onNodesChange,
@@ -258,6 +272,7 @@ export function ManageChart({
         person,
         companyOptions,
         existing?.companyId,
+        currentCompanyId,
       );
       if (!companyId) {
         throw new Error("Could not determine a home company for this person.");
