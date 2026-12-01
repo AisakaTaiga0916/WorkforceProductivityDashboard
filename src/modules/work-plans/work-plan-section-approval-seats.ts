@@ -1,6 +1,7 @@
 /**
  * Work Plan approval seats from org-chart team structure:
- *   OICs → Lead → reports-to person → terminal (HR Head, or Rocelyn for Audit Team)
+ *   OICs → Lead → reports-to → leader-chain parent(s) → terminal
+ *   (HR Head, or Rocelyn for Audit Team)
  *
  * If the requestor is an OIC, that OIC seat is skipped so Lead comes first.
  */
@@ -25,6 +26,11 @@ export type WorkPlanOrgSequenceInput = {
   teamChain: SectionApprovalTeamInput[];
   /** Team `reportsToUserId` person (may have no org-chart node). */
   reportsTo: SectionApprovalPerson | null;
+  /**
+   * Leader-chain parents of the reports-to person (e.g. Sherryl → Rocelyn),
+   * excluding the top-of-chain root when that root has no parent.
+   */
+  afterReportsTo?: SectionApprovalPerson[];
   /**
    * Last seat: HUMAN RESOURCE Lead for most teams; Rocelyn Cortez for Audit Team.
    */
@@ -59,7 +65,8 @@ export function buildTeamApprovalSeatsBeforeParents(
 }
 
 /**
- * Full Work Plan sequence: OICs/Leads up the team tree → reports-to → terminal.
+ * Full Work Plan sequence:
+ * OICs/Leads → reports-to → leader-chain after reports-to → terminal.
  */
 export function buildWorkPlanOrgSequenceSeats(
   input: WorkPlanOrgSequenceInput,
@@ -85,6 +92,7 @@ export function buildWorkPlanOrgSequenceSeats(
     }
   }
   push(input.reportsTo);
+  for (const person of input.afterReportsTo ?? []) push(person);
   push(input.terminal);
   return out;
 }

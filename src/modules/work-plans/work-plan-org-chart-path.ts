@@ -403,10 +403,30 @@ async function resolveSectionHeadAncestors(opts: {
     }
   }
 
+  // After the team's reports-to person, insert their leader-chain parent
+  // (e.g. Sherryl → Rocelyn) before the HR / Audit terminal.
+  const afterReportsTo: SectionApprovalPerson[] = [];
+  if (reportsToMergedId) {
+    const link = await prisma.orgChartPersonParent.findFirst({
+      where: {
+        mergedSourceUserId: reportsToMergedId,
+        parentMergedSourceUserId: { not: null },
+      },
+      select: { parentMergedSourceUserId: true },
+      orderBy: { updatedAt: "desc" },
+    });
+    const parentMerged = link?.parentMergedSourceUserId?.trim() || "";
+    if (parentMerged) {
+      const parentPerson = personFromMergedId(parentMerged, resolveOpts);
+      if (parentPerson) afterReportsTo.push(parentPerson);
+    }
+  }
+
   const sequenced = buildWorkPlanOrgSequenceSeats(
     {
       teamChain,
       reportsTo: personFromMergedId(reportsToMergedId, resolveOpts),
+      afterReportsTo,
       terminal,
     },
     opts.requestorAgentId,

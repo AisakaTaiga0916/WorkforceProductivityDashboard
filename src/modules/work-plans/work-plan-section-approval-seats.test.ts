@@ -65,16 +65,24 @@ describe("buildTeamApprovalSeatsBeforeParents", () => {
 });
 
 describe("buildWorkPlanOrgSequenceSeats", () => {
-  it("sequences Lead → reports-to → HR Head for a normal team", () => {
+  it("sequences Lead → reports-to → leader parent → HR Head", () => {
     const seats = buildWorkPlanOrgSequenceSeats(
       {
-        teamChain: [{ oics: [], lead: person("magbanua", "a-lead") }],
-        reportsTo: person("engelbert", "a-reports", { nodeId: null, merged: "1687" }),
+        teamChain: [{ oics: [], lead: person("ritchelle", "a-lead") }],
+        reportsTo: person("sherryl", "a-reports", { nodeId: null, merged: "1852" }),
+        afterReportsTo: [
+          person("rocelyn", "a-rocelyn", { nodeId: null, merged: "1842" }),
+        ],
         terminal: person("manilyn", "a-hr"),
       },
-      "a-laurence",
+      "a-awic-staff",
     );
-    expect(seats.map((s) => s.agentId)).toEqual(["a-lead", "a-reports", "a-hr"]);
+    expect(seats.map((s) => s.agentId)).toEqual([
+      "a-lead",
+      "a-reports",
+      "a-rocelyn",
+      "a-hr",
+    ]);
   });
 
   it("uses Rocelyn as terminal for Audit Team style chains", () => {
