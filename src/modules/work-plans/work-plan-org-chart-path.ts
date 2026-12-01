@@ -404,7 +404,8 @@ async function resolveSectionHeadAncestors(opts: {
   }
 
   // After the team's reports-to person, insert their leader-chain parent
-  // (e.g. Sherryl → Rocelyn) before the HR / Audit terminal.
+  // (e.g. Sherryl → Rocelyn) before the HR / Audit terminal. Skip org tops
+  // (null parent on the leader chain) — e.g. Manuel Go Uykimpang Iii.
   const afterReportsTo: SectionApprovalPerson[] = [];
   if (reportsToMergedId) {
     const link = await prisma.orgChartPersonParent.findFirst({
@@ -417,8 +418,17 @@ async function resolveSectionHeadAncestors(opts: {
     });
     const parentMerged = link?.parentMergedSourceUserId?.trim() || "";
     if (parentMerged) {
-      const parentPerson = personFromMergedId(parentMerged, resolveOpts);
-      if (parentPerson) afterReportsTo.push(parentPerson);
+      const parentOwnLink = await prisma.orgChartPersonParent.findFirst({
+        where: { mergedSourceUserId: parentMerged },
+        select: { parentMergedSourceUserId: true },
+        orderBy: { updatedAt: "desc" },
+      });
+      const parentIsOrgTop =
+        !parentOwnLink || !parentOwnLink.parentMergedSourceUserId?.trim();
+      if (!parentIsOrgTop) {
+        const parentPerson = personFromMergedId(parentMerged, resolveOpts);
+        if (parentPerson) afterReportsTo.push(parentPerson);
+      }
     }
   }
 
