@@ -13,6 +13,7 @@ import {
   isApprovalHierarchySatisfied,
   isTravelOrderConfirmReady,
   TRAVEL_ORDER_STATUS,
+  travelOrderVehicleLabel,
   type TravelOrderDto,
 } from "@/modules/work-plans/travel-order";
 import { travelOrderApprovalGridClass } from "@/components/task-board/TravelOrderPageNav";
@@ -219,6 +220,7 @@ export function WorkPlanOrderCard({
                 <th className="py-1 pr-2">Position / Department</th>
                 <th className="py-1 pr-2">Responsibility / Role</th>
                 {meta.driverPresent ? <th className="py-1">Driver</th> : null}
+                {meta.driverPresent ? <th className="py-1">Vehicle</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -230,6 +232,13 @@ export function WorkPlanOrderCard({
                   <td className="py-1.5 pr-2">{row.responsibilityRole || "—"}</td>
                   {meta.driverPresent ? (
                     <td className="py-1.5">{row.isDriver ? "Yes" : "—"}</td>
+                  ) : null}
+                  {meta.driverPresent ? (
+                    <td className="py-1.5">
+                      {row.isDriver
+                        ? travelOrderVehicleLabel(row.vehicle || meta.travel?.vehicle)
+                        : "—"}
+                    </td>
                   ) : null}
                 </tr>
               ))}

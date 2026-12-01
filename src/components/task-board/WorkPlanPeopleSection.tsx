@@ -14,6 +14,7 @@ import {
   type WorkPlanPersonnelMode,
   type WorkPlanPersonnelRow,
 } from "@/modules/work-plans/work-plan";
+import { TRAVEL_ORDER_VEHICLE_OPTIONS } from "@/modules/work-plans/travel-order";
 
 type AgentOpt = {
   id: string;
@@ -508,7 +509,7 @@ export function WorkPlanPeopleSection({
                     />
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-col items-end gap-2">
                   {meta.driverPresent ? (
                     <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                       <input
@@ -516,14 +517,54 @@ export function WorkPlanPeopleSection({
                         checked={row.isDriver === true}
                         disabled={disabled}
                         onChange={(e) => {
+                          const checked = e.target.checked;
                           patchPersonnel(
                             meta.personnel.map((p, i) =>
-                              i === index ? { ...p, isDriver: e.target.checked } : p,
+                              i === index
+                                ? {
+                                    ...p,
+                                    isDriver: checked,
+                                    vehicle: checked ? p.vehicle ?? "" : "",
+                                  }
+                                : p,
                             ),
                           );
                         }}
                       />
                       Driver
+                    </label>
+                  ) : null}
+                  {meta.driverPresent && row.isDriver ? (
+                    <label className="flex w-44 flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                      Vehicle
+                      <select
+                        value={(row.vehicle ?? "").trim()}
+                        disabled={disabled}
+                        onChange={(e) => {
+                          const vehicle = e.target.value;
+                          patchPersonnel(
+                            meta.personnel.map((p, i) =>
+                              i === index ? { ...p, vehicle } : p,
+                            ),
+                            {
+                              travel: emptyWorkPlanTravelBlock({
+                                ...(meta.travel ?? undefined),
+                                driverPresent: true,
+                                driverAgentId: row.agentId?.trim() || meta.travel?.driverAgentId || "",
+                                vehicle,
+                              }),
+                            },
+                          );
+                        }}
+                        className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-xs font-normal text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      >
+                        <option value="">Select vehicle…</option>
+                        {TRAVEL_ORDER_VEHICLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                   ) : null}
                   {mode === "me_and_others" && !lockedRequestor ? (

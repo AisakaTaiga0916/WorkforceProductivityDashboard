@@ -525,51 +525,68 @@ export async function createTravelOrderWithLocations(input: {
   const confirmationByAgentId = input.confirmationByAgentId?.trim() || null;
   const createdByAgentId = input.createdByAgentId?.trim() || null;
   const companyTeamId = input.companyTeamId?.trim() || null;
+  const primaryPersonnelDriver =
+    isWorkPlan && Array.isArray(workPlanMeta?.personnel)
+      ? workPlanMeta.personnel.find(
+          (row) =>
+            row &&
+            typeof row === "object" &&
+            (row as { isDriver?: boolean }).isDriver === true,
+        )
+      : null;
+  const personnelDriverAgentId =
+    primaryPersonnelDriver &&
+    typeof (primaryPersonnelDriver as { agentId?: unknown }).agentId === "string"
+      ? String((primaryPersonnelDriver as { agentId: string }).agentId).trim() || null
+      : null;
+  const personnelDriverVehicle =
+    primaryPersonnelDriver &&
+    typeof (primaryPersonnelDriver as { vehicle?: unknown }).vehicle === "string"
+      ? String((primaryPersonnelDriver as { vehicle: string }).vehicle).trim() || null
+      : null;
   const travelerAgentIds = isWorkPlan
     ? parseTravelerAgentIds(
         [
           createdByAgentId,
           workPlanMeta?.personInChargeAgentId,
           includesTravel ? workPlanMeta?.travel?.driverAgentId : null,
+          personnelDriverAgentId,
         ].filter((v): v is string => Boolean(v)),
         createdByAgentId,
       )
     : parseTravelerAgentIds(input.travelerAgentIds ?? [], createdByAgentId);
   const vehicleFromMeta =
-    includesTravel && workPlanMeta?.travel?.vehicle?.trim()
-      ? workPlanMeta.travel.vehicle.trim()
-      : null;
+    personnelDriverVehicle ||
+    (workPlanMeta?.travel?.vehicle?.trim() ? workPlanMeta.travel.vehicle.trim() : null);
   const vehicle =
-    includesTravel || !isWorkPlan
+    includesTravel || workPlanMeta?.driverPresent === true || !isWorkPlan
       ? vehicleFromMeta ||
         (typeof input.vehicle === "string" && input.vehicle.trim()
           ? input.vehicle.trim()
           : null)
       : null;
-  const driverPresent = includesTravel
-    ? workPlanMeta?.travel?.driverPresent === true
-    : isWorkPlan
-      ? false
-      : input.driverPresent === true;
+  const driverPresent = isWorkPlan
+    ? workPlanMeta?.driverPresent === true ||
+      workPlanMeta?.travel?.driverPresent === true
+    : input.driverPresent === true;
   const driverAgentId = driverPresent
-    ? (includesTravel
-        ? workPlanMeta?.travel?.driverAgentId?.trim() || null
-        : typeof input.driverAgentId === "string" && input.driverAgentId.trim()
-          ? input.driverAgentId.trim()
-          : null)
+    ? personnelDriverAgentId ||
+      workPlanMeta?.travel?.driverAgentId?.trim() ||
+      (typeof input.driverAgentId === "string" && input.driverAgentId.trim()
+        ? input.driverAgentId.trim()
+        : null)
     : null;
   const driverLicenseNo = driverPresent
-    ? (includesTravel
-        ? workPlanMeta?.travel?.driverLicenseNo?.trim() || null
-        : typeof input.driverLicenseNo === "string" && input.driverLicenseNo.trim()
-          ? input.driverLicenseNo.trim()
-          : null)
+    ? workPlanMeta?.travel?.driverLicenseNo?.trim() ||
+      (typeof input.driverLicenseNo === "string" && input.driverLicenseNo.trim()
+        ? input.driverLicenseNo.trim()
+        : null)
     : null;
   if (driverPresent) {
     if (!driverAgentId) {
       throw new Error("Select a driver from the travelers list.");
     }
-    if (!includesTravel && !travelerAgentIds.includes(driverAgentId)) {
+    if (!travelerAgentIds.includes(driverAgentId) && !personnelDriverAgentId) {
       throw new Error("Driver must be one of the selected travelers.");
     }
   }
@@ -885,16 +902,16 @@ export async function findTravelOrdersByCompanyTeamId(
  * - Requestor (creator) or listed traveler / driver
  * - Designated approver (flat or any hierarchical seat) or confirmer
  *
- * Personnel-Guard (`gatePassOnly`): site-wide kiosk list of running (APPROVED)
- * trips. Guards are often not travelers and may lack a merged company match, so
- * company/personal visibility is not applied.
+ * Personnel-Guard (`gatePassOnly`): site-wide kiosk list of pending (SUBMITTED)
+ * and APPROVED Work Plans. Guards are often not travelers and may lack a merged
+ * company match, so company/personal visibility is not applied.
  */
 export async function findTravelOrdersVisibleToAgent(input: {
   companyTeamId: string | null;
   agentId: string | null;
   /**
-   * When true (Personnel-Guard), list all APPROVED (running) travel orders for
-   * Gate Pass capture — not limited to gate_pass_included or company membership.
+   * When true (Personnel-Guard), list SUBMITTED + APPROVED Work Plans / travel
+   * orders site-wide — not limited to gate_pass_included or company membership.
    */
   gatePassOnly?: boolean;
   /**
@@ -975,8 +992,12 @@ export async function findTravelOrdersVisibleToAgent(input: {
 
   let whereSql: Prisma.Sql;
   if (input.gatePassOnly) {
-    // Gate kiosk: every running trip is eligible for Gate Pass Start/End.
-    whereSql = Prisma.sql`t.status = ${TRAVEL_ORDER_STATUS.APPROVED}`;
+    // Employee Guard list: pending approvals + approved (Gate Pass still only
+    // acts on running / gate-pass-eligible rows in the UI).
+    whereSql = Prisma.sql`(
+      t.status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
+      OR t.status = ${TRAVEL_ORDER_STATUS.APPROVED}
+    )`;
   } else if (input.allVisible) {
     // Platform-wide view (SuperAdmin / elevated admin without company scope).
     whereSql = Prisma.sql`TRUE`;
