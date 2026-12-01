@@ -724,6 +724,7 @@ export function ManageChart({
             key={selected.id}
             team={selected}
             teams={teams}
+            companyOptions={companyOptions}
             members={nodesByTeam.get(selected.id) ?? []}
             roster={roster}
             busy={busy}
@@ -973,12 +974,20 @@ function parentChoices(
   );
 }
 
+type ParentSearchOption = {
+  value: string;
+  label: string;
+  detail?: string;
+  group: "Teams" | "People";
+};
+
 function ParentField({
   value,
   onChange,
   teams,
   people,
   extra,
+  disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -986,35 +995,170 @@ function ParentField({
   people: PersonnelRosterRow[];
   /** Keeps a current parent that is no longer offered, so Save does not clear it. */
   extra?: { value: string; label: string } | null;
+  disabled?: boolean;
 }) {
+  const [query, setQuery] = useState("");
+  const options = useMemo(() => {
+    const rows: ParentSearchOption[] = teams.map((team) => ({
+      value: `team:${team.id}`,
+      label: team.name,
+      detail: "Team",
+      group: "Teams",
+    }));
+    for (const person of people) {
+      rows.push({
+        value: `person:${person.mergedSourceUserId}`,
+        label: person.name,
+        detail: [person.staffRole, person.teamName].filter(Boolean).join(" · ") || "Person",
+        group: "People",
+      });
+    }
+    if (extra && !rows.some((row) => row.value === extra.value)) {
+      rows.unshift({
+        value: extra.value,
+        label: extra.label,
+        detail: "Current parent",
+        group: extra.value.startsWith("team:") ? "Teams" : "People",
+      });
+    }
+    return rows;
+  }, [teams, people, extra]);
+
+  const selected = useMemo(() => {
+    if (!value) return null;
+    return options.find((row) => row.value === value) ?? (extra?.value === value ? {
+      value: extra.value,
+      label: extra.label,
+      detail: "Current parent",
+      group: extra.value.startsWith("team:") ? "Teams" as const : "People" as const,
+    } : null);
+  }, [value, options, extra]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((row) =>
+      [row.label, row.detail, row.group].filter(Boolean).join(" ").toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  const filteredTeams = filtered.filter((row) => row.group === "Teams").slice(0, LIST_CAP);
+  const filteredPeople = filtered.filter((row) => row.group === "People").slice(0, LIST_CAP);
+
   return (
     <Field
       label="Parent"
-      hint="A team or a person on the group org chart. Company is designation only; structure is team-driven."
+      hint="Search the roster or an existing team. Leave as top level when this team has no parent."
     >
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={fieldClass}>
-        <option value="">None (top level)</option>
-        {extra ? <option value={extra.value}>{extra.label}</option> : null}
-        {teams.length > 0 ? (
-          <optgroup label="Teams">
-            {teams.map((team) => (
-              <option key={team.id} value={`team:${team.id}`}>
-                {team.name}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-        {people.length > 0 ? (
-          <optgroup label="People (reports to)">
-            {people.map((person) => (
-              <option key={person.mergedSourceUserId} value={`person:${person.mergedSourceUserId}`}>
-                {person.name}
-                {person.staffRole ? ` · ${person.staffRole}` : ""}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-      </select>
+      {selected ? (
+        <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">
+          Selected:{" "}
+          <span className="font-medium text-zinc-900 dark:text-zinc-100">{selected.label}</span>
+          {selected.detail ? (
+            <span className="text-zinc-500"> · {selected.detail}</span>
+          ) : null}
+        </p>
+      ) : (
+        <p className="mb-2 text-xs text-zinc-500">Selected: None (top level)</p>
+      )}
+      <div className={cn(disabled && "pointer-events-none opacity-50")}>
+        <label className="flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+          <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search teams or people…"
+            aria-label="Search parent team or person"
+            disabled={disabled}
+            className="h-full w-full bg-transparent text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onChange("")}
+          className={cn(
+            "mt-2 flex w-full items-center rounded-lg px-2.5 py-2 text-left text-sm",
+            value === ""
+              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+              : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+          )}
+        >
+          None (top level)
+        </button>
+        <div className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
+          {filteredTeams.length === 0 && filteredPeople.length === 0 ? (
+            <p className="px-2.5 py-3 text-xs text-zinc-500">No matching teams or people.</p>
+          ) : (
+            <>
+              {filteredTeams.length > 0 ? (
+                <div>
+                  <p className="sticky top-0 bg-zinc-50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:bg-zinc-950">
+                    Teams
+                  </p>
+                  <ul>
+                    {filteredTeams.map((row) => (
+                      <li key={row.value}>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            onChange(row.value);
+                            setQuery("");
+                          }}
+                          className={cn(
+                            "flex w-full flex-col px-2.5 py-2 text-left text-sm",
+                            value === row.value
+                              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+                              : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+                          )}
+                        >
+                          <span className="truncate">{row.label}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {filteredPeople.length > 0 ? (
+                <div>
+                  <p className="sticky top-0 bg-zinc-50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:bg-zinc-950">
+                    People
+                  </p>
+                  <ul>
+                    {filteredPeople.map((row) => (
+                      <li key={row.value}>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            onChange(row.value);
+                            setQuery("");
+                          }}
+                          className={cn(
+                            "flex w-full flex-col px-2.5 py-2 text-left text-sm",
+                            value === row.value
+                              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+                              : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+                          )}
+                        >
+                          <span className="truncate">{row.label}</span>
+                          {row.detail ? (
+                            <span className="truncate text-[11px] font-normal text-zinc-500">
+                              {row.detail}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
     </Field>
   );
 }
@@ -1108,7 +1252,13 @@ function CreateTeamForm({
           placeholder="e.g. Operations"
         />
       </Field>
-      <ParentField value={parentId} onChange={setParentId} teams={parents} people={people} />
+      <ParentField
+        value={parentId}
+        onChange={setParentId}
+        teams={parents}
+        people={people}
+        disabled={busy}
+      />
       <div className="flex gap-2">
         <Button
           type="submit"
@@ -1128,6 +1278,7 @@ function CreateTeamForm({
 function TeamEditor({
   team,
   teams,
+  companyOptions,
   members,
   roster,
   busy,
@@ -1141,6 +1292,7 @@ function TeamEditor({
 }: {
   team: OrgChartSectionRow;
   teams: OrgChartSectionRow[];
+  companyOptions: CompanyOption[];
   members: OrgChartNodeRow[];
   roster: PersonnelRosterRow[];
   busy: boolean;
@@ -1163,17 +1315,26 @@ function TeamEditor({
   const memberIds = new Set(members.map((member) => member.mergedSourceUserId));
   const childCount = (childrenByParent.get(team.id) ?? []).length;
   const companyId = team.companyTeamId ?? "";
-  const parents = parentChoices(team, companyId, teams, childrenByParent);
-  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+  const parents = useMemo(() => {
+    const blocked = descendantIds(team.id, childrenByParent);
+    blocked.add(team.id);
+    return teams
+      .filter((candidate) => candidate.isActive !== false && !blocked.has(candidate.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  }, [team.id, teams, childrenByParent]);
+  const people = useMemo(
+    () => groupChartCandidates(roster, companyOptions),
+    [roster, companyOptions],
+  );
   const currentParent = encodeParent(team);
   const extraParent = (() => {
     if (team.reportsToUserId && !people.some((p) => p.mergedSourceUserId === team.reportsToUserId)) {
       const name = roster.find((p) => p.mergedSourceUserId === team.reportsToUserId)?.name;
-      return { value: currentParent, label: `${name ?? "Current person"} (no access to this company)` };
+      return { value: currentParent, label: `${name ?? "Current person"} (kept)` };
     }
     if (!team.reportsToUserId && team.parentId && !parents.some((row) => row.id === team.parentId)) {
       const name = teams.find((row) => row.id === team.parentId)?.name;
-      return { value: currentParent, label: `${name ?? "Current parent"} (other company)` };
+      return { value: currentParent, label: `${name ?? "Current parent"} (kept)` };
     }
     return null;
   })();
@@ -1216,6 +1377,7 @@ function TeamEditor({
           teams={parents}
           people={people}
           extra={extraParent}
+          disabled={busy}
         />
         <Field label="Lead" hint="Display only. This does not decide who can approve requests or work plans.">
           <select value={leadId} onChange={(event) => setLeadId(event.target.value)} className={fieldClass}>
