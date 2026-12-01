@@ -694,6 +694,8 @@ export function ManageChart({
           <CreateTeamForm
             teams={teams}
             companyOptions={companyOptions}
+            currentCompanyId={currentCompanyId}
+            personParents={personParents}
             busy={busy}
             onCancel={() => setCreating(false)}
             roster={roster}
@@ -988,7 +990,7 @@ function ParentField({
   return (
     <Field
       label="Parent"
-      hint="A team or a person in this company. People must have access to this company to appear on its org chart."
+      hint="A team or a person on the group org chart. Company is designation only; structure is team-driven."
     >
       <select value={value} onChange={(event) => onChange(event.target.value)} className={fieldClass}>
         <option value="">None (top level)</option>
@@ -1017,9 +1019,38 @@ function ParentField({
   );
 }
 
+function resolveNewTeamCompanyId(
+  parentValue: string,
+  teams: OrgChartSectionRow[],
+  personParents: OrgChartPersonParentRow[],
+  companyOptions: CompanyOption[],
+  currentCompanyId?: string | null,
+): string {
+  const { parentId, reportsToUserId } = decodeParent(parentValue);
+  if (parentId) {
+    const parentTeam = teams.find((team) => team.id === parentId);
+    if (parentTeam?.companyTeamId) return parentTeam.companyTeamId;
+  }
+  if (reportsToUserId) {
+    const fromParent = resolveParentChainCompanyId(
+      reportsToUserId,
+      personParents,
+      companyOptions,
+    );
+    if (fromParent) return fromParent;
+  }
+  const preferred = (currentCompanyId ?? "").trim();
+  if (preferred && companyOptions.some((company) => company.id === preferred)) {
+    return preferred;
+  }
+  return companyOptions[0]?.id ?? "";
+}
+
 function CreateTeamForm({
   teams,
   companyOptions,
+  currentCompanyId = null,
+  personParents,
   roster,
   busy,
   onCancel,
@@ -1027,16 +1058,27 @@ function CreateTeamForm({
 }: {
   teams: OrgChartSectionRow[];
   companyOptions: CompanyOption[];
+  currentCompanyId?: string | null;
+  personParents: OrgChartPersonParentRow[];
   roster: PersonnelRosterRow[];
   busy: boolean;
   onCancel: () => void;
   onCreate: (companyTeamId: string, name: string, parent: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [companyId, setCompanyId] = useState(companyOptions[0]?.id ?? "");
   const [parentId, setParentId] = useState("");
-  const parents = parentChoices(null, companyId, teams, new Map());
-  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+  // Group chart: any team can be a parent; designation is inferred (no company picker).
+  const parents = useMemo(
+    () =>
+      teams
+        .filter((team) => team.isActive !== false)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    [teams],
+  );
+  const people = useMemo(
+    () => groupChartCandidates(roster, companyOptions),
+    [roster, companyOptions],
+  );
 
   return (
     <form
@@ -1044,6 +1086,13 @@ function CreateTeamForm({
       onSubmit={(event) => {
         event.preventDefault();
         const trimmed = name.trim();
+        const companyId = resolveNewTeamCompanyId(
+          parentId,
+          teams,
+          personParents,
+          companyOptions,
+          currentCompanyId,
+        );
         if (!trimmed || !companyId) return;
         onCreate(companyId, trimmed, parentId);
       }}
@@ -1059,27 +1108,13 @@ function CreateTeamForm({
           placeholder="e.g. Operations"
         />
       </Field>
-      {companyOptions.length > 1 ? (
-        <Field label="Company">
-          <select
-            value={companyId}
-            onChange={(event) => {
-              setCompanyId(event.target.value);
-              setParentId("");
-            }}
-            className={fieldClass}
-          >
-            {companyOptions.map((company) => (
-              <option key={company.id} value={company.id}>
-                {company.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      ) : null}
       <ParentField value={parentId} onChange={setParentId} teams={parents} people={people} />
       <div className="flex gap-2">
-        <Button type="submit" className="rounded-lg" disabled={busy || !name.trim() || !companyId}>
+        <Button
+          type="submit"
+          className="rounded-lg"
+          disabled={busy || !name.trim() || companyOptions.length === 0}
+        >
           Create team
         </Button>
         <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
