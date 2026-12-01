@@ -198,7 +198,7 @@ export function ManageChart({
     const ids = new Set<string>();
     for (const link of personParents) {
       ids.add(link.mergedSourceUserId);
-      ids.add(link.parentMergedSourceUserId);
+      if (link.parentMergedSourceUserId) ids.add(link.parentMergedSourceUserId);
     }
     for (const team of teams) if (team.reportsToUserId) ids.add(team.reportsToUserId);
     return [...ids]
@@ -206,7 +206,13 @@ export function ManageChart({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [personParents, teams, personNameById]);
   const parentOfPerson = useMemo(
-    () => new Map(personParents.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    () =>
+      new Map(
+        personParents.map((link) => [
+          link.mergedSourceUserId,
+          link.parentMergedSourceUserId ?? "",
+        ]),
+      ),
     [personParents],
   );
 
@@ -272,7 +278,7 @@ export function ManageChart({
       onMessage(
         parent
           ? `${childName} now reports to ${personNameById.get(parent) ?? "the selected person"}.`
-          : `${childName} no longer reports to anyone on this chart.`,
+          : `${childName} is at the top of the chart.`,
       );
     });
   }
@@ -1452,7 +1458,10 @@ function PersonChainEditor({
   onSave: (child: string, parent: string | null) => void;
 }) {
   const currentParentOf = useMemo(
-    () => new Map(links.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    () =>
+      new Map(
+        links.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId ?? ""]),
+      ),
     [links],
   );
   const [child, setChild] = useState(personId ?? "");
@@ -1481,7 +1490,10 @@ function PersonChainEditor({
   const parentOptions = reportsToCandidates.filter(
     (person) => person.mergedSourceUserId !== child && !below.has(person.mergedSourceUserId),
   );
-  const currentParent = child ? currentParentOf.get(child) ?? "" : "";
+  const hasChildLink = Boolean(child) && currentParentOf.has(child);
+  const currentParent = hasChildLink ? (currentParentOf.get(child) ?? "") : "";
+  // New people can be saved as roots even when reports-to is still "No one".
+  const canSave = Boolean(child) && (!hasChildLink || parent !== currentParent);
   const reportsHere = links
     .filter((link) => link.parentMergedSourceUserId === child)
     .map((link) => personNameById.get(link.mergedSourceUserId) ?? "Unknown person");
@@ -1504,7 +1516,7 @@ function PersonChainEditor({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!child || parent === currentParent) return;
+        if (!canSave) return;
         onSave(child, parent || null);
       }}
     >
@@ -1553,7 +1565,11 @@ function PersonChainEditor({
           onSelect={setParent}
           placeholder="Search people on this chart…"
           ariaLabel="Search reports-to person"
-          emptyText="No matching people on this chart."
+          emptyText={
+            parentOptions.length === 0
+              ? "No one else on this chart yet — keep “No one (top of chain)” selected."
+              : "No matching people on this chart."
+          }
           disabled={busy || !child}
           allowClear
           clearLabel="No one (top of chain)"
@@ -1567,17 +1583,13 @@ function PersonChainEditor({
         </div>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          className="rounded-lg"
-          disabled={busy || !child || parent === currentParent}
-        >
+        <Button type="submit" className="rounded-lg" disabled={busy || !canSave}>
           Save
         </Button>
         <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        {currentParent ? (
+        {hasChildLink && currentParent ? (
           <Button
             type="button"
             variant="outline"

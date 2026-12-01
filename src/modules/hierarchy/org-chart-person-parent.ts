@@ -2,5 +2,6 @@
 export type OrgChartPersonParentRow = {
   companyId: string;
   mergedSourceUserId: string;
-  parentMergedSourceUserId: string;
+  /** Null = on the chart as a root (top of chain). */
+  parentMergedSourceUserId: string | null;
 };

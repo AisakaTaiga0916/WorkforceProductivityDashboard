@@ -397,7 +397,8 @@ model OrgChartPersonParent {
   companyId                String   @map("company_id")
   company                  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   mergedSourceUserId       String   @map("merged_source_user_id")
-  parentMergedSourceUserId String   @map("parent_merged_source_user_id")
+  /// Null means this person is on the chart as a root (top of chain).
+  parentMergedSourceUserId String?  @map("parent_merged_source_user_id")
   createdAt                DateTime @default(now()) @map("created_at")
   updatedAt                DateTime @updatedAt @map("updated_at")
 

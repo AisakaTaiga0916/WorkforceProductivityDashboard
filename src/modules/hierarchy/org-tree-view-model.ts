@@ -94,7 +94,7 @@ export function buildOrgTreeViewModel(input: {
   personParents?: Array<{
     companyId: string;
     mergedSourceUserId: string;
-    parentMergedSourceUserId: string;
+    parentMergedSourceUserId: string | null;
   }>;
 }): OrgTreeViewModel {
   const companyIds = new Set(input.companyIds);
@@ -183,20 +183,22 @@ export function buildOrgTreeViewModel(input: {
 
   const hasMembership = (mergedId: string, companyId: string) =>
     (rosterById.get(mergedId)?.membershipCompanyIds ?? []).includes(companyId);
-  const personParentOf = new Map<string, string>();
+  const personParentOf = new Map<string, string | null>();
   for (const link of input.personParents ?? []) {
     if (!companyIds.has(link.companyId)) continue;
     if (!hasMembership(link.mergedSourceUserId, link.companyId)) continue;
-    if (!hasMembership(link.parentMergedSourceUserId, link.companyId)) continue;
-    personParentOf.set(link.mergedSourceUserId, link.parentMergedSourceUserId);
+    const parentId = link.parentMergedSourceUserId?.trim() || null;
+    if (parentId && !hasMembership(parentId, link.companyId)) continue;
+    personParentOf.set(link.mergedSourceUserId, parentId);
   }
   const personIds = new Set([
     ...teamsByPerson.keys(),
     ...personParentOf.keys(),
-    ...personParentOf.values(),
+    ...[...personParentOf.values()].filter((id): id is string => Boolean(id)),
   ]);
   const childPersonsOf = new Map<string, string[]>();
   for (const [child, parent] of personParentOf) {
+    if (!parent) continue;
     const list = childPersonsOf.get(parent) ?? [];
     list.push(child);
     childPersonsOf.set(parent, list);
