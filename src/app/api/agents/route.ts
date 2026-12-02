@@ -230,6 +230,19 @@ export async function GET(req: Request) {
     }
   }
 
+  if (
+    perms.isManagerScope &&
+    !anyCompany &&
+    !orgChartSectionId &&
+    !forMainAgentId &&
+    !positionCode &&
+    positionLevel == null &&
+    !assignToManager
+  ) {
+    const allowed = new Set(perms.managerScope?.agentIds ?? []);
+    payload = payload.filter((row) => allowed.has(row.id));
+  }
+
   if (assignToManager) {
     const mergedId = await resolveMergedSourceUserIdForSessionEmail(session.user.email);
     if (!mergedId) {

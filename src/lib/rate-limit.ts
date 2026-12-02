@@ -39,6 +39,39 @@ export async function rateLimit(opts: {
   }
 }
 
+/** Read the current window without consuming a hit (for pre-checks). */
+export async function peekRateLimit(opts: {
+  key: string;
+  limit: number;
+}): Promise<RateLimitResult> {
+  const client = await redisReady();
+  if (!client) {
+    return { allowed: true, remaining: opts.limit, retryAfterSec: 0 };
+  }
+  try {
+    const fullKey = KEY_PREFIX + opts.key;
+    const raw = await client.get(fullKey);
+    const count = raw ? Number.parseInt(raw, 10) || 0 : 0;
+    const allowed = count < opts.limit;
+    const remaining = Math.max(0, opts.limit - count);
+    const retryAfterSec = allowed ? 0 : Math.max(1, await client.ttl(fullKey));
+    return { allowed, remaining, retryAfterSec };
+  } catch {
+    return { allowed: true, remaining: opts.limit, retryAfterSec: 0 };
+  }
+}
+
+/** Clear a rate-limit window (e.g. after a successful login). */
+export async function clearRateLimit(key: string): Promise<void> {
+  const client = await redisReady();
+  if (!client) return;
+  try {
+    await client.del(KEY_PREFIX + key);
+  } catch {
+    // Best-effort; login still proceeds.
+  }
+}
+
 /** Best-effort client IP for rate-limit keys (proxy headers first). */
 export function clientIp(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-for");

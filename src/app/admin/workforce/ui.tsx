@@ -101,6 +101,8 @@ type Props = {
   currentCompanyId?: string | null;
   /** Team switcher lens label for Org Chart (null = All teams). */
   focusedTeamName?: string | null;
+  /** When present, roster/KPI scope is this manager's reporting teams, not the company. */
+  managerTeamNames?: string[];
   initialOrgSections?: OrgChartSectionRow[];
   initialOrgNodes?: OrgChartNodeRow[];
   initialOrgLabels?: OrgChartLabelRow[];
@@ -463,9 +465,23 @@ export function WorkforceClient(props: Props) {
                 ]
                   .filter(Boolean)
                   .join(", ") || "Workforce"}{" "}
-                for your current company. Activity uses today&apos;s HRIS clock-ins; roles and company
-                access are managed in Settings → User Management.
+                {props.managerTeamNames?.length ? "for your reporting teams" : "for your current company"}.
+                Activity uses today&apos;s HRIS clock-ins; roles and company access are managed in
+                Settings → User Management.
               </p>
+              {props.managerTeamNames?.length ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px]">
+                  <span className="font-semibold text-zinc-500 dark:text-zinc-400">Teams:</span>
+                  {props.managerTeamNames.map((name) => (
+                    <span
+                      key={name}
+                      className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-semibold text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
             <div className="inline-flex shrink-0 self-start rounded-lg border border-zinc-300 bg-zinc-100 p-0.5 text-xs font-semibold sm:self-auto dark:border-zinc-700 dark:bg-zinc-900">
               {showActivity ? (

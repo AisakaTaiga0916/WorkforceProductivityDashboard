@@ -59,6 +59,8 @@ function hasClockInForSourceId(
 export type OnDutyAgentSnapshot = {
   id: string;
   name: string;
+  /** HRIS merged source id, used for manager/team scope checks. */
+  mergedSourceUserId?: string;
   /** Merged HRIS email when available (used for search). */
   email?: string;
   /** Merged HRIS username when available (used for search, like the registry). */
@@ -104,6 +106,9 @@ type LoadOnDutyOptions = {
   roleFilter?: string;
   /** When true, only return personnel who are On Duty today. */
   onDutyOnly?: boolean;
+  /** Manager scope: only these merged/HRIS ids (and matching emails). */
+  mergedSourceUserIds?: readonly string[];
+  emails?: readonly string[];
 };
 
 function formatLastActivity(clockInAt: Date | null, dutyStatus: DutyStatus): string {
@@ -308,6 +313,7 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
     allAgents.push({
       id,
       name: row.name,
+      mergedSourceUserId: sourceKey,
       email: (row.email ?? "").trim().toLowerCase(),
       username: row.username,
       role,
@@ -330,16 +336,30 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
     return a.name.localeCompare(b.name);
   });
 
-  const companies = [...new Set(allAgents.map((agent) => agent.companyName))].sort((a, b) =>
-    a.localeCompare(b),
-  );
-
   let filtered = companyFilter
     ? allAgents.filter(
         (agent) =>
           agent.companyName === companyFilter || (agent.companyNames ?? []).includes(companyFilter),
       )
     : allAgents;
+
+  const scopeMergedIds = new Set(
+    (options.mergedSourceUserIds ?? []).map((id) => String(id ?? "").trim()).filter(Boolean),
+  );
+  const scopeEmails = new Set(
+    (options.emails ?? []).map((email) => email.trim().toLowerCase()).filter(Boolean),
+  );
+  if (scopeMergedIds.size > 0 || scopeEmails.size > 0) {
+    filtered = filtered.filter(
+      (agent) =>
+        (agent.mergedSourceUserId != null && scopeMergedIds.has(agent.mergedSourceUserId)) ||
+        (agent.email != null && scopeEmails.has(agent.email.toLowerCase())),
+    );
+  }
+
+  const companies = [...new Set(filtered.map((agent) => agent.companyName))].sort((a, b) =>
+    a.localeCompare(b),
+  );
 
   if (searchQuery) {
     filtered = filtered.filter(

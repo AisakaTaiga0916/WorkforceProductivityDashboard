@@ -174,12 +174,15 @@ async function searchTasks(
 
   let where: Prisma.KpiMaintenanceWhereInput = canAssignWork ? {} : {};
   let sectionAgentIds: Set<string> | null = null;
+  let sectionAgentEmails: string[] | null = null;
 
   if (canAssignWork && roleUsesCompanyDepartmentTaskAssignScope(session.user.role)) {
     const companyId = companyTeamId;
     const sectionScope = await resolveViewerOrgChartSectionScope(session.user.email);
     if (sectionScope.agentIds.length === 0 && !companyId) return [];
+    if (sectionScope.isManager && sectionScope.agentIds.length === 0) return [];
     sectionAgentIds = new Set(sectionScope.agentIds);
+    sectionAgentEmails = sectionScope.agentEmails ?? [];
     const companyAgents = companyId
       ? new Set(await loadAgentIdsForCompanyTeam(companyId))
       : null;
@@ -191,7 +194,13 @@ async function searchTasks(
           : [...sectionAgentIds];
     if (allowed.length === 0) return [];
     sectionAgentIds = new Set(allowed);
-    where = { assignedAgentId: { in: allowed } };
+    const or: Prisma.KpiMaintenanceWhereInput[] = [
+      { assignedAgentId: { in: allowed } },
+    ];
+    for (const email of sectionAgentEmails) {
+      or.push({ createdBy: { equals: email, mode: "insensitive" } });
+    }
+    where = { OR: or };
   } else if (canAssignWork && companyTeamId) {
     const agentIds = await loadAgentIdsForCompanyTeam(companyTeamId);
     const companyScopeOr: Prisma.KpiMaintenanceWhereInput[] = [
@@ -215,11 +224,17 @@ async function searchTasks(
       assignedAgentId: true,
       subKpis: true,
       frequency: true,
+      createdBy: true,
     },
   });
 
   const filtered = rows.filter((row) => {
-    if (sectionAgentIds && !kpiRowInSectionAgentScope(row, sectionAgentIds)) return false;
+    if (
+      sectionAgentIds &&
+      !kpiRowInSectionAgentScope(row, sectionAgentIds, sectionAgentEmails)
+    ) {
+      return false;
+    }
     if (!canAssignWork && operatorId) {
       const visible =
         row.assignedAgentId === operatorId || hasSubKpiAssignedTo(row.subKpis, operatorId);
@@ -278,16 +293,18 @@ async function searchTravelOrders(
   allVisible: boolean,
   gatePassOnly: boolean,
   companyTeamId: string | null,
+  managerAgentIds: readonly string[] | null,
 ): Promise<GlobalSearchResult[]> {
   const q = query.trim();
   if (!q) return [];
-  if (!operatorId && !allVisible) return [];
+  if (!operatorId && !allVisible && !managerAgentIds?.length) return [];
 
   const rows = await findTravelOrdersVisibleToAgent({
     companyTeamId,
     agentId: operatorId,
     gatePassOnly,
     allVisible,
+    managerAgentIds: managerAgentIds ?? undefined,
   });
 
   return rows
@@ -378,7 +395,16 @@ export async function runGlobalSearch(
     canSearchTasks
       ? searchTasks(session, q, perKind.task, operatorId, perms.canAssignWork, companyTeamId)
       : Promise.resolve([]),
-    searchTravelOrders(session, q, perKind.travel, operatorId, allVisible, gatePassOnly, companyTeamId),
+    searchTravelOrders(
+      session,
+      q,
+      perKind.travel,
+      operatorId,
+      allVisible,
+      gatePassOnly,
+      companyTeamId,
+      perms.managerScope?.agentIds ?? null,
+    ),
     searchUsers(session, q, perKind.user, companyTeamId),
     canSearchTasks
       ? searchProjects(session, q, perKind.project, operatorId, perms.canAssignWork, companyTeamId)

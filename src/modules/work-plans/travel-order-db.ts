@@ -910,6 +910,11 @@ export async function findTravelOrdersVisibleToAgent(input: {
   companyTeamId: string | null;
   agentId: string | null;
   /**
+   * Manager downline: include plans where any of these agents is the creator,
+   * traveler, driver, approver, or confirmer.
+   */
+  managerAgentIds?: readonly string[];
+  /**
    * When true (Personnel-Guard), list SUBMITTED + APPROVED Work Plans / travel
    * orders site-wide — not limited to gate_pass_included or company membership.
    */
@@ -922,7 +927,22 @@ export async function findTravelOrdersVisibleToAgent(input: {
 }): Promise<TravelOrderRow[]> {
   const companyTeamId = input.companyTeamId?.trim() || null;
   const agentId = input.agentId?.trim() || null;
-  if (!input.gatePassOnly && !input.allVisible && !companyTeamId && !agentId) return [];
+  const managerAgentIds = [
+    ...new Set(
+      (input.managerAgentIds ?? [])
+        .map((id) => String(id ?? "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (
+    !input.gatePassOnly &&
+    !input.allVisible &&
+    !companyTeamId &&
+    !agentId &&
+    managerAgentIds.length === 0
+  ) {
+    return [];
+  }
 
   return withTravelOrderFallback("findTravelOrdersVisibleToAgent", [], async () => {
   const selectSql = Prisma.sql`
@@ -1001,19 +1021,31 @@ export async function findTravelOrdersVisibleToAgent(input: {
   } else if (input.allVisible) {
     // Platform-wide view (SuperAdmin / elevated admin without company scope).
     whereSql = Prisma.sql`TRUE`;
-  } else if (agentId) {
-    // Stakeholder scope only — not every order in the company.
+  } else if (agentId || managerAgentIds.length > 0) {
+    // Stakeholder scope only — not every order in the company. Managers also
+    // include plans where a downline report is involved as traveler/approver.
+    const visibleAgentIds = [
+      ...new Set([...(agentId ? [agentId] : []), ...managerAgentIds]),
+    ];
     whereSql = Prisma.sql`(
-      t.created_by_agent_id = ${agentId}
-      OR t.approved_by_agent_id = ${agentId}
-      OR t.confirmation_by_agent_id = ${agentId}
-      OR t.driver_agent_id = ${agentId}
-      OR t.traveler_agent_ids @> ${JSON.stringify([agentId])}::jsonb
-      OR t.approved_by_agent_ids @> ${JSON.stringify([agentId])}::jsonb
+      t.created_by_agent_id IN (${Prisma.join(visibleAgentIds)})
+      OR t.approved_by_agent_id IN (${Prisma.join(visibleAgentIds)})
+      OR t.confirmation_by_agent_id IN (${Prisma.join(visibleAgentIds)})
+      OR t.driver_agent_id IN (${Prisma.join(visibleAgentIds)})
+      OR EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(COALESCE(t.traveler_agent_ids, '[]'::jsonb)) AS traveler_id
+        WHERE traveler_id = ANY(${visibleAgentIds}::text[])
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(COALESCE(t.approved_by_agent_ids, '[]'::jsonb)) AS approver_id
+        WHERE approver_id = ANY(${visibleAgentIds}::text[])
+      )
       OR EXISTS (
         SELECT 1
         FROM jsonb_array_elements(COALESCE(t.approval_levels, '[]'::jsonb)) AS lvl
-        WHERE COALESCE(lvl->>'agentId', '') = ${agentId}
+        WHERE COALESCE(lvl->>'agentId', '') = ANY(${visibleAgentIds}::text[])
       )
     )`;
   } else if (companyTeamId) {

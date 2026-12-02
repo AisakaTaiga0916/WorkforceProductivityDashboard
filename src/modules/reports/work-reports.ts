@@ -331,6 +331,22 @@ async function loadVisiblePlans(session: Session, viewer: ReportViewer): Promise
       select,
     });
   }
+  if (perms.managerScope?.isManager) {
+    // Managers report on their own plans plus plans involving their downline.
+    const rows = await findTravelOrdersVisibleToAgent({
+      companyTeamId: viewer.companyFilterId,
+      agentId: perms.operator?.id ?? null,
+      managerAgentIds: perms.managerScope.agentIds,
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      approvalLevels: r.approvalLevels,
+      createdAt: r.createdAt,
+      companyTeamId: r.companyTeamId,
+      createdByAgentId: r.createdByAgentId,
+    }));
+  }
   if (perms.canAssignWork) {
     // Company admins report on every plan in the current company.
     return prisma.travelOrder.findMany({

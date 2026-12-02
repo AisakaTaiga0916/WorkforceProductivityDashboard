@@ -12,6 +12,7 @@ import { prismaPrimary, prismaSecondary } from "@/modules/platform/db/prisma";
 import { normalizePersonName } from "@/lib/person-name";
 import { normalizePortalRole } from "@/lib/staff-role";
 import { Prisma } from "@prisma/client/primary";
+import type { ManagerScope } from "@/modules/platform/scope/org-chart-section-scope";
 
 export type PersonnelRosterRow = {
   /** HRIS / merged_users primary key */
@@ -49,6 +50,27 @@ export type PersonnelAccountsPayload = {
   /** Display label for the roster source (the imported HRIS snapshot). */
   secondaryDatabaseName: string;
 };
+
+/** Narrow a company roster to the manager's org-chart teams when they manage people. */
+export function filterPersonnelAccountsForManagerScope(
+  payload: PersonnelAccountsPayload,
+  managerScope: ManagerScope | null | undefined,
+): PersonnelAccountsPayload {
+  if (!managerScope?.isManager) return payload;
+  const agentIds = new Set(managerScope.agentIds);
+  const emails = new Set(
+    managerScope.agentEmails.map((email) => email.trim().toLowerCase()).filter(Boolean),
+  );
+  const mergedIds = new Set(managerScope.mergedSourceUserIds);
+  return {
+    ...payload,
+    personnel: payload.personnel.filter((row) => {
+      if (row.agentId && agentIds.has(row.agentId)) return true;
+      if (emails.has(row.email.trim().toLowerCase())) return true;
+      return mergedIds.has(row.mergedSourceUserId);
+    }),
+  };
+}
 
 type MergedStaffRow = {
   source_user_id: bigint;

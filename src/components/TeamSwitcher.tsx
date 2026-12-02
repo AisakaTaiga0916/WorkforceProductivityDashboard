@@ -113,6 +113,27 @@ export function TeamSwitcher({
     );
   }
 
+  // Managers are scoped to every team that reports to them, so show that list
+  // directly instead of making them pick one in a dropdown.
+  if (!global) {
+    return (
+      <ul
+        className={cn("mt-1 flex flex-wrap gap-1", className)}
+        aria-label="Teams reporting to you"
+      >
+        {teams.map((team) => (
+          <li
+            key={team.id}
+            className="max-w-full truncate rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+            title={teamOptionLabel(team, teams)}
+          >
+            {teamOptionLabel(team, teams)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <div className={className}>
       <label className="sr-only" htmlFor="team-switcher">

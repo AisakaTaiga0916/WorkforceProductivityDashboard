@@ -76,6 +76,7 @@ export async function GET() {
     const rows = await findTravelOrdersVisibleToAgent({
       companyTeamId,
       agentId: operatorId,
+      managerAgentIds: perms.managerScope?.agentIds,
       gatePassOnly,
       allVisible,
     });

@@ -281,7 +281,10 @@ export async function verifyMergedUserPassword(
  * Force-copy passwords (and basic identity fields) from live HRIS → merged_users.
  * Safe to call periodically; idempotent.
  */
-export async function syncHrisPasswordsIntoMerged(): Promise<{ updated: number }> {
+export async function syncHrisPasswordsIntoMerged(): Promise<{
+  updated: number;
+  statusUpdated: number;
+}> {
   const db = await resolveLiveHrisDbAvailable();
   const tags = resolveHrisSourceTags();
   const tagList = tags.map(() => "?").join(",");
@@ -308,6 +311,23 @@ export async function syncHrisPasswordsIntoMerged(): Promise<{ updated: number }
     ...tags,
   );
 
+  // Mirror live HRIS active state even when the password already matches.
+  // The password update above only touches rows whose hash changed, which
+  // previously left HRIS deactivations stuck at is_active = 1 in merged.
+  const statusUpdated = await client.$executeRawUnsafe(
+    `
+    UPDATE merged_users m
+    INNER JOIN \`${db}\`.users h ON h.id = m.source_user_id
+    SET
+      m.is_active = IF(h.is_active, 1, 0),
+      m.updated_at = CURRENT_TIMESTAMP
+    WHERE m.source_database IN (${tagList})
+      AND h.is_active IS NOT NULL
+      AND m.is_active <> IF(h.is_active, 1, 0)
+    `,
+    ...tags,
+  );
+
   await prismaSecondary.$executeRawUnsafe(
     `
     UPDATE merged_users pt
@@ -324,7 +344,7 @@ export async function syncHrisPasswordsIntoMerged(): Promise<{ updated: number }
     ...tags,
   );
 
-  return { updated: Number(updated) };
+  return { updated: Number(updated), statusUpdated: Number(statusUpdated) };
 }
 
 /**

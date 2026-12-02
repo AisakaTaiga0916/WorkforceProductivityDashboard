@@ -79,11 +79,13 @@ export async function GET() {
     : new Set<string>();
 
   const lockedAgentIds =
-    companyId && sectionAgentIds.size > 0
-      ? [...sectionAgentIds].filter((id) => companyAgentIds.has(id))
-      : companyId
-        ? [...companyAgentIds]
-        : [...sectionAgentIds];
+    sectionScope.isManager
+      ? [...sectionAgentIds].filter((id) => !companyId || companyAgentIds.has(id))
+      : companyId && sectionAgentIds.size > 0
+        ? [...sectionAgentIds].filter((id) => companyAgentIds.has(id))
+        : companyId
+          ? [...companyAgentIds]
+          : [...sectionAgentIds];
 
   return NextResponse.json({
     elevated: false,

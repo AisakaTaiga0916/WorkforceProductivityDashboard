@@ -40,6 +40,10 @@ export type ProjectViewer = {
    * list/detail visibility keys off these agents instead of company alone.
    */
   sectionAgentIds: string[];
+  /** Manager downline emails, matched against Project.createdBy. */
+  createdByEmails: string[];
+  /** True when the viewer has org-chart reports; never widen to the whole company. */
+  isManager: boolean;
 };
 
 export async function resolveProjectViewer(session: {
@@ -52,7 +56,12 @@ export async function resolveProjectViewer(session: {
     isGlobal ? Promise.resolve([] as string[]) : resolveStaffCompanyIds(session.user.email),
     !isGlobal && roleUsesCompanyDepartmentTaskAssignScope(role)
       ? resolveViewerOrgChartSectionScope(session.user.email)
-      : Promise.resolve({ sectionIds: [] as string[], agentIds: [] as string[] }),
+      : Promise.resolve({
+          sectionIds: [] as string[],
+          agentIds: [] as string[],
+          agentEmails: [] as string[],
+          isManager: false,
+        }),
   ]);
   return {
     role,
@@ -60,6 +69,8 @@ export async function resolveProjectViewer(session: {
     operatorAgentId: ops.operator?.id ?? null,
     companyIds,
     sectionAgentIds: sectionScope.agentIds,
+    createdByEmails: sectionScope.agentEmails ?? [],
+    isManager: sectionScope.isManager === true,
   };
 }
 
@@ -82,7 +93,8 @@ export function projectWhereForViewer(viewer: ProjectViewer): Prisma.ProjectWher
   const ors: Prisma.ProjectWhereInput[] = [];
 
   // Admin / Personnel with org-chart membership: team tree agents (not company-wide).
-  if (viewer.sectionAgentIds.length > 0) {
+  // Managers stay on their exact downline even when none of it maps to an agent row.
+  if (viewer.sectionAgentIds.length > 0 || viewer.isManager) {
     ors.push({ leadAgentId: { in: viewer.sectionAgentIds } });
     ors.push({
       phases: { some: { assignedAgentId: { in: viewer.sectionAgentIds } } },
@@ -107,6 +119,12 @@ export function projectWhereForViewer(viewer: ProjectViewer): Prisma.ProjectWher
     });
   } else if (viewer.companyIds.length > 0) {
     ors.push({ scopedCompanyTeamId: { in: viewer.companyIds } });
+  }
+
+  for (const email of viewer.createdByEmails ?? []) {
+    const trimmed = email.trim();
+    if (!trimmed) continue;
+    ors.push({ createdBy: { equals: trimmed, mode: "insensitive" } });
   }
 
   if (viewer.operatorAgentId) {
@@ -498,6 +516,8 @@ export async function createProject(
       status: "PENDING",
       dueDate: input.dueDate,
       scopedCompanyTeamId: input.scopedCompanyTeamId,
+      // Creator is lead so membership-scoped viewers can always read their own project.
+      leadAgentId: viewer.operatorAgentId,
       originJobOrderTicketId: input.originJobOrderTicketId,
       createdBy,
       createdByRole: session.user.role,
