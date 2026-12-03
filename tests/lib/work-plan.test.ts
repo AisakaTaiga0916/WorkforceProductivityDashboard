@@ -167,12 +167,13 @@ describe("work plan validation", () => {
     assert.equal(validateWorkPlanDraft(draft), null);
   });
 
-  it("allows empty expected outcome and empty expected results", () => {
+  it("requires at least one expected result row with deliverable and target date", () => {
     const draft = emptyWorkPlanDraft({
       workPlan: emptyWorkPlanMeta({
         ...completeMeta(),
-        expectedOutcome: "",
-        expectedResults: [{ deliverable: "", targetDate: "" }],
+        expectedResults: [
+          { deliverable: "Weekly activity report", targetDate: "2026-12-10" },
+        ],
       }),
       approvalLevels: [
         { level: 1, agentId: "mgr1", optional: false },

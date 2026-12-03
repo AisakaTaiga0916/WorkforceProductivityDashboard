@@ -896,10 +896,13 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
     return "Justification is required.";
   }
 
-  // Expected results are optional; if a row is started, require both fields.
+  // Expected results are required: at least one row with both deliverable and target date.
   const filledResults = m.expectedResults.filter(
     (r) => r.deliverable.trim() || r.targetDate.trim(),
   );
+  if (filledResults.length === 0) {
+    return "Add at least one Expected Result / Deliverable with a Target Date.";
+  }
   for (let i = 0; i < filledResults.length; i++) {
     const r = filledResults[i]!;
     if (!r.deliverable.trim()) {

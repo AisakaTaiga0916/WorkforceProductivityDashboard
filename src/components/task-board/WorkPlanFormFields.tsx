@@ -502,7 +502,7 @@ export function WorkPlanFormFields({
   return (
     <div className="space-y-3">
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Optional — add deliverable rows only if needed. If you fill either field on a row, both
+        Add at least one Expected Result / Deliverable with a Target Date. Both fields on a row
         are required.
       </p>
       <div className="flex justify-end">
@@ -516,7 +516,7 @@ export function WorkPlanFormFields({
           }
         >
           <Plus className="mr-1 h-3.5 w-3.5" />
-          Add
+          Add result
         </Button>
       </div>
       {meta.expectedResults.map((row, index) => (
@@ -524,28 +524,41 @@ export function WorkPlanFormFields({
           key={`result-${index}`}
           className="grid gap-2 rounded-xl border border-zinc-200 p-3 sm:grid-cols-[1fr_auto_auto] dark:border-zinc-700"
         >
-          <Input
-            placeholder="Expected Result / Deliverable (optional)"
-            value={row.deliverable}
-            disabled={disabled}
-            onChange={(e) => {
-              const expectedResults = meta.expectedResults.map((r, i) =>
-                i === index ? { ...r, deliverable: e.target.value } : r,
-              );
-              patch({ expectedResults });
-            }}
-          />
-          <Input
-            placeholder="Target Date (optional)"
-            value={row.targetDate}
-            disabled={disabled}
-            onChange={(e) => {
-              const expectedResults = meta.expectedResults.map((r, i) =>
-                i === index ? { ...r, targetDate: e.target.value } : r,
-              );
-              patch({ expectedResults });
-            }}
-          />
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-500">
+              Expected Result / Deliverable <span className="text-rose-600">*</span>
+            </span>
+            <Input
+              placeholder="Expected Result / Deliverable"
+              value={row.deliverable}
+              disabled={disabled}
+              onChange={(e) => {
+                const expectedResults = meta.expectedResults.map((r, i) =>
+                  i === index ? { ...r, deliverable: e.target.value } : r,
+                );
+                patch({ expectedResults });
+              }}
+              className="min-w-0 flex-1"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-500">
+              Target Date <span className="text-rose-600">*</span>
+            </span>
+            <Input
+              type="date"
+              placeholder="Target Date"
+              value={row.targetDate}
+              disabled={disabled}
+              onChange={(e) => {
+                const expectedResults = meta.expectedResults.map((r, i) =>
+                  i === index ? { ...r, targetDate: e.target.value } : r,
+                );
+                patch({ expectedResults });
+              }}
+              className="min-w-0 flex-1"
+            />
+          </label>
           {meta.expectedResults.length > 1 ? (
             <button
               type="button"
