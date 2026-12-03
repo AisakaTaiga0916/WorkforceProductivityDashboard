@@ -627,7 +627,7 @@ export function GuardGatePassBoard({
           Loading gate-pass trips…
         </div>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[
             { column: "in" as BoardColumn, items: inOrders },
             { column: "out" as BoardColumn, items: outOrders },
