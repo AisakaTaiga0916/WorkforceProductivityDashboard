@@ -235,6 +235,16 @@ export type WorkPlanDraft = {
   confirmationByAgentId: string;
 };
 
+/** A Work Plan draft saved to the account (server), resumable from any device. */
+export type WorkPlanSavedDraftDto = {
+  id: string;
+  title: string;
+  companyTeamId: string | null;
+  draft: WorkPlanDraft;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export function emptyVenue(partial?: Partial<WorkPlanVenue>): WorkPlanVenue {
   return {
     label: partial?.label ?? "",

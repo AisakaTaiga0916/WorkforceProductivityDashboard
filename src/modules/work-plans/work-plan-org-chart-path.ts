@@ -147,6 +147,12 @@ export function ensureInternalAuditBeforeAuditCommittee(opts: {
 
 export type WorkPlanOrgChartApprovalPath = {
   requestorAgentId: string;
+  /**
+   * Requestor belongs to an org-chart team (section). Individuals with no team
+   * designation keep the original approval sequence: trip-ticket adjustments
+   * are not applied to their seats.
+   */
+  requestorHasTeamDesignation: boolean;
   requestorOrgLayer: number | null;
   seats: TravelOrderOrgChartPathSeat[];
   /** True when no seats could be filled, or requestor is already at Layer 2 or above. */
@@ -557,6 +563,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   if (!agentId) {
     return {
       requestorAgentId: "",
+      requestorHasTeamDesignation: false,
       requestorOrgLayer: null,
       seats: [emptyFallbackSeat()],
       usedFallback: true,
@@ -614,8 +621,15 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     layerByNodeId,
     nodeById,
     nodeByMergedId,
+    // Only team-chained seats are affected; with no section the flag is inert.
     dropRocelyn: opts?.includesTravel === true,
   });
+
+  // Individuals with no team designation (no org-chart section) keep the
+  // original approval sequence — the trip-ticket Rocelyn drop does not apply.
+  const requestorHasTeamDesignation = Boolean(sectionHeadResult.sectionId);
+  const applyTripTicketSeats =
+    opts?.includesTravel === true && requestorHasTeamDesignation;
 
   const defaults = await resolveWorkPlanRequestorDefaults(
     agentId,
@@ -708,7 +722,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
         ? designations.get(seat.mergedSourceUserId)
         : null) ?? "",
   }));
-  if (opts?.includesTravel === true) {
+  if (applyTripTicketSeats) {
     labeledSeats = filterRocelynFromWorkPlanSeats(labeledSeats);
   }
 
@@ -720,6 +734,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   if (labeledSeats.length === 0) {
     return {
       requestorAgentId: agentId,
+      requestorHasTeamDesignation,
       requestorOrgLayer,
       seats: [emptyFallbackSeat()],
       usedFallback: true,
@@ -732,6 +747,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     labeledSeats.some((s) => !s.agentId) || !recommendedConfirmation.agentId;
   return {
     requestorAgentId: agentId,
+    requestorHasTeamDesignation,
     requestorOrgLayer,
     seats: labeledSeats,
     usedFallback,

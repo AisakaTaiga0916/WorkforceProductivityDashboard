@@ -26,6 +26,11 @@ import {
   fetchTravelOrderWithTimeout,
   isTravelOrderNetworkFailure,
 } from "@/lib/offline/travel-order-sync";
+import {
+  deleteWorkPlanDraft,
+  getWorkPlanDraft,
+  saveWorkPlanDraft,
+} from "@/lib/work-plan-drafts";
 import { type TravelOrderApprovalLevelDraft } from "@/modules/work-plans/travel-order";
 import {
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
@@ -100,6 +105,8 @@ export function TravelOrderRequestModal({
   void _allowEditDetails;
   const online = useOnlineStatus();
   const [localDraftId, setLocalDraftId] = useState(() => newTravelOrderOfflineId("todraft"));
+  /** Account (server) draft id once this form has been saved online. */
+  const [serverDraftId, setServerDraftId] = useState<string | null>(null);
   const [draft, setDraft] = useState<WorkPlanDraft>(() => emptyWorkPlanDraft());
   const [allAgents, setAllAgents] = useState<AgentOption[]>([]);
   const [busy, setBusy] = useState(false);
@@ -112,11 +119,15 @@ export function TravelOrderRequestModal({
   const [orgPathLoading, setOrgPathLoading] = useState(false);
   const [orgPathError, setOrgPathError] = useState<string | null>(null);
   const [wizardStepId, setWizardStepId] = useState<WorkPlanSectionId>("general");
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const quietAutosaveClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** When trip ticket toggles, re-apply seats even if approval levels already exist. */
   const reapplyOrgPathSeatsRef = useRef(false);
   const includesTravel = draft.workPlan.includesTravel === true;
+  /**
+   * Individuals with no org-chart team designation keep the original approval
+   * sequence: trip-ticket options neither drop Rocelyn nor truncate a seat.
+   */
+  const requestorHasTeam = orgPath?.requestorHasTeamDesignation !== false;
+  const dropRocelynForTravel = includesTravel && requestorHasTeam;
 
   const effectiveMainTask =
     deriveWorkPlanOrderRequest(draft.workPlan).slice(0, 160) ||
@@ -261,6 +272,7 @@ export function TravelOrderRequestModal({
     setDraftNotice(null);
     setQueuedOffline(false);
     setConfirmDiscardDraft(false);
+    setServerDraftId(null);
     setOrgPath(null);
     setOrgPathError(null);
     setWizardStepId("general");
@@ -287,8 +299,16 @@ export function TravelOrderRequestModal({
           setLocalDraftId(existing.localId);
           setDraft(emptyWorkPlanDraft(existing.workPlanDraft));
         } else {
+          // Server-saved drafts share the ?draft= route param with local drafts.
+          const saved = await getWorkPlanDraft(resumeLocalId).catch(() => null);
+          if (cancelled) return;
           setLocalDraftId(newTravelOrderOfflineId("todraft"));
-          setDraft(emptyWorkPlanDraft());
+          if (saved) {
+            setServerDraftId(saved.id);
+            setDraft(emptyWorkPlanDraft(saved.draft));
+          } else {
+            setDraft(emptyWorkPlanDraft());
+          }
         }
       } else {
         setLocalDraftId(newTravelOrderOfflineId("todraft"));
@@ -392,8 +412,10 @@ export function TravelOrderRequestModal({
           setOrgPath(null);
           return;
         }
+        const appliesTripTicket =
+          includesTravel && body.requestorHasTeamDesignation !== false;
         const seats =
-          includesTravel && body.seats?.length
+          appliesTripTicket && body.seats?.length
             ? filterRocelynFromWorkPlanSeats(body.seats)
             : (body.seats ?? []);
         const nextPath = { ...body, seats };
@@ -461,13 +483,13 @@ export function TravelOrderRequestModal({
             if (confirmerId) next = { ...next, confirmationByAgentId: confirmerId };
           }
           const seats =
-            includesTravel && body.seats?.length
+            appliesTripTicket && body.seats?.length
               ? filterRocelynFromWorkPlanSeats(body.seats)
               : (body.seats ?? []);
           const hasFilled = next.approvalLevels.some((l) => l.agentId.trim());
           if (hasFilled && !forceReapply) return next;
           const levels = buildWorkPlanApprovalLevelsFromSeats(seats, {
-            tripTicket: next.workPlan.tripTicket === true,
+            tripTicket: next.workPlan.tripTicket === true && appliesTripTicket,
           });
           if (levels.length === 0) return next;
           return { ...next, approvalLevels: levels };
@@ -515,10 +537,36 @@ export function TravelOrderRequestModal({
     });
   }, [open, companyScopeAgentId, allAgents]);
 
-  async function saveDraftLocal(options?: { quiet?: boolean }) {
-    const quiet = options?.quiet === true;
+  /** Explicit Save draft: account copy when online, device copy offline. */
+  async function saveDraft() {
+    if (!isBrowserOnline()) {
+      await saveDraftLocal();
+      return;
+    }
     setDraftSaving(true);
-    if (!quiet) setError(null);
+    setError(null);
+    try {
+      const saved = await saveWorkPlanDraft({ id: serverDraftId, draft });
+      setServerDraftId(saved.id);
+      // The account copy is now the source of truth; drop the device backup.
+      void deleteOfflineDraft(localDraftId).catch(() => undefined);
+      setDraftNotice("Draft saved to your account. Resume it from Work Plans.");
+      onDraftSaved?.();
+    } catch (err) {
+      if (isTravelOrderNetworkFailure(err)) {
+        await saveDraftLocal();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Could not save draft.");
+    } finally {
+      setDraftSaving(false);
+    }
+  }
+
+  /** Offline fallback for Save draft — device-local copy (no autosave). */
+  async function saveDraftLocal() {
+    setDraftSaving(true);
+    setError(null);
     try {
       await saveOfflineDraft({
         localId: localDraftId,
@@ -530,54 +578,14 @@ export function TravelOrderRequestModal({
         attachmentNames: [],
         syncStatus: "draft",
       });
-      if (quiet) {
-        setDraftNotice("Autosaved");
-        if (quietAutosaveClearRef.current) clearTimeout(quietAutosaveClearRef.current);
-        quietAutosaveClearRef.current = setTimeout(() => {
-          setDraftNotice((prev) => (prev === "Autosaved" ? null : prev));
-        }, 2000);
-        // Quiet autosave must not notify the parent — onDraftSaved closes the create modal.
-      } else {
-        setDraftNotice("Draft saved. You can resume it from Travel Orders.");
-        onDraftSaved?.();
-      }
+      setDraftNotice("Draft saved. You can resume it from Travel Orders.");
+      onDraftSaved?.();
     } catch (err) {
-      if (!quiet) {
-        setError(err instanceof Error ? err.message : "Could not save draft.");
-      }
+      setError(err instanceof Error ? err.message : "Could not save draft.");
     } finally {
       setDraftSaving(false);
     }
   }
-
-  // Debounced autosave when draft has content.
-  useEffect(() => {
-    if (!open || busy || draftSaving) return;
-    const hasContent = offlineDraftHasContent({
-      workPlanDraft: draft,
-      draft: null,
-      attachmentNames: [],
-    });
-    if (!hasContent) return;
-
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = setTimeout(() => {
-      void saveDraftLocal({ quiet: true });
-    }, 2500);
-
-    return () => {
-      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    };
-    // Intentionally depend on draft; saveDraftLocal closes over latest values.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce on content changes only
-  }, [open, busy, draft, localDraftId]);
-
-  useEffect(() => {
-    return () => {
-      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-      if (quietAutosaveClearRef.current) clearTimeout(quietAutosaveClearRef.current);
-    };
-  }, []);
 
   // Snapshot rule: once seats exist on the draft, org-path refresh must not
   // rewrite agent IDs (chart edits / re-fetch). Empty drafts get initial seats;
@@ -589,7 +597,7 @@ export function TravelOrderRequestModal({
         return {
           ...current,
           approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
-            tripTicket: current.workPlan.tripTicket === true,
+            tripTicket: current.workPlan.tripTicket === true && requestorHasTeam,
           }),
         };
       }
@@ -605,7 +613,7 @@ export function TravelOrderRequestModal({
       if (same) return current;
       return { ...current, approvalLevels: next };
     });
-  }, [orgPath]);
+  }, [orgPath, requestorHasTeam]);
 
   async function submit() {
     // Ensure seat structure exists before validate when org path loaded but levels empty.
@@ -614,7 +622,7 @@ export function TravelOrderRequestModal({
       draftToValidate = {
         ...draft,
         approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
-          tripTicket: draft.workPlan.tripTicket === true,
+          tripTicket: draft.workPlan.tripTicket === true && requestorHasTeam,
         }),
       };
       setDraft(draftToValidate);
@@ -705,6 +713,9 @@ export function TravelOrderRequestModal({
           return;
         }
         void deleteOfflineDraft(localDraftId).catch(() => undefined);
+        if (serverDraftId) {
+          void deleteWorkPlanDraft(serverDraftId).catch(() => undefined);
+        }
         onCreated({
           kpiId,
           travelOrderId: body.travelOrder?.id ?? null,
@@ -732,14 +743,14 @@ export function TravelOrderRequestModal({
   function applyOrgChartRecommendations() {
     if (!orgPath?.seats?.length && !orgPath?.recommendedConfirmation?.agentId) return;
     const seats =
-      includesTravel && orgPath.seats?.length
+      dropRocelynForTravel && orgPath.seats?.length
         ? filterRocelynFromWorkPlanSeats(orgPath.seats)
         : (orgPath.seats ?? []);
     const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
     setDraft((prev) => {
       const levels = seats.length
         ? buildWorkPlanApprovalLevelsFromSeats(seats, {
-            tripTicket: prev.workPlan.tripTicket === true,
+            tripTicket: prev.workPlan.tripTicket === true && requestorHasTeam,
           })
         : [];
       return {
@@ -754,12 +765,14 @@ export function TravelOrderRequestModal({
   function setTripTicket(enabled: boolean) {
     setDraft((prev) => {
       const nextWorkPlan = { ...prev.workPlan, tripTicket: enabled };
+      // No team designation: keep the original sequence of approvals.
+      if (!requestorHasTeam) return { ...prev, workPlan: nextWorkPlan };
       if (orgPath?.seats?.length) {
         return {
           ...prev,
           workPlan: nextWorkPlan,
           approvalLevels: buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
-            tripTicket: enabled,
+            tripTicket: enabled && requestorHasTeam,
           }),
         };
       }
@@ -875,8 +888,8 @@ export function TravelOrderRequestModal({
             variant="outline"
             size="sm"
             disabled={busy || draftSaving}
-            title="Save this travel order locally and finish it later"
-            onClick={() => void saveDraftLocal()}
+            title="Save this work plan to your account and finish it later"
+            onClick={() => void saveDraft()}
           >
             {draftSaving ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
             Save draft
@@ -942,10 +955,10 @@ export function TravelOrderRequestModal({
             <WorkPlanApprovalRecommendationGuide
   seats={
     workPlanApprovalSeatsForTripTicket(
-      includesTravel && orgPath?.seats?.length
+      dropRocelynForTravel && orgPath?.seats?.length
         ? filterRocelynFromWorkPlanSeats(orgPath.seats)
         : (orgPath?.seats ?? []),
-      draft.workPlan.tripTicket === true,
+      draft.workPlan.tripTicket === true && requestorHasTeam,
     )
   }
   requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
@@ -998,9 +1011,11 @@ export function TravelOrderRequestModal({
               approve — org chart changes later do not rewrite this list. After all approvers
               sign, the confirmer closes the work plan. Every seat is required; you can change
               any suggested person
-              {draft.workPlan.tripTicket
-                ? ". Trip Ticket is on, so the final Layer 2 approver is omitted."
-                : "."}
+              {!requestorHasTeam && (includesTravel || draft.workPlan.tripTicket)
+                ? ". This requestor has no team designation, so the original approval sequence is kept."
+                : draft.workPlan.tripTicket
+                  ? ". Trip Ticket is on, so the final Layer 2 approver is omitted."
+                  : "."}
             </p>
           </div>
         ) : null}

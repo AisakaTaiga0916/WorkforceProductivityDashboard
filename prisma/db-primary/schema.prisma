@@ -256,6 +256,7 @@ model Agent {
   issuedWorkforceCases     WorkforceCase[] @relation("WorkforceCaseIssuer")
   receivedWorkforceCases   WorkforceCase[] @relation("WorkforceCaseRecipient")
   workforceCaseEvents      WorkforceCaseEvent[] @relation("WorkforceCaseEventActor")
+  workPlanDrafts           WorkPlanDraft[] @relation("WorkPlanDraftOwner")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([teamId, name])
@@ -1306,4 +1307,19 @@ model WorkforceCaseEvent {
   @@index([caseId, createdAt])
   @@index([actorAgentId, createdAt])
   @@map("workforce_case_events")
+}
+
+/// Incomplete Work Plan intake saved before submission (resume from any device).
+model WorkPlanDraft {
+  id            String   @id @default(cuid())
+  ownerAgentId  String   @map("owner_agent_id")
+  ownerAgent    Agent    @relation("WorkPlanDraftOwner", fields: [ownerAgentId], references: [id], onDelete: Cascade)
+  companyTeamId String?  @map("company_team_id")
+  /// WorkPlanDraft JSON: { workPlan, approvalLevels, confirmationByAgentId }
+  payload       Json
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([ownerAgentId, updatedAt])
+  @@map("work_plan_drafts")
 }

@@ -6,6 +6,7 @@ import { LogOut } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { TravelOrderSummaryPanel } from "@/components/task-board/TravelOrderSummaryPanel";
 import { TravelOrdersHub } from "@/components/task-board/TravelOrdersHub";
+import { WorkPlanDraftsPanel } from "@/components/task-board/WorkPlanDraftsPanel";
 import { GuardGatePassBoard } from "@/components/task-board/GuardGatePassBoard";
 import { BRAND_TITLE } from "@/lib/brand";
 
@@ -36,6 +37,7 @@ export function WorkPlansWorkspace({
         canAssignWork={canAssignWork}
         onChanged={refreshList}
       />
+      <WorkPlanDraftsPanel refreshKey={listVersion} />
       {focusTravelOrderId ? (
         <Link
           href="/work/work-plans"
