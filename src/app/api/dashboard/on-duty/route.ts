@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
 import { loadOnDutySnapshot } from "@/lib/load-on-duty-snapshot";
 import { resolveViewerOnDutyCompanyFilter } from "@/modules/platform/scope/staff-company-scope";
+import { resolveManagerScopeForSessionEmail } from "@/modules/platform/scope/org-chart-section-scope";
 import { withTtlCache } from "@/lib/ttl-cache";
 
 export const dynamic = "force-dynamic";
@@ -19,12 +20,30 @@ export async function GET(req: Request) {
   const roleFilter = searchParams.get("role")?.trim() ?? "";
 
   // Non-global staff only see their current company (SuperAdmin keeps full company filter).
-  const locked = await resolveViewerOnDutyCompanyFilter(session);
+  const [locked, managerScope] = await Promise.all([
+    resolveViewerOnDutyCompanyFilter(session),
+    session && (session.user.role === "Admin" || session.user.role === "Personnel")
+      ? resolveManagerScopeForSessionEmail(session.user.email)
+      : Promise.resolve(null),
+  ]);
   if (locked) companyFilter = locked;
 
-  const cacheKey = `on-duty:${session?.user?.role ?? "anon"}:${pageRaw}:${pageSize}:${companyFilter}:${searchQuery.toLowerCase()}:${roleFilter.toLowerCase()}`;
+  const managerKey = managerScope?.isManager ? session?.user?.email?.toLowerCase() ?? "manager" : "";
+  const cacheKey = `on-duty:${session?.user?.role ?? "anon"}:${managerKey}:${pageRaw}:${pageSize}:${companyFilter}:${searchQuery.toLowerCase()}:${roleFilter.toLowerCase()}`;
   const result = await withTtlCache(cacheKey, 10_000, () =>
-    loadOnDutySnapshot({ page: pageRaw, pageSize, companyFilter, searchQuery, roleFilter }),
+    loadOnDutySnapshot({
+      page: pageRaw,
+      pageSize,
+      companyFilter,
+      searchQuery,
+      roleFilter,
+      ...(managerScope?.isManager
+        ? {
+            mergedSourceUserIds: managerScope.mergedSourceUserIds,
+            emails: managerScope.agentEmails,
+          }
+        : {}),
+    }),
   );
 
   // When company-scoped, only expose the current company in the filter list.

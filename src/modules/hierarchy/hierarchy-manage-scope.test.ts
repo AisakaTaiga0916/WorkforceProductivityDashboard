@@ -10,24 +10,31 @@ const companies = [
 ];
 
 describe("org chart mutation company scope", () => {
-  it("lets a company admin change only the current company", () => {
+  it("lets an editor change any accessible company (switcher is display only)", () => {
     const access = { global: false, companies, currentCompanyId: "co-a" };
     expect(orgChartMutationCompanyAllowed(access, "co-a")).toBe(true);
-    expect(orgChartMutationCompanyAllowed(access, "co-b")).toBe(false);
+    expect(orgChartMutationCompanyAllowed(access, "co-b")).toBe(true);
     expect(orgChartMutationCompanyAllowed(access, null)).toBe(false);
-    expect(chartOnlyOrgMutationAllowed(access)).toBe(false);
+    expect(orgChartMutationCompanyAllowed(access, "co-other")).toBe(false);
+    expect(chartOnlyOrgMutationAllowed(access)).toBe(true);
   });
 
-  it("lets Super Admin on all companies change any company, including chart-only people", () => {
+  it("lets Super Admin change any company, including chart-only people", () => {
     const access = { global: true, companies, currentCompanyId: null };
     expect(orgChartMutationCompanyAllowed(access, "co-b")).toBe(true);
     expect(chartOnlyOrgMutationAllowed(access)).toBe(true);
   });
 
-  it("keeps Super Admin inside the selected company", () => {
+  it("does not clip Super Admin edits to the selected company lens", () => {
     const access = { global: true, companies, currentCompanyId: "co-a" };
     expect(orgChartMutationCompanyAllowed(access, "co-a")).toBe(true);
-    expect(orgChartMutationCompanyAllowed(access, "co-b")).toBe(false);
+    expect(orgChartMutationCompanyAllowed(access, "co-b")).toBe(true);
+    expect(chartOnlyOrgMutationAllowed(access)).toBe(true);
+  });
+
+  it("blocks chart-only edits when the viewer has no company access", () => {
+    const access = { global: false, companies: [], currentCompanyId: null };
     expect(chartOnlyOrgMutationAllowed(access)).toBe(false);
+    expect(orgChartMutationCompanyAllowed(access, "co-a")).toBe(false);
   });
 });

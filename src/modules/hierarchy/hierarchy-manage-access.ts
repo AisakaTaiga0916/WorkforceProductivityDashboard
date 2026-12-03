@@ -1,9 +1,10 @@
 /**
  * Server enforcement for Workforce → Manage Chart.
  *
- * `hierarchy.manage` is required for every mutation. Company scope is separate:
- * the team must belong to the shell's current company (or any company when a
- * Super Admin is on All companies).
+ * `hierarchy.manage` is required for every mutation. Company on a team / leader
+ * link is designation only: the editor must be able to access that company, but
+ * the shell company switcher does not clip edits. Structure and workflow stay
+ * team-driven (requests, work plans, tasks).
  */
 
 import type { Session } from "next-auth";
@@ -96,7 +97,7 @@ export function ensureHierarchyManageSeeded(): Promise<void> {
 
 function outsideCompany(): NextResponse {
   return NextResponse.json(
-    { error: "Forbidden: that team is outside the current company." },
+    { error: "Forbidden: that company is outside your access." },
     { status: 403 },
   );
 }
@@ -187,7 +188,7 @@ export async function denyChartOnlyMutation(session: Session): Promise<NextRespo
   const access = await getCompanyAccess(session);
   if (!chartOnlyOrgMutationAllowed(access)) {
     return NextResponse.json(
-      { error: "Add people to a team in the current company." },
+      { error: "Add people to a team, or open a company you can access." },
       { status: 403 },
     );
   }

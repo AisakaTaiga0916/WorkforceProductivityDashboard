@@ -19,7 +19,9 @@ import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules
 import {
   kpiRowInSectionAgentScope,
   resolveViewerOrgChartSectionScope,
+  roleUsesCompanyDepartmentTaskAssignScope,
   roleUsesOrgChartSectionBoardScope,
+  type ViewerSectionScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
 import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
 import { isCompletionEffectivelyVerified } from "@/modules/tasks/task-completion-verification";
@@ -71,6 +73,7 @@ const LANE_ROW_SELECT = {
   periodCycleStartAt: true,
   nonRecurringEndAt: true,
   assignedAgentId: true,
+  createdBy: true,
   completionVerificationStatus: true,
   lastFullCompletionAt: true,
   scopedCompanyTeamId: true,
@@ -117,11 +120,30 @@ export async function loadTaskBoardLaneRows(input: {
 
   let where: Prisma.KpiMaintenanceWhereInput = {};
   let sectionAgentIdSet: Set<string> | null = null;
+  let sectionAgentEmails: string[] | null = null;
+  let managerScope: ViewerSectionScope | null = null;
 
-  if (roleUsesOrgChartSectionBoardScope(input.role) && !isPersonnel) {
+  if (roleUsesCompanyDepartmentTaskAssignScope(input.role)) {
+    const scope = await resolveViewerOrgChartSectionScope(input.email);
+    if (scope.isManager) managerScope = scope;
+  }
+
+  if (managerScope) {
+    if (managerScope.agentIds.length === 0) return [];
+    sectionAgentIdSet = new Set(managerScope.agentIds);
+    sectionAgentEmails = managerScope.agentEmails ?? [];
+    const or: Prisma.KpiMaintenanceWhereInput[] = [
+      { assignedAgentId: { in: managerScope.agentIds } },
+    ];
+    for (const email of sectionAgentEmails) {
+      or.push({ createdBy: { equals: email, mode: "insensitive" } });
+    }
+    where = { OR: or };
+  } else if (roleUsesOrgChartSectionBoardScope(input.role) && !isPersonnel) {
     const sectionScope = await resolveViewerOrgChartSectionScope(input.email);
     if (sectionScope.agentIds.length === 0) return [];
     sectionAgentIdSet = new Set(sectionScope.agentIds);
+    sectionAgentEmails = sectionScope.agentEmails ?? [];
     where = { assignedAgentId: { in: sectionScope.agentIds } };
   } else if (!isSuperAdmin && !isPersonnel) {
     const scopedCompanyTeamId =
@@ -137,10 +159,12 @@ export async function loadTaskBoardLaneRows(input: {
   let rows = await prisma.kpiMaintenance.findMany({ where, select: LANE_ROW_SELECT });
 
   if (sectionAgentIdSet) {
-    rows = rows.filter((row) => kpiRowInSectionAgentScope(row, sectionAgentIdSet!));
+    rows = rows.filter((row) =>
+      kpiRowInSectionAgentScope(row, sectionAgentIdSet!, sectionAgentEmails),
+    );
   }
 
-  if (isPersonnel) {
+  if (isPersonnel && !managerScope) {
     if (!operator?.id) return [];
     const { kpiIdsWhereAgentIsTravelOrderTraveler } = await import("@/modules/work-plans/travel-order-db");
     const travelerKpiIds = await kpiIdsWhereAgentIsTravelOrderTraveler(operator.id);

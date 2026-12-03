@@ -10,6 +10,7 @@ import {
   isApprovalHierarchySatisfied,
   isTravelOrderConfirmReady,
   TRAVEL_ORDER_STATUS,
+  travelOrderVehicleLabel,
   type TravelOrderDto,
 } from "@/modules/work-plans/travel-order";
 import { travelOrderApprovalGridClass } from "@/components/task-board/TravelOrderPageNav";
@@ -131,8 +132,7 @@ export function WorkPlanOrderCard({
             <span>
               Approvals {approvedCount} of {Math.max(levels.length, 1)}
             </span>
-            {meta.includesTravel ? <span>Includes travel</span> : null}
-            {meta.tripTicket ? <span>Trip Ticket</span> : null}
+            {meta.includesTravel ? <span>Trip ticket</span> : null}
           </p>
         </div>
         <WorkPlanPrintButton order={order} />
@@ -217,6 +217,8 @@ export function WorkPlanOrderCard({
                 <th className="py-1 pr-2">Position / Department</th>
                 <th className="py-1 pr-2">Responsibility / Role</th>
                 {meta.driverPresent ? <th className="py-1">Driver</th> : null}
+                {meta.driverPresent ? <th className="py-1">Vehicle</th> : null}
+                {meta.driverPresent ? <th className="py-1">Plate #</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -228,6 +230,20 @@ export function WorkPlanOrderCard({
                   <td className="py-1.5 pr-2">{row.responsibilityRole || "—"}</td>
                   {meta.driverPresent ? (
                     <td className="py-1.5">{row.isDriver ? "Yes" : "—"}</td>
+                  ) : null}
+                  {meta.driverPresent ? (
+                    <td className="py-1.5">
+                      {row.isDriver
+                        ? travelOrderVehicleLabel(row.vehicle || meta.travel?.vehicle)
+                        : "—"}
+                    </td>
+                  ) : null}
+                  {meta.driverPresent ? (
+                    <td className="py-1.5">
+                      {row.isDriver
+                        ? (row.plateNumber || meta.travel?.plateNumber || "").trim() || "—"
+                        : "—"}
+                    </td>
                   ) : null}
                 </tr>
               ))}
@@ -303,7 +319,7 @@ export function WorkPlanOrderCard({
       </Section>
 
       {meta.includesTravel ? (
-        <Section title="Travel (optional)">
+        <Section title="Trip ticket">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field
               label="Locations"
@@ -315,6 +331,14 @@ export function WorkPlanOrderCard({
             <Field
               label="Vehicle"
               value={order.vehicle || meta.travel?.vehicle || "—"}
+            />
+            <Field
+              label="Plate #"
+              value={
+                meta.travel?.plateNumber?.trim() ||
+                meta.personnel.find((p) => p.isDriver)?.plateNumber?.trim() ||
+                "—"
+              }
             />
             {meta.travel?.driverPresent || order.driverPresent ? (
               <Field

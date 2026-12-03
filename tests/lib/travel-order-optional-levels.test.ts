@@ -170,6 +170,106 @@ describe("optional approval levels", () => {
     ).toBe(false);
     expect(canConfirmTravelOrderNow("confirmer-1", order, { canAssignWork: true })).toBe(true);
   });
+
+  it("requires Gate Pass start and end before confirm when gate pass is included", () => {
+    const base = {
+      status: "APPROVED",
+      confirmationByAgentId: "confirmer-1",
+      gatePassIncluded: true,
+    };
+    expect(canConfirmTravelOrderNow("confirmer-1", { ...base })).toBe(false);
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", { ...base, actualDepartureStartedAt: "2026-08-06T01:00:00.000Z" }),
+    ).toBe(false);
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", { ...base, actualDepartureEndedAt: "2026-08-06T03:00:00.000Z" }),
+    ).toBe(false);
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", {
+        ...base,
+        actualDepartureStartedAt: "2026-08-06T01:00:00.000Z",
+        actualDepartureEndedAt: "2026-08-06T03:00:00.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", {
+        ...base,
+        actualDepartureStartedAt: "2026-08-06T03:00:00.000Z",
+        actualDepartureEndedAt: "2026-08-06T01:00:00.000Z",
+      }),
+    ).toBe(false);
+    // Gate pass not in use: confirm stays gated only by approval + confirmer.
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", {
+        status: "APPROVED",
+        confirmationByAgentId: "confirmer-1",
+        gatePassIncluded: false,
+      }),
+    ).toBe(true);
+    expect(
+      canConfirmTravelOrderNow("confirmer-1", {
+        status: "APPROVED",
+        confirmationByAgentId: "confirmer-1",
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("work plan confirmation scenarios (gate pass gating)", () => {
+  const confirmer = "Edmund Magbanua";
+
+  const approvedOrder = (gatePass: {
+    included?: boolean;
+    startedAt?: string | null;
+    endedAt?: string | null;
+  }) => ({
+    status: "APPROVED",
+    confirmationByAgentId: confirmer,
+    gatePassIncluded: gatePass.included ?? true,
+    actualDepartureStartedAt: gatePass.startedAt ?? null,
+    actualDepartureEndedAt: gatePass.endedAt ?? null,
+  });
+
+  it("happy path — Laurence's work plan, all approvers done (Edmund, Engelbert, Manilyn), gate pass start + end captured: Edmund can confirm (not yet confirmed)", () => {
+    const order = approvedOrder({
+      included: true,
+      startedAt: "2026-08-06T01:00:00.000Z",
+      endedAt: "2026-08-06T03:00:00.000Z",
+    });
+    expect(canConfirmTravelOrderNow(confirmer, order)).toBe(true);
+  });
+
+  it("fail path 1 — all approvers done, only gate pass start pressed (no end): Edmund cannot confirm", () => {
+    const order = approvedOrder({
+      included: true,
+      startedAt: "2026-08-06T01:00:00.000Z",
+      endedAt: null,
+    });
+    expect(canConfirmTravelOrderNow(confirmer, order)).toBe(false);
+  });
+
+  it("fail path 2 — all approvers done, no gate pass action at all: Edmund cannot confirm", () => {
+    const order = approvedOrder({
+      included: true,
+      startedAt: null,
+      endedAt: null,
+    });
+    expect(canConfirmTravelOrderNow(confirmer, order)).toBe(false);
+  });
+
+  it("gate pass not in use: confirm stays gated only by approval + confirmer", () => {
+    const order = approvedOrder({ included: false, startedAt: null, endedAt: null });
+    expect(canConfirmTravelOrderNow(confirmer, order)).toBe(true);
+  });
+
+  it("non-confirmer cannot confirm even when gate pass is complete", () => {
+    const order = approvedOrder({
+      included: true,
+      startedAt: "2026-08-06T01:00:00.000Z",
+      endedAt: "2026-08-06T03:00:00.000Z",
+    });
+    expect(canConfirmTravelOrderNow("someone-else", order)).toBe(false);
+  });
 });
 
 describe("inverted approval layer display", () => {

@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/access";
-import { loadPersonnelAccountsPayload } from "@/lib/personnel-accounts-data";
+import {
+  filterPersonnelAccountsForManagerScope,
+  loadPersonnelAccountsPayload,
+} from "@/lib/personnel-accounts-data";
 import { loadOnDutySnapshot } from "@/lib/load-on-duty-snapshot";
 import { prisma } from "@/modules/platform/db/prisma";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
@@ -10,6 +13,7 @@ import { ensureHierarchyManageSeeded } from "@/modules/hierarchy/hierarchy-manag
 import { resolveViewerOnDutyCompanyFilter } from "@/modules/platform/scope/staff-company-scope";
 import {
   expandOrgChartSectionIdsWithDescendants,
+  resolveManagerScopeForSessionEmail,
   resolvePortalTechnicalRolesByMergedSourceUserIds,
 } from "@/modules/platform/scope/org-chart-section-scope";
 import { WorkforceClient } from "./ui";
@@ -104,22 +108,31 @@ export default async function WorkforcePage({
     to: firstQuery(params.to),
   });
 
-  const [access, lockedCompanyFilter] = await Promise.all([
+  const [access, lockedCompanyFilter, managerScope] = await Promise.all([
     getCompanyAccess(session),
     resolveViewerOnDutyCompanyFilter(session),
+    session.user.role === "Admin"
+      ? resolveManagerScopeForSessionEmail(session.user.email)
+      : Promise.resolve(null),
   ]);
   const currentCompanyId = access.currentCompanyId;
   const currentCompanyName =
     access.companies.find((c) => c.id === currentCompanyId)?.name ?? null;
   const initialOnDutyCompanyFilter = firstQuery(params.onDutyCompany)?.trim() ?? "";
 
-  const [payload, onDuty, orgPayload] = await Promise.all([
+  const [payloadRaw, onDuty, orgPayload] = await Promise.all([
     loadPersonnelAccountsPayload({ role: session.user.role, currentCompanyId }),
     // Activity reads attendance from the merged DB; the rest of Workforce must render without it.
     loadOnDutySnapshot({
       page: 1,
       pageSize: ON_DUTY_PAGE_SIZE,
       ...(lockedCompanyFilter ? { companyFilter: lockedCompanyFilter } : {}),
+      ...(managerScope?.isManager
+        ? {
+            mergedSourceUserIds: managerScope.mergedSourceUserIds,
+            emails: managerScope.agentEmails,
+          }
+        : {}),
     }).catch((e: unknown) => {
       console.warn(
         "[workforce] on-duty snapshot unavailable:",
@@ -173,12 +186,22 @@ export default async function WorkforcePage({
                 select: { id: true, label: true, sortOrder: true },
                 orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
               },
+              oics: {
+                select: {
+                  nodeId: true,
+                  sortOrder: true,
+                  node: { select: { id: true, personName: true } },
+                },
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              },
               _count: { select: { memberships: true } },
             },
           }),
         ])
       : Promise.resolve(null),
   ]);
+
+  const payload = filterPersonnelAccountsForManagerScope(payloadRaw, managerScope);
 
   let initialKpiOverview: PersonnelKpiOverview | null = null;
   let initialKpiError: string | null = null;
@@ -230,6 +253,9 @@ export default async function WorkforcePage({
       if (section.headNodeId) referencedNodeIds.add(section.headNodeId);
       if (section.displayLeadNodeId) referencedNodeIds.add(section.displayLeadNodeId);
       if (section.reportsToNodeId) referencedNodeIds.add(section.reportsToNodeId);
+      for (const oic of section.oics ?? []) {
+        if (oic.nodeId) referencedNodeIds.add(oic.nodeId);
+      }
     }
     scopedOrgNodes = scopedOrgNodes.filter(
       (node) =>
@@ -275,6 +301,10 @@ export default async function WorkforcePage({
           reportsToRole: s.reportsToNode?.personRole ?? null,
           reportsToCompanyName: s.reportsToNode?.companyName ?? null,
           roles: s.roles,
+          oicNodeIds: (s.oics ?? []).map((row) => row.nodeId),
+          oicNames: (s.oics ?? [])
+            .map((row) => row.node?.personName?.trim() || "")
+            .filter(Boolean),
           memberCount: s._count.memberships,
         };
       })
@@ -331,6 +361,9 @@ export default async function WorkforcePage({
       currentCompanyName={currentCompanyName}
       currentCompanyId={currentCompanyId}
       focusedTeamName={focusedTeamName}
+      managerTeamNames={
+        managerScope?.isManager ? teamAccess.teams.map((team) => team.name) : undefined
+      }
       initialOrgSections={initialOrgSections}
       initialOrgNodes={orgPayload ? scopedOrgNodes : undefined}
       initialOrgLabels={initialOrgLabels}

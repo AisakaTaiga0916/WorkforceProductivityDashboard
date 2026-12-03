@@ -121,6 +121,10 @@ export type WorkPlanPersonnelRow = {
   responsibilityRole: string;
   /** Tagged as a driver when Driver Present is on. */
   isDriver: boolean;
+  /** Free-text vehicle description when this person is the driver. */
+  vehicle?: string;
+  /** Plate number for the driver's vehicle. */
+  plateNumber?: string;
 };
 
 export type WorkPlanBudgetLine = {
@@ -150,6 +154,7 @@ export type WorkPlanTravelLocation = {
 export type WorkPlanTravelBlock = {
   locations: WorkPlanTravelLocation[];
   vehicle: string;
+  plateNumber: string;
   driverPresent: boolean;
   driverAgentId: string;
   driverLicenseNo: string;
@@ -211,7 +216,7 @@ export type WorkPlanMeta = {
   budgetNotRequired: boolean;
   /** People step: requestor-only vs requestor + others. */
   personnelMode: WorkPlanPersonnelMode;
-  /** When true, optional travel fields are part of this Work Plan. */
+  /** Trip ticket toggle: optional travel fields + Gate Pass on this Work Plan. */
   includesTravel: boolean;
   travel: WorkPlanTravelBlock | null;
   /**
@@ -344,6 +349,7 @@ export function emptyWorkPlanTravelBlock(
   return {
     locations,
     vehicle: partial?.vehicle ?? "",
+    plateNumber: partial?.plateNumber ?? "",
     driverPresent: partial?.driverPresent === true,
     driverAgentId: partial?.driverAgentId ?? "",
     driverLicenseNo: partial?.driverLicenseNo ?? "",
@@ -355,12 +361,15 @@ export function emptyWorkPlanTravelBlock(
 export function emptyPersonnelRow(
   partial?: Partial<WorkPlanPersonnelRow>,
 ): WorkPlanPersonnelRow {
+  const isDriver = partial?.isDriver === true;
   return {
     agentId: partial?.agentId?.trim() || null,
     name: partial?.name ?? "",
     positionDepartment: partial?.positionDepartment ?? "",
     responsibilityRole: partial?.responsibilityRole ?? "",
-    isDriver: partial?.isDriver === true,
+    isDriver,
+    vehicle: isDriver ? (partial?.vehicle ?? "").trim() : "",
+    plateNumber: isDriver ? (partial?.plateNumber ?? "").trim() : "",
   };
 }
 
@@ -851,6 +860,18 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
   if (m.driverPresent && !namedPersonnel.some((p) => p.isDriver)) {
     return "Select at least one driver among Personnel Involved.";
   }
+  if (m.driverPresent) {
+    const drivers = namedPersonnel.filter((p) => p.isDriver);
+    for (const driver of drivers) {
+      const who = driver.name.trim() || "personnel";
+      if (!(driver.vehicle ?? "").trim()) {
+        return `Enter a vehicle for driver ${who}.`;
+      }
+      if (!(driver.plateNumber ?? "").trim()) {
+        return `Enter a plate number for driver ${who}.`;
+      }
+    }
+  }
 
   if (!m.budgetNotRequired) {
     const filledBudget = m.budgetLines.filter(
@@ -916,6 +937,8 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
       emptyPersonnelRow({
         ...p,
         isDriver: driverPresent && p.isDriver === true,
+        vehicle: driverPresent && p.isDriver === true ? p.vehicle : "",
+        plateNumber: driverPresent && p.isDriver === true ? p.plateNumber : "",
       }),
     )
     .filter((p) => p.name.trim() || p.positionDepartment.trim() || p.responsibilityRole.trim());
@@ -933,14 +956,27 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
     .filter((v) => v.label.trim());
   const total = budgetNotRequired ? 0 : sumWorkPlanBudgetLines(budgetLines);
   const includesTravel = meta.includesTravel === true;
-  const travel = includesTravel
-    ? emptyWorkPlanTravelBlock({
-        ...(meta.travel ?? undefined),
-        locations: (meta.travel?.locations ?? [])
-          .map((l) => ({ label: l.label.trim() }))
-          .filter((l) => l.label),
-      })
-    : null;
+  const primaryDriver = personnel.find((p) => p.isDriver) ?? null;
+  const travel =
+    includesTravel || driverPresent
+      ? emptyWorkPlanTravelBlock({
+          ...(meta.travel ?? undefined),
+          locations: (meta.travel?.locations ?? [])
+            .map((l) => ({ label: l.label.trim() }))
+            .filter((l) => l.label),
+          driverPresent,
+          driverAgentId:
+            primaryDriver?.agentId?.trim() || meta.travel?.driverAgentId || "",
+          vehicle:
+            (primaryDriver?.vehicle ?? "").trim() ||
+            (meta.travel?.vehicle ?? "").trim() ||
+            "",
+          plateNumber:
+            (primaryDriver?.plateNumber ?? "").trim() ||
+            (meta.travel?.plateNumber ?? "").trim() ||
+            "",
+        })
+      : null;
   // Implementation is a single calendar day; keep end in sync for legacy readers.
   const implementationDay =
     (meta.implementationStartAt ?? "").trim() ||

@@ -238,6 +238,8 @@ export async function adminOutsideCompanyScope(args: {
       email: args.email,
       orgChartSectionId: sendToSectionId,
       teamId: args.ticketTeamId,
+      requestorEmail: args.ticket?.requestorEmail,
+      assignedAgentId: args.ticket?.assignedAgentId,
     })
   ) {
     return false;
@@ -306,6 +308,8 @@ export async function personnelForbiddenForTicket(args: {
       email,
       orgChartSectionId: sendToSectionId,
       teamId: ticket.teamId,
+      requestorEmail: ticket.requestorEmail,
+      assignedAgentId: ticket.assignedAgentId,
     }))
   ) {
     return false;

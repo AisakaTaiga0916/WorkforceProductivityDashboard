@@ -70,30 +70,35 @@ Until the chart simplification lands, treat these as contracts:
 2. `org_chart_node_section_memberships` is the single source of truth for team
    membership; `org_chart_nodes.section_id` is a primary-team mirror.
 3. `OrgChartSection.headNodeId` still decides task completion verification.
-   Workforce Manage Chart does not write it. The chart "Lead" is
-   `displayLeadNodeId` and is display-only.
+   Manage Chart Lead (`displayLeadNodeId`) also writes `headNodeId` so Lead and
+   verification stay aligned.    Work Plan recommendations follow org-chart order:
+   team OICs → Lead → team `reportsToUserId` → that person's leader-chain parent
+   (e.g. Sherryl → Rocelyn; org tops like Manuel are skipped) → HUMAN RESOURCE
+   Lead. Audit Team ends with Rocelyn Cortez instead of HR. Requestor OIC/Lead
+   seats are skipped.
 4. Either/or links were removed from the UI and API; the
    `org_chart_either_or_links` table and `parent_either_or_link_id` column are
    unused and can be dropped in a later migration.
 5. Edit rights: `hierarchy.manage` (Super Admin and Admin by seed) may mutate
-   teams, membership, the display lead, and label cards, and only inside the
-   current company (Super Admin on All companies may edit any company).
-   `hierarchy.update` stays off the Admin template. Employees hold
-   `hierarchy.read` only. The display lead and label cards are not approval
-   seats. Removing a team clears that team's memberships (those people become
-   Unassigned) and deletes the team. Child teams block removal until they are
-   re-parented or removed. Company membership is unchanged.
-6. Workforce Org Chart follows the sidebar company switcher only. A team's
-   parent is another team in the same company **or** a person
+   teams, membership, the display lead, and label cards for any company the
+   editor can access. Company on a team / leader link is designation only; the
+   shell company switcher is a display lens and does not gate edits. Workflow
+   (requests, work plans, tasks) stays team-driven. `hierarchy.update` stays
+   off the Admin template. Employees hold `hierarchy.read` only. The display
+   lead, OIC badges, and label cards are edited from Manage Chart. Removing a
+   team clears that team's memberships (those people become Unassigned) and
+   deletes the team.
+   Child teams block removal until they are re-parented or removed. Company
+   membership is unchanged.
+6. Workforce Org Chart uses the sidebar company switcher as a view lens. A
+   team's parent is another team **or** a person
    (`OrgChartSection.reportsToUserId`, a merged source user id), never both.
-   The person must hold a `user_companies` membership in the team's company;
-   the API rejects anything else. Multi-company leaders appear on each
-   company's chart through a membership in that company. When a membership is
-   removed, teams in that company that reported to the person become top level.
-   `reportsToUserId` is display only; work-plan paths still read
+   Company on the team is designation only; the reports-to person does not need
+   membership in that designation company. When a membership is removed, teams
+   that reported to the person in companies they no longer belong to become top
+   level. `reportsToUserId` is display only; work-plan paths still read
    `reportsToNodeId` and are unchanged.
-7. Leader chain: `org_chart_person_parents` stores person → person links per
-   company (e.g. GM reports to COO). Both people need a membership in that
-   company; self-links and loops are rejected. Removing a membership drops
-   that person's links in that company. Display only; approval paths keep
-   reading `org_chart_nodes.parent_id`.
+7. Leader chain: `org_chart_person_parents` stores person → person links with a
+   company designation tag (e.g. GM reports to COO). Self-links and loops are
+   rejected. Removing a membership drops that person's links in that company.
+   Display only; approval paths keep reading `org_chart_nodes.parent_id`.

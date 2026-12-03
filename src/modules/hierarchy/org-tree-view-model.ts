@@ -13,6 +13,9 @@ export type OrgTreeSectionInput = {
   sortOrder?: number;
   displayLeadNodeId?: string | null;
   displayLeadName?: string | null;
+  /** Officer-in-Charge node ids for this team. */
+  oicNodeIds?: string[] | null;
+  oicNames?: string[] | null;
   reportsToUserId?: string | null;
 };
 
@@ -48,6 +51,7 @@ export type OrgTreePerson = {
   name: string;
   role: string | null;
   isLead: boolean;
+  isOic: boolean;
 };
 
 /**
@@ -60,6 +64,7 @@ export type OrgTreeTeam = {
   name: string;
   depth: number;
   leadName: string | null;
+  oicNames: string[];
   /** Person nodes only. */
   mergedSourceUserId?: string;
   role?: string | null;
@@ -94,7 +99,7 @@ export function buildOrgTreeViewModel(input: {
   personParents?: Array<{
     companyId: string;
     mergedSourceUserId: string;
-    parentMergedSourceUserId: string;
+    parentMergedSourceUserId: string | null;
   }>;
 }): OrgTreeViewModel {
   const companyIds = new Set(input.companyIds);
@@ -117,6 +122,7 @@ export function buildOrgTreeViewModel(input: {
       if (!activeIds.has(teamId) || seen.has(teamId)) continue;
       seen.add(teamId);
       const team = activeById.get(teamId);
+      const oicIds = new Set(team?.oicNodeIds ?? []);
       const list = membersByTeam.get(teamId) ?? [];
       list.push({
         key: `${teamId}:${node.id}`,
@@ -124,6 +130,7 @@ export function buildOrgTreeViewModel(input: {
         name: node.personName,
         role: node.personRole,
         isLead: team?.displayLeadNodeId === node.id,
+        isOic: oicIds.has(node.id),
       });
       membersByTeam.set(teamId, list);
     }
@@ -132,10 +139,10 @@ export function buildOrgTreeViewModel(input: {
   const rosterById = new Map(input.roster.map((person) => [person.mergedSourceUserId, person]));
   function reportsToPerson(section: OrgTreeSectionInput) {
     const id = section.reportsToUserId?.trim();
-    if (!id || !section.companyTeamId) return null;
-    const person = rosterById.get(id);
-    if (!person || !(person.membershipCompanyIds ?? []).includes(section.companyTeamId)) return null;
-    return person;
+    if (!id) return null;
+    // Company on the team is designation only; hang the team under the person
+    // whenever they exist on the group roster.
+    return rosterById.get(id) ?? null;
   }
 
   const childrenOf = new Map<string | null, OrgTreeSectionInput[]>();
@@ -162,41 +169,52 @@ export function buildOrgTreeViewModel(input: {
   function build(section: OrgTreeSectionInput, depth: number): OrgTreeTeam {
     visited.add(section.id);
     const members = [...(membersByTeam.get(section.id) ?? [])].sort(
-      (a, b) => Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name),
+      (a, b) =>
+        Number(b.isLead) - Number(a.isLead) ||
+        Number(b.isOic) - Number(a.isOic) ||
+        a.name.localeCompare(b.name),
     );
     const children = (childrenOf.get(section.id) ?? [])
       .filter((child) => !visited.has(child.id))
       .map((child) => build(child, depth + 1));
     const people = new Set(members.map((member) => member.mergedSourceUserId));
     for (const child of children) collectPeople(child, people);
+    const oicNames =
+      (section.oicNames ?? []).map((name) => name.trim()).filter(Boolean).length > 0
+        ? (section.oicNames ?? []).map((name) => name.trim()).filter(Boolean)
+        : members.filter((member) => member.isOic).map((member) => member.name);
     return {
       kind: "team",
       id: section.id,
       name: section.name,
       depth,
       leadName: section.displayLeadName?.trim() || null,
+      oicNames,
       members,
       children,
       totalPeople: people.size,
     };
   }
 
-  const hasMembership = (mergedId: string, companyId: string) =>
-    (rosterById.get(mergedId)?.membershipCompanyIds ?? []).includes(companyId);
-  const personParentOf = new Map<string, string>();
+  // Company on a person-parent row is designation/storage only. Do not require
+  // user_companies membership in that company — both people just need to exist
+  // on the roster so the group chart can render the leader chain.
+  const personParentOf = new Map<string, string | null>();
   for (const link of input.personParents ?? []) {
     if (!companyIds.has(link.companyId)) continue;
-    if (!hasMembership(link.mergedSourceUserId, link.companyId)) continue;
-    if (!hasMembership(link.parentMergedSourceUserId, link.companyId)) continue;
-    personParentOf.set(link.mergedSourceUserId, link.parentMergedSourceUserId);
+    if (!rosterById.has(link.mergedSourceUserId)) continue;
+    const parentId = link.parentMergedSourceUserId?.trim() || null;
+    if (parentId && !rosterById.has(parentId)) continue;
+    personParentOf.set(link.mergedSourceUserId, parentId);
   }
   const personIds = new Set([
     ...teamsByPerson.keys(),
     ...personParentOf.keys(),
-    ...personParentOf.values(),
+    ...[...personParentOf.values()].filter((id): id is string => Boolean(id)),
   ]);
   const childPersonsOf = new Map<string, string[]>();
   for (const [child, parent] of personParentOf) {
+    if (!parent) continue;
     const list = childPersonsOf.get(parent) ?? [];
     list.push(child);
     childPersonsOf.set(parent, list);
@@ -221,6 +239,7 @@ export function buildOrgTreeViewModel(input: {
       name: person.name,
       depth,
       leadName: null,
+      oicNames: [],
       mergedSourceUserId: mergedId,
       role: person.staffRole || null,
       members: [],
@@ -263,6 +282,7 @@ export function buildOrgTreeViewModel(input: {
       name: person.name,
       role: person.staffRole || null,
       isLead: false,
+      isOic: false,
     });
   }
   for (const node of input.nodes) {
@@ -277,6 +297,7 @@ export function buildOrgTreeViewModel(input: {
       name: node.personName,
       role: node.personRole,
       isLead: false,
+      isOic: false,
     });
   }
   unassigned.sort(byName);

@@ -31,7 +31,7 @@ async function ensureWorkPlanMetaColumn(): Promise<void> {
  * GET /api/travel-orders
  * Lists travel orders where the caller is requestor, traveler/driver,
  * designated approver, or confirmer (not company-wide).
- * Personnel-Guard sees all APPROVED (running) trips for Gate Pass capture.
+ * Personnel-Guard sees SUBMITTED (pending approval) and APPROVED Work Plans.
  * Elevated admins without an agent row get the platform-wide list.
  */
 export async function GET() {
@@ -76,6 +76,7 @@ export async function GET() {
     const rows = await findTravelOrdersVisibleToAgent({
       companyTeamId,
       agentId: operatorId,
+      managerAgentIds: perms.managerScope?.agentIds,
       gatePassOnly,
       allVisible,
     });

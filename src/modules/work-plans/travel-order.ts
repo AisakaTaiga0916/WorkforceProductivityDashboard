@@ -1222,13 +1222,24 @@ export function canConfirmTravelOrderNow(
   order: {
     status?: string;
     confirmationByAgentId?: string | null;
+    gatePassIncluded?: boolean | null;
+    actualDepartureStartedAt?: string | Date | null;
+    actualDepartureEndedAt?: string | Date | null;
   },
   _opts?: { canAssignWork?: boolean },
 ): boolean {
   if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) return false;
   if (!order.confirmationByAgentId) return false;
   // Only the designated confirmer — no admin proxy.
-  return Boolean(operatorAgentId && operatorAgentId === order.confirmationByAgentId);
+  if (!(operatorAgentId && operatorAgentId === order.confirmationByAgentId)) return false;
+  // When a Gate Pass is in use, confirm is post-execution: require start + end (end >= start).
+  if (order.gatePassIncluded === true) {
+    if (!order.actualDepartureStartedAt || !order.actualDepartureEndedAt) return false;
+    const started = Date.parse(String(order.actualDepartureStartedAt));
+    const ended = Date.parse(String(order.actualDepartureEndedAt));
+    if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return false;
+  }
+  return true;
 }
 
 /** Creator may cancel before the order is confirmed, rejected, or already cancelled. */

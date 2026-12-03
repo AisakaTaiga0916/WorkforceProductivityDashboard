@@ -57,7 +57,7 @@ export async function GET() {
 
 /**
  * PUT — body `{ companyId, mergedSourceUserId, parentMergedSourceUserId | null }`.
- * Sets who a person reports to on the group chart; null clears it.
+ * Sets who a person reports to on the group chart; null = top of chain (kept on chart).
  * `companyId` is a storage tag (entity home), not a chart ACL filter.
  * Display only — does not decide approvers.
  */
@@ -82,17 +82,18 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Reports-to person not found." }, { status: 400 });
   }
 
-  if (!parent) {
-    await prismaPrimary.orgChartPersonParent.deleteMany({
-      where: { companyId, mergedSourceUserId: child },
-    });
-    return NextResponse.json(await listForAccess(gate.session));
+  if (parent) {
+    const links = (await listForAccess(gate.session))
+      .filter((link) => link.companyId === companyId && link.parentMergedSourceUserId)
+      .map((link) => ({
+        mergedSourceUserId: link.mergedSourceUserId,
+        parentMergedSourceUserId: link.parentMergedSourceUserId as string,
+      }));
+    const problem = personParentProblem(links, child, parent);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
   }
 
-  const links = (await listForAccess(gate.session)).filter((link) => link.companyId === companyId);
-  const problem = personParentProblem(links, child, parent);
-  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-
+  // Null parent keeps the person on the chart as a root (top of chain).
   await prismaPrimary.orgChartPersonParent.upsert({
     where: { companyId_mergedSourceUserId: { companyId, mergedSourceUserId: child } },
     create: { companyId, mergedSourceUserId: child, parentMergedSourceUserId: parent },

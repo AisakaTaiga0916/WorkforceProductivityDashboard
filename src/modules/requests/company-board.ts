@@ -24,6 +24,7 @@ import {
 import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-section-roster";
 import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import {
+  resolveManagerScopeForSessionEmail,
   resolveOrgChartDownlineScopeForMergedUser,
   resolveViewerOrgChartSectionScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
@@ -201,6 +202,11 @@ async function resolveCompanyBoardScope(opts: CompanyBoardScopeOpts): Promise<Co
   const companyAdminPrivileges = await portalCompanyAdminPrivilegesForEmail(session.user.email);
   const operator = await findSessionAgentWithTeam({ email: session.user.email, name: session.user.name });
   const staffCompanyId = await resolveViewerCompanyId(session);
+  const managerScope =
+    !isElevatedUserRole(role) && (role === "Admin" || role === "Personnel")
+      ? await resolveManagerScopeForSessionEmail(session.user.email)
+      : null;
+  const isManager = managerScope?.isManager === true;
 
   const cardMode: CompanyBoardCardMode =
     isElevatedUserRole(role) || role === "Admin" || companyAdminPrivileges ? "staff" : "personnel";
@@ -323,7 +329,22 @@ async function resolveCompanyBoardScope(opts: CompanyBoardScopeOpts): Promise<Co
   }
   if (cardMode === "personnel") {
     ticketWhereBase.status = { in: PERSONNEL_STATUS_FILTER };
-    ticketWhereBase.assignedAgentId = operator?.id ?? "__none__";
+    if (isManager && managerScope) {
+      const managerClauses: Prisma.TicketWhereInput[] = [];
+      if (managerScope.agentIds.length > 0) {
+        managerClauses.push({ assignedAgentId: { in: managerScope.agentIds } });
+      }
+      const downlineEmails = managerScope.agentEmails.filter(Boolean);
+      if (downlineEmails.length > 0) {
+        managerClauses.push({
+          requestorEmail: { in: downlineEmails, mode: "insensitive" },
+        });
+      }
+      ticketWhereBase.OR =
+        managerClauses.length > 0 ? managerClauses : [{ id: "__none__" }];
+    } else {
+      ticketWhereBase.assignedAgentId = operator?.id ?? "__none__";
+    }
   }
 
   await applyGroupBoardDirectionFilters(ticketWhereBase, {
@@ -403,7 +424,21 @@ async function resolveCompanyBoardScope(opts: CompanyBoardScopeOpts): Promise<Co
       sendToClauses.push({ orgChartSectionId: { in: sendToSectionIds } });
     }
     // Company-only send-to (no department) for the Admin's designated company.
-    sendToClauses.push({ teamId: sendToCompanyTeamId, orgChartSectionId: null });
+    // Managers are limited to their combined downline (assignee/requestor below).
+    if (!viewerScope.isManager) {
+      sendToClauses.push({ teamId: sendToCompanyTeamId, orgChartSectionId: null });
+    }
+    if (viewerScope.isManager) {
+      if (viewerScope.agentIds.length > 0) {
+        sendToClauses.push({ assignedAgentId: { in: viewerScope.agentIds } });
+      }
+      const downlineEmails = (viewerScope.agentEmails ?? []).filter(Boolean);
+      if (downlineEmails.length > 0) {
+        sendToClauses.push({
+          requestorEmail: { in: downlineEmails, mode: "insensitive" },
+        });
+      }
+    }
     if (sendToClauses.length === 0) {
       return {
         ok: false,

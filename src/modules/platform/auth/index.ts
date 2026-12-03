@@ -11,7 +11,7 @@ import { applyOAuthSignupIntent, readOAuthSignupIntentFromCookies, clearOAuthSig
 import { syncOAuthUser } from "@/modules/platform/auth/sync-oauth-user";
 import { compactSessionPicture, SESSION_PROFILE_IMAGE_ROUTE } from "@/lib/session-profile-image";
 import { sanitizeCallbackUrl } from "@/lib/session-expiry";
-import { rateLimit } from "@/lib/rate-limit";
+import { clearRateLimit, peekRateLimit, rateLimit } from "@/lib/rate-limit";
 import {
   SESSION_MAX_AGE_SECONDS,
   maxAgeExpiresAt,
@@ -182,11 +182,11 @@ export const authOptions: NextAuthOptions = {
         const password = credentials?.password ?? "";
         if (!loginId || !password) return null;
 
-        const loginLim = await rateLimit({
-          key: `login:${loginId.toLowerCase()}`,
-          limit: 10,
-          windowSeconds: 15 * 60,
-        });
+        // Count failed attempts only — successful sign-ins must not burn the budget
+        // (and should clear it), otherwise users who mistype a few times get stuck
+        // locked out after idle session expiry.
+        const loginKey = `login:${loginId.toLowerCase()}`;
+        const loginLim = await peekRateLimit({ key: loginKey, limit: 10 });
         if (!loginLim.allowed) return null;
 
         const sessionFromPortal = (portal: {
@@ -211,9 +211,16 @@ export const authOptions: NextAuthOptions = {
         // Credentials live on the main DB only (portal_accounts.password_hash).
         // HRIS users arrive via the batch merged-dump import.
         const portal = await findPortalByLogin(loginId);
-        if (!portal?.passwordHash || !accountStatusIsActive(portal.accountStatus)) return null;
+        if (!portal?.passwordHash || !accountStatusIsActive(portal.accountStatus)) {
+          await rateLimit({ key: loginKey, limit: 10, windowSeconds: 15 * 60 });
+          return null;
+        }
         const ok = await verifyPortalAccountPassword(portal, password);
-        if (!ok) return null;
+        if (!ok) {
+          await rateLimit({ key: loginKey, limit: 10, windowSeconds: 15 * 60 });
+          return null;
+        }
+        await clearRateLimit(loginKey);
         return sessionFromPortal(portal);
       },
     }),

@@ -8,12 +8,12 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   emptyPersonnelRow,
+  emptyWorkPlanTravelBlock,
   isSameWorkPlanPerson,
   type WorkPlanMeta,
   type WorkPlanPersonnelMode,
   type WorkPlanPersonnelRow,
 } from "@/modules/work-plans/work-plan";
-
 type AgentOpt = {
   id: string;
   name: string;
@@ -335,24 +335,31 @@ export function WorkPlanPeopleSection({
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
-          <input
-            type="checkbox"
-            checked={meta.driverPresent}
-            disabled={disabled}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              onChange({
-                ...meta,
-                driverPresent: checked,
-                personnel: checked
-                  ? meta.personnel
-                  : meta.personnel.map((p) => ({ ...p, isDriver: false })),
-              });
-            }}
-          />
-          Driver present
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              checked={meta.driverPresent}
+              disabled={disabled}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                onChange({
+                  ...meta,
+                  driverPresent: checked,
+                  personnel: checked
+                    ? meta.personnel
+                    : meta.personnel.map((p) => ({ ...p, isDriver: false })),
+                  travel: meta.travel
+                    ? { ...meta.travel, driverPresent: checked }
+                    : meta.includesTravel
+                      ? emptyWorkPlanTravelBlock({ driverPresent: checked })
+                      : meta.travel,
+                });
+              }}
+            />
+            Driver present
+          </label>
+        </div>
         {mode === "me_and_others" ? (
           <div className="flex flex-wrap gap-2">
             <Button
@@ -482,7 +489,7 @@ export function WorkPlanPeopleSection({
                     />
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-col items-end gap-2">
                   {meta.driverPresent ? (
                     <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                       <input
@@ -490,15 +497,89 @@ export function WorkPlanPeopleSection({
                         checked={row.isDriver === true}
                         disabled={disabled}
                         onChange={(e) => {
+                          const checked = e.target.checked;
                           patchPersonnel(
                             meta.personnel.map((p, i) =>
-                              i === index ? { ...p, isDriver: e.target.checked } : p,
+                              i === index
+                                ? {
+                                    ...p,
+                                    isDriver: checked,
+                                    vehicle: checked ? p.vehicle ?? "" : "",
+                                    plateNumber: checked ? p.plateNumber ?? "" : "",
+                                  }
+                                : p,
                             ),
                           );
                         }}
                       />
                       Driver
                     </label>
+                  ) : null}
+                  {meta.driverPresent && row.isDriver ? (
+                    <div className="flex w-44 flex-col gap-2">
+                      <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                        Vehicle
+                        <Input
+                          value={row.vehicle ?? ""}
+                          disabled={disabled}
+                          placeholder="e.g. Service vehicle"
+                          onChange={(e) => {
+                            const vehicle = e.target.value;
+                            patchPersonnel(
+                              meta.personnel.map((p, i) =>
+                                i === index ? { ...p, vehicle } : p,
+                              ),
+                              {
+                                travel: emptyWorkPlanTravelBlock({
+                                  ...(meta.travel ?? undefined),
+                                  driverPresent: true,
+                                  driverAgentId:
+                                    row.agentId?.trim() ||
+                                    meta.travel?.driverAgentId ||
+                                    "",
+                                  vehicle,
+                                  plateNumber:
+                                    row.plateNumber ??
+                                    meta.travel?.plateNumber ??
+                                    "",
+                                }),
+                              },
+                            );
+                          }}
+                          className="h-8 px-2 text-xs"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                        Plate #
+                        <Input
+                          value={row.plateNumber ?? ""}
+                          disabled={disabled}
+                          placeholder="e.g. ABC-1234"
+                          onChange={(e) => {
+                            const plateNumber = e.target.value;
+                            patchPersonnel(
+                              meta.personnel.map((p, i) =>
+                                i === index ? { ...p, plateNumber } : p,
+                              ),
+                              {
+                                travel: emptyWorkPlanTravelBlock({
+                                  ...(meta.travel ?? undefined),
+                                  driverPresent: true,
+                                  driverAgentId:
+                                    row.agentId?.trim() ||
+                                    meta.travel?.driverAgentId ||
+                                    "",
+                                  vehicle:
+                                    row.vehicle ?? meta.travel?.vehicle ?? "",
+                                  plateNumber,
+                                }),
+                              },
+                            );
+                          }}
+                          className="h-8 px-2 text-xs"
+                        />
+                      </label>
+                    </div>
                   ) : null}
                   {mode === "me_and_others" && !lockedRequestor ? (
                     <button

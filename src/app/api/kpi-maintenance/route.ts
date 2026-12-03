@@ -367,7 +367,9 @@ export async function GET(req: Request) {
     const sectionScope = await resolveViewerOrgChartSectionScope(session.user.email);
     const sectionAgentIds = new Set(sectionScope.agentIds);
     if (perms.canAssignWork) {
-      rows = rows.filter((row) => kpiRowInSectionAgentScope(row, sectionAgentIds));
+      rows = rows.filter((row) =>
+        kpiRowInSectionAgentScope(row, sectionAgentIds, sectionScope.agentEmails),
+      );
     }
     // Personnel already filtered to self below; section membership is enforced by
     // only seeing their own assignments (they must be in the section to be assigned).
@@ -940,6 +942,15 @@ export async function POST(req: Request) {
     : null;
   if (assigneeId && !assignee) {
     return NextResponse.json({ error: "Assignee not found." }, { status: 404 });
+  }
+  if (assigneeId && perms.isManagerScope) {
+    const allowed = new Set(perms.managerScope?.agentIds ?? []);
+    if (!allowed.has(assigneeId)) {
+      return NextResponse.json(
+        { error: "Managers can only assign tasks to people in their org-chart downline." },
+        { status: 403 },
+      );
+    }
   }
   const verifierIdRaw = typeof body.verifierAgentId === "string" ? body.verifierAgentId.trim() : "";
   if (createForSelfOnly && verifierIdRaw) {
@@ -2779,8 +2790,9 @@ export async function PATCH(req: Request) {
       const companyAgents = companyId
         ? new Set(await loadAgentIdsForCompanyTeam(companyId))
         : new Set<string>();
-      const allowed =
-        companyId && sectionAgents.size > 0
+      const allowed = sectionScope.isManager
+        ? [...sectionAgents].filter((id) => !companyId || companyAgents.has(id))
+        : companyId && sectionAgents.size > 0
           ? [...sectionAgents].filter((id) => companyAgents.has(id))
           : companyId
             ? [...companyAgents]

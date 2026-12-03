@@ -70,11 +70,11 @@ export function TravelOrdersQuickAccess({
             {BRAND_TITLE}
           </p>
           <h1 className="mt-1 text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-2xl">
-            Travel Orders
+            {personnelGuard ? "Work Plans" : "Travel Orders"}
           </h1>
           <p className="mt-1.5 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
             {personnelGuard
-              ? "Gate Pass kiosk: view pending and fully approved work plans / travel orders. Gate Pass Start / End unlocks after full approval."
+              ? "Work Plan list for Employee Guard: pending approvals and approved plans. Open a row to view details; record Guard on Duty and Gate Pass Start / End when the trip is running."
               : "Quick access for Travel Orders. View details and approvals. Gate Pass is handled by Personnel-Guard while a trip is running."}
           </p>
         </div>

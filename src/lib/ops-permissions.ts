@@ -7,14 +7,22 @@ export async function resolveOpsPermissions(session: {
 }) {
   const role = session.user.role;
   const isAdminRole = isElevatedPlatformRole(role) || role === "Admin";
-  const [operator, isCompanyAdminRole] = await Promise.all([
+  const shouldResolveManagerScope =
+    !isElevatedPlatformRole(role) && (role === "Admin" || role === "Personnel");
+  const [operator, isCompanyAdminRole, managerScope] = await Promise.all([
     findSessionAgentWithTeam({
       email: session.user.email,
       name: session.user.name,
     }),
     portalCompanyAdminPrivilegesForEmail(session.user.email),
+    shouldResolveManagerScope
+      ? import("@/modules/platform/scope/org-chart-section-scope").then((m) =>
+          m.resolveManagerScopeForSessionEmail(session.user.email),
+        )
+      : Promise.resolve(null),
   ]);
-  const canAssignWork = isAdminRole || isCompanyAdminRole;
+  const isManagerScope = managerScope?.isManager === true;
+  const canAssignWork = isAdminRole || isCompanyAdminRole || isManagerScope;
   return {
     operator,
     isAdminRole,
@@ -22,6 +30,10 @@ export async function resolveOpsPermissions(session: {
     isCompanyAdminRole,
     /** @deprecated use isCompanyAdminRole */
     isHeadRole: isCompanyAdminRole,
+    /** Anyone with an org-chart downline may assign work to their reports. */
+    isManagerScope,
+    /** Null outside Admin/Personnel or when the person has no reports. */
+    managerScope,
     canAssignWork,
   };
 }

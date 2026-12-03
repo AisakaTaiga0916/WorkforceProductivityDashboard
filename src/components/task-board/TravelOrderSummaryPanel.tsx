@@ -1090,30 +1090,28 @@ export function TravelOrderSummaryPanel({
       <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-4 text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
         {source === "visible"
           ? personnelGuard
-            ? "No pending or approved work plans / travel orders for the Gate Pass kiosk right now."
-            : "No travel orders are visible to your account yet."
-          : "No travel orders on this task yet."}
+            ? "No pending or approved Work Plans to show right now."
+            : "No work plans are visible to your account yet."
+          : "No work plans on this task yet."}
       </p>
     );
   }
 
   const focusId = focusTravelOrderId?.trim() || null;
+  // Employee Guard sees pending (SUBMITTED) and APPROVED Work Plans in the list.
+  // Gate Pass Start/End remains limited to running / gate-pass-eligible rows below.
   const visibleOrders = (focusId ? orders.filter((o) => o.id === focusId) : orders).filter(
-    (o) => {
-      if (!personnelGuard) return true;
-      const pendingOrRunning =
-        o.status === TRAVEL_ORDER_STATUS.SUBMITTED || isTravelOrderRunning(o.status);
-      if (!pendingOrRunning) return false;
-      // Work Plans without travel/Gate Pass stay off the guard kiosk.
-      return !isWorkPlanOrder(o) || workPlanUsesGatePass(o);
-    },
+    (o) =>
+      !personnelGuard ||
+      o.status === TRAVEL_ORDER_STATUS.SUBMITTED ||
+      o.status === TRAVEL_ORDER_STATUS.APPROVED,
   );
   if (visibleOrders.length === 0) {
     return (
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
         {personnelGuard
-          ? "No pending or approved work plans / travel orders for the Gate Pass kiosk right now."
-          : "This travel order is no longer available."}
+          ? "No pending or approved Work Plans to show right now."
+          : "This work plan is no longer available."}
       </p>
     );
   }

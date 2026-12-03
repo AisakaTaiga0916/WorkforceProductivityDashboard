@@ -303,8 +303,10 @@ model OrgChartNode {
   section             OrgChartSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   sectionMemberships  OrgChartNodeSectionMembership[]
   headedSections      OrgChartSection[] @relation("OrgChartSectionHead")
-  /// Display-only team labels. Not used for task verification or approvals.
+  /// Team Lead badge; also used as the Lead seat in Work Plan recommendations.
   displayLedSections  OrgChartSection[] @relation("OrgChartSectionDisplayLead")
+  /// Officer-in-Charge badges for one or more teams.
+  oicSections         OrgChartSectionOic[] @relation("OrgChartSectionOic")
   /// Departments that report directly to this person (alongside section nesting).
   reportedDepartments OrgChartSection[] @relation("OrgChartSectionReportsTo")
   eitherOrAsA         OrgChartEitherOrLink[] @relation("EitherOrNodeA")
@@ -362,7 +364,8 @@ model OrgChartSection {
   /// Task completion verification still reads this. Workforce Manage Chart does not.
   headNodeId    String?          @map("head_node_id")
   headNode      OrgChartNode?    @relation("OrgChartSectionHead", fields: [headNodeId], references: [id], onDelete: SetNull)
-  /// Chart label only. Must not be used to decide who can approve.
+  /// Team Lead badge. Work Plan recommendations treat this (else headNodeId) as
+  /// the Lead seat; OICs approve before Lead unless the requestor is an OIC.
   displayLeadNodeId String?      @map("display_lead_node_id")
   displayLeadNode   OrgChartNode? @relation("OrgChartSectionDisplayLead", fields: [displayLeadNodeId], references: [id], onDelete: SetNull)
   /// Optional person this department reports to (instead of / in addition to a parent department).
@@ -375,6 +378,7 @@ model OrgChartSection {
   nodes         OrgChartNode[]
   memberships   OrgChartNodeSectionMembership[]
   roles         OrgChartSectionRole[]
+  oics          OrgChartSectionOic[]
   requestorTickets Ticket[] @relation("TicketRequestorSection")
   sendToTickets    Ticket[] @relation("TicketSendToSection")
   createdAt     DateTime         @default(now()) @map("created_at")
@@ -389,6 +393,23 @@ model OrgChartSection {
   @@map("org_chart_sections")
 }
 
+/// Officer-in-Charge for a team. One or more OICs; Work Plan recommendations
+/// insert each OIC before the team's Lead (skip when the requestor is that OIC).
+model OrgChartSectionOic {
+  id        String          @id @default(cuid())
+  sectionId String          @map("section_id")
+  section   OrgChartSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  nodeId    String          @map("node_id")
+  node      OrgChartNode    @relation("OrgChartSectionOic", fields: [nodeId], references: [id], onDelete: Cascade)
+  sortOrder Int             @default(0) @map("sort_order")
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  @@unique([sectionId, nodeId])
+  @@index([nodeId])
+  @@index([sectionId, sortOrder])
+  @@map("org_chart_section_oics")
+}
+
 /// Workforce chart leader chain: within one company, a person reports to another
 /// person (e.g. GM → COO). Display only; approvals keep reading OrgChartNode.parentId.
 /// Both people must hold a membership in companyId.
@@ -397,7 +418,8 @@ model OrgChartPersonParent {
   companyId                String   @map("company_id")
   company                  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   mergedSourceUserId       String   @map("merged_source_user_id")
-  parentMergedSourceUserId String   @map("parent_merged_source_user_id")
+  /// Null means this person is on the chart as a root (top of chain).
+  parentMergedSourceUserId String?  @map("parent_merged_source_user_id")
   createdAt                DateTime @default(now()) @map("created_at")
   updatedAt                DateTime @updatedAt @map("updated_at")
 

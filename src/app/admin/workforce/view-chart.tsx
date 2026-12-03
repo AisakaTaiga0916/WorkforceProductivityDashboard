@@ -210,7 +210,7 @@ export function ViewChart({
               Org Chart · Full view
             </p>
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {companyOptions[0]?.name ?? "Company"}
+              Group org chart
             </p>
           </div>
         ) : null}
@@ -418,6 +418,7 @@ function asPerson(node: OrgTreeTeam): OrgTreePerson {
     name: node.name,
     role: node.role ?? null,
     isLead: false,
+    isOic: false,
   };
 }
 
@@ -482,20 +483,20 @@ function TeamCard({
           <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-zinc-50">
             {team.name}
           </span>
-          <span className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-zinc-500">
+          <span className="mt-0.5 flex flex-col gap-0.5 text-[11px] text-zinc-500">
             {team.leadName ? (
-              <>
-                <Crown className="size-3 text-amber-600 dark:text-amber-400" aria-hidden />
+              <span className="flex items-center gap-1 truncate">
+                <Crown className="size-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
                 <span className="truncate">Lead: {team.leadName}</span>
-                <span aria-hidden>·</span>
-              </>
+              </span>
             ) : null}
-            <span className="shrink-0">
+            {team.oicNames.length > 0 ? (
+              <span className="truncate">OIC: {team.oicNames.join(", ")}</span>
+            ) : null}
+            <span>
               {team.totalPeople} {team.totalPeople === 1 ? "person" : "people"}
+              {!open && team.children.length > 0 ? ` · ${team.children.length} sub` : ""}
             </span>
-            {!open && team.children.length > 0 ? (
-              <span className="shrink-0">· {team.children.length} sub</span>
-            ) : null}
           </span>
         </span>
       </button>
@@ -616,6 +617,9 @@ function AccordionBranch({ team, ...tree }: TreeProps & { team: OrgTreeTeam }) {
             {team.leadName ? (
               <p className="w-full text-[11px] text-zinc-500">Lead: {team.leadName}</p>
             ) : null}
+            {team.oicNames.length > 0 ? (
+              <p className="w-full text-[11px] text-zinc-500">OIC: {team.oicNames.join(", ")}</p>
+            ) : null}
             {team.members.map((member) => (
               <PersonChip
                 key={member.key}
@@ -661,6 +665,11 @@ function PersonChip({
       )}
     >
       {person.isLead ? <Crown className="size-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden /> : null}
+      {person.isOic ? (
+        <span className="shrink-0 rounded bg-sky-100 px-1 text-[9px] font-semibold uppercase tracking-wide text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+          OIC
+        </span>
+      ) : null}
       <span className="truncate">{person.name}</span>
     </button>
   );

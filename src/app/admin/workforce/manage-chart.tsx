@@ -18,6 +18,8 @@ type Props = {
   nodes: OrgChartNodeRow[];
   roster: PersonnelRosterRow[];
   companyOptions: CompanyOption[];
+  /** Shell company lens — preferred designation tag only; does not gate edits. */
+  currentCompanyId?: string | null;
   labels: OrgChartLabelRow[];
   personParents: OrgChartPersonParentRow[];
   onSectionsChange: (sections: OrgChartSectionRow[]) => void;
@@ -62,23 +64,44 @@ function groupChartCandidates(roster: PersonnelRosterRow[], companyOptions: Comp
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Storage tag for a leader-chain link — person's home company, not a chart ACL. */
+/** Designation tag for a leader-chain link — not a chart/edit ACL. */
 function resolvePersonHomeCompanyId(
   person: PersonnelRosterRow | undefined,
   companyOptions: CompanyOption[],
   existingLinkCompanyId?: string | null,
+  preferredCompanyId?: string | null,
 ): string {
   const optionIds = new Set(companyOptions.map((company) => company.id));
+  // Keep an existing link on its designation company.
   if (existingLinkCompanyId && optionIds.has(existingLinkCompanyId)) {
     return existingLinkCompanyId;
   }
+  // Shell company lens is the designation when registering on that chart.
+  const preferred = (preferredCompanyId ?? "").trim();
+  if (preferred && optionIds.has(preferred)) return preferred;
   if (!person) return companyOptions[0]?.id ?? "";
-  const membership = (person.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
+  const memberships = person.membershipCompanyIds ?? [];
+  const membership = memberships.find((id) => optionIds.has(id));
   if (membership) return membership;
   if (person.teamId && optionIds.has(person.teamId)) return person.teamId;
   const fromIds = person.companyIds.find((id) => optionIds.has(id));
   if (fromIds) return fromIds;
   return companyOptions[0]?.id ?? "";
+}
+
+/** Prefer the company designation of the person they report to (same chart). */
+function resolveParentChainCompanyId(
+  parentMergedSourceUserId: string | null,
+  links: OrgChartPersonParentRow[],
+  companyOptions: CompanyOption[],
+): string | null {
+  if (!parentMergedSourceUserId) return null;
+  const optionIds = new Set(companyOptions.map((company) => company.id));
+  const asChild = links.find((link) => link.mergedSourceUserId === parentMergedSourceUserId);
+  if (asChild && optionIds.has(asChild.companyId)) return asChild.companyId;
+  const asParent = links.find((link) => link.parentMergedSourceUserId === parentMergedSourceUserId);
+  if (asParent && optionIds.has(asParent.companyId)) return asParent.companyId;
+  return null;
 }
 
 /** Parent picker value: "" (none), "team:<id>", or "person:<mergedSourceUserId>". */
@@ -119,6 +142,7 @@ export function ManageChart({
   nodes,
   roster,
   companyOptions,
+  currentCompanyId = null,
   labels,
   onSectionsChange,
   onNodesChange,
@@ -198,7 +222,7 @@ export function ManageChart({
     const ids = new Set<string>();
     for (const link of personParents) {
       ids.add(link.mergedSourceUserId);
-      ids.add(link.parentMergedSourceUserId);
+      if (link.parentMergedSourceUserId) ids.add(link.parentMergedSourceUserId);
     }
     for (const team of teams) if (team.reportsToUserId) ids.add(team.reportsToUserId);
     return [...ids]
@@ -206,7 +230,13 @@ export function ManageChart({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [personParents, teams, personNameById]);
   const parentOfPerson = useMemo(
-    () => new Map(personParents.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    () =>
+      new Map(
+        personParents.map((link) => [
+          link.mergedSourceUserId,
+          link.parentMergedSourceUserId ?? "",
+        ]),
+      ),
     [personParents],
   );
 
@@ -248,10 +278,16 @@ export function ManageChart({
     await run(async () => {
       const person = roster.find((row) => row.mergedSourceUserId === child);
       const existing = personParents.find((link) => link.mergedSourceUserId === child);
+      const parentChainCompanyId = resolveParentChainCompanyId(
+        parent,
+        personParents,
+        companyOptions,
+      );
       const companyId = resolvePersonHomeCompanyId(
         person,
         companyOptions,
-        existing?.companyId,
+        existing?.companyId ?? parentChainCompanyId,
+        currentCompanyId,
       );
       if (!companyId) {
         throw new Error("Could not determine a home company for this person.");
@@ -272,7 +308,7 @@ export function ManageChart({
       onMessage(
         parent
           ? `${childName} now reports to ${personNameById.get(parent) ?? "the selected person"}.`
-          : `${childName} no longer reports to anyone on this chart.`,
+          : `${childName} is at the top of the chart.`,
       );
     });
   }
@@ -658,6 +694,8 @@ export function ManageChart({
           <CreateTeamForm
             teams={teams}
             companyOptions={companyOptions}
+            currentCompanyId={currentCompanyId}
+            personParents={personParents}
             busy={busy}
             onCancel={() => setCreating(false)}
             roster={roster}
@@ -686,6 +724,7 @@ export function ManageChart({
             key={selected.id}
             team={selected}
             teams={teams}
+            companyOptions={companyOptions}
             members={nodesByTeam.get(selected.id) ?? []}
             roster={roster}
             busy={busy}
@@ -717,10 +756,34 @@ export function ManageChart({
                       displayLeadNodeId: draft.leadId || null,
                     }),
                   });
-                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set the display lead."));
+                  if (!res.ok) throw new Error(await errorFrom(res, "Could not set the team lead."));
                 }
                 await reload();
                 onMessage(`Saved “${draft.name}”.`);
+              });
+            }}
+            onToggleOic={(node) => {
+              void run(async () => {
+                const current = new Set((selected.oicNodeIds ?? []).filter(Boolean));
+                if (current.has(node.id)) current.delete(node.id);
+                else current.add(node.id);
+                const nextIds = [...current];
+                const res = await fetch("/api/admin/org-chart-sections", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    id: selected.id,
+                    oicNodeIds: nextIds,
+                  }),
+                });
+                if (!res.ok) throw new Error(await errorFrom(res, "Could not update OICs."));
+                await reload();
+                const nowOic = nextIds.includes(node.id);
+                onMessage(
+                  nowOic
+                    ? `Marked ${node.personName} as OIC.`
+                    : `Removed OIC from ${node.personName}.`,
+                );
               });
             }}
             onArchive={async () => {
@@ -935,12 +998,20 @@ function parentChoices(
   );
 }
 
+type ParentSearchOption = {
+  value: string;
+  label: string;
+  detail?: string;
+  group: "Teams" | "People";
+};
+
 function ParentField({
   value,
   onChange,
   teams,
   people,
   extra,
+  disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -948,42 +1019,210 @@ function ParentField({
   people: PersonnelRosterRow[];
   /** Keeps a current parent that is no longer offered, so Save does not clear it. */
   extra?: { value: string; label: string } | null;
+  disabled?: boolean;
 }) {
+  const [query, setQuery] = useState("");
+  const options = useMemo(() => {
+    const rows: ParentSearchOption[] = teams.map((team) => ({
+      value: `team:${team.id}`,
+      label: team.name,
+      detail: "Team",
+      group: "Teams",
+    }));
+    for (const person of people) {
+      rows.push({
+        value: `person:${person.mergedSourceUserId}`,
+        label: person.name,
+        detail: [person.staffRole, person.teamName].filter(Boolean).join(" · ") || "Person",
+        group: "People",
+      });
+    }
+    if (extra && !rows.some((row) => row.value === extra.value)) {
+      rows.unshift({
+        value: extra.value,
+        label: extra.label,
+        detail: "Current parent",
+        group: extra.value.startsWith("team:") ? "Teams" : "People",
+      });
+    }
+    return rows;
+  }, [teams, people, extra]);
+
+  const selected = useMemo(() => {
+    if (!value) return null;
+    return options.find((row) => row.value === value) ?? (extra?.value === value ? {
+      value: extra.value,
+      label: extra.label,
+      detail: "Current parent",
+      group: extra.value.startsWith("team:") ? "Teams" as const : "People" as const,
+    } : null);
+  }, [value, options, extra]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((row) =>
+      [row.label, row.detail, row.group].filter(Boolean).join(" ").toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  const filteredTeams = filtered.filter((row) => row.group === "Teams").slice(0, LIST_CAP);
+  const filteredPeople = filtered.filter((row) => row.group === "People").slice(0, LIST_CAP);
+
   return (
     <Field
       label="Parent"
-      hint="A team or a person in this company. People must have access to this company to appear on its org chart."
+      hint="Search the roster or an existing team. Leave as top level when this team has no parent."
     >
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={fieldClass}>
-        <option value="">None (top level)</option>
-        {extra ? <option value={extra.value}>{extra.label}</option> : null}
-        {teams.length > 0 ? (
-          <optgroup label="Teams">
-            {teams.map((team) => (
-              <option key={team.id} value={`team:${team.id}`}>
-                {team.name}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-        {people.length > 0 ? (
-          <optgroup label="People (reports to)">
-            {people.map((person) => (
-              <option key={person.mergedSourceUserId} value={`person:${person.mergedSourceUserId}`}>
-                {person.name}
-                {person.staffRole ? ` · ${person.staffRole}` : ""}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-      </select>
+      {selected ? (
+        <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">
+          Selected:{" "}
+          <span className="font-medium text-zinc-900 dark:text-zinc-100">{selected.label}</span>
+          {selected.detail ? (
+            <span className="text-zinc-500"> · {selected.detail}</span>
+          ) : null}
+        </p>
+      ) : (
+        <p className="mb-2 text-xs text-zinc-500">Selected: None (top level)</p>
+      )}
+      <div className={cn(disabled && "pointer-events-none opacity-50")}>
+        <label className="flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950">
+          <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search teams or people…"
+            aria-label="Search parent team or person"
+            disabled={disabled}
+            className="h-full w-full bg-transparent text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onChange("")}
+          className={cn(
+            "mt-2 flex w-full items-center rounded-lg px-2.5 py-2 text-left text-sm",
+            value === ""
+              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+              : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+          )}
+        >
+          None (top level)
+        </button>
+        <div className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
+          {filteredTeams.length === 0 && filteredPeople.length === 0 ? (
+            <p className="px-2.5 py-3 text-xs text-zinc-500">No matching teams or people.</p>
+          ) : (
+            <>
+              {filteredTeams.length > 0 ? (
+                <div>
+                  <p className="sticky top-0 bg-zinc-50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:bg-zinc-950">
+                    Teams
+                  </p>
+                  <ul>
+                    {filteredTeams.map((row) => (
+                      <li key={row.value}>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            onChange(row.value);
+                            setQuery("");
+                          }}
+                          className={cn(
+                            "flex w-full flex-col px-2.5 py-2 text-left text-sm",
+                            value === row.value
+                              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+                              : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+                          )}
+                        >
+                          <span className="truncate">{row.label}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {filteredPeople.length > 0 ? (
+                <div>
+                  <p className="sticky top-0 bg-zinc-50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:bg-zinc-950">
+                    People
+                  </p>
+                  <ul>
+                    {filteredPeople.map((row) => (
+                      <li key={row.value}>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            onChange(row.value);
+                            setQuery("");
+                          }}
+                          className={cn(
+                            "flex w-full flex-col px-2.5 py-2 text-left text-sm",
+                            value === row.value
+                              ? "bg-orange-500/15 font-medium text-orange-900 dark:text-orange-100"
+                              : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900",
+                          )}
+                        >
+                          <span className="truncate">{row.label}</span>
+                          {row.detail ? (
+                            <span className="truncate text-[11px] font-normal text-zinc-500">
+                              {row.detail}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
     </Field>
   );
+}
+
+function resolveNewTeamCompanyId(
+  parentValue: string,
+  teams: OrgChartSectionRow[],
+  personParents: OrgChartPersonParentRow[],
+  companyOptions: CompanyOption[],
+  roster: PersonnelRosterRow[],
+  currentCompanyId?: string | null,
+): string {
+  const optionIds = new Set(companyOptions.map((company) => company.id));
+  const { parentId, reportsToUserId } = decodeParent(parentValue);
+  if (parentId) {
+    const parentTeam = teams.find((team) => team.id === parentId);
+    if (parentTeam?.companyTeamId) return parentTeam.companyTeamId;
+  }
+  if (reportsToUserId) {
+    const fromParent = resolveParentChainCompanyId(
+      reportsToUserId,
+      personParents,
+      companyOptions,
+    );
+    if (fromParent) return fromParent;
+    const person = roster.find((row) => row.mergedSourceUserId === reportsToUserId);
+    const membership = (person?.membershipCompanyIds ?? []).find((id) => optionIds.has(id));
+    if (membership) return membership;
+    if (person?.teamId && optionIds.has(person.teamId)) return person.teamId;
+  }
+  const preferred = (currentCompanyId ?? "").trim();
+  if (preferred && optionIds.has(preferred)) return preferred;
+  return companyOptions[0]?.id ?? "";
 }
 
 function CreateTeamForm({
   teams,
   companyOptions,
+  currentCompanyId = null,
+  personParents,
   roster,
   busy,
   onCancel,
@@ -991,16 +1230,27 @@ function CreateTeamForm({
 }: {
   teams: OrgChartSectionRow[];
   companyOptions: CompanyOption[];
+  currentCompanyId?: string | null;
+  personParents: OrgChartPersonParentRow[];
   roster: PersonnelRosterRow[];
   busy: boolean;
   onCancel: () => void;
   onCreate: (companyTeamId: string, name: string, parent: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [companyId, setCompanyId] = useState(companyOptions[0]?.id ?? "");
   const [parentId, setParentId] = useState("");
-  const parents = parentChoices(null, companyId, teams, new Map());
-  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+  // Group chart: any team can be a parent; designation is inferred (no company picker).
+  const parents = useMemo(
+    () =>
+      teams
+        .filter((team) => team.isActive !== false)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    [teams],
+  );
+  const people = useMemo(
+    () => groupChartCandidates(roster, companyOptions),
+    [roster, companyOptions],
+  );
 
   return (
     <form
@@ -1008,6 +1258,14 @@ function CreateTeamForm({
       onSubmit={(event) => {
         event.preventDefault();
         const trimmed = name.trim();
+        const companyId = resolveNewTeamCompanyId(
+          parentId,
+          teams,
+          personParents,
+          companyOptions,
+          roster,
+          currentCompanyId,
+        );
         if (!trimmed || !companyId) return;
         onCreate(companyId, trimmed, parentId);
       }}
@@ -1023,27 +1281,19 @@ function CreateTeamForm({
           placeholder="e.g. Operations"
         />
       </Field>
-      {companyOptions.length > 1 ? (
-        <Field label="Company">
-          <select
-            value={companyId}
-            onChange={(event) => {
-              setCompanyId(event.target.value);
-              setParentId("");
-            }}
-            className={fieldClass}
-          >
-            {companyOptions.map((company) => (
-              <option key={company.id} value={company.id}>
-                {company.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      ) : null}
-      <ParentField value={parentId} onChange={setParentId} teams={parents} people={people} />
+      <ParentField
+        value={parentId}
+        onChange={setParentId}
+        teams={parents}
+        people={people}
+        disabled={busy}
+      />
       <div className="flex gap-2">
-        <Button type="submit" className="rounded-lg" disabled={busy || !name.trim() || !companyId}>
+        <Button
+          type="submit"
+          className="rounded-lg"
+          disabled={busy || !name.trim() || companyOptions.length === 0}
+        >
           Create team
         </Button>
         <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
@@ -1057,6 +1307,7 @@ function CreateTeamForm({
 function TeamEditor({
   team,
   teams,
+  companyOptions,
   members,
   roster,
   busy,
@@ -1067,9 +1318,11 @@ function TeamEditor({
   onRemoveTeam,
   onAddPerson,
   onRemoveMember,
+  onToggleOic,
 }: {
   team: OrgChartSectionRow;
   teams: OrgChartSectionRow[];
+  companyOptions: CompanyOption[];
   members: OrgChartNodeRow[];
   roster: PersonnelRosterRow[];
   busy: boolean;
@@ -1080,10 +1333,15 @@ function TeamEditor({
   onRemoveTeam: () => void;
   onAddPerson: (person: PersonnelRosterRow) => void;
   onRemoveMember: (node: OrgChartNodeRow) => void;
+  onToggleOic: (node: OrgChartNodeRow) => void;
 }) {
   const [name, setName] = useState(team.name);
   const [parent, setParent] = useState(encodeParent(team));
   const [leadId, setLeadId] = useState(team.displayLeadNodeId ?? "");
+  const oicNodeIds = useMemo(
+    () => new Set((team.oicNodeIds ?? []).filter(Boolean)),
+    [team.oicNodeIds],
+  );
   const [memberQuery, setMemberQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => {
@@ -1092,17 +1350,26 @@ function TeamEditor({
   const memberIds = new Set(members.map((member) => member.mergedSourceUserId));
   const childCount = (childrenByParent.get(team.id) ?? []).length;
   const companyId = team.companyTeamId ?? "";
-  const parents = parentChoices(team, companyId, teams, childrenByParent);
-  const people = useMemo(() => reportsToCandidates(roster, companyId), [roster, companyId]);
+  const parents = useMemo(() => {
+    const blocked = descendantIds(team.id, childrenByParent);
+    blocked.add(team.id);
+    return teams
+      .filter((candidate) => candidate.isActive !== false && !blocked.has(candidate.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  }, [team.id, teams, childrenByParent]);
+  const people = useMemo(
+    () => groupChartCandidates(roster, companyOptions),
+    [roster, companyOptions],
+  );
   const currentParent = encodeParent(team);
   const extraParent = (() => {
     if (team.reportsToUserId && !people.some((p) => p.mergedSourceUserId === team.reportsToUserId)) {
       const name = roster.find((p) => p.mergedSourceUserId === team.reportsToUserId)?.name;
-      return { value: currentParent, label: `${name ?? "Current person"} (no access to this company)` };
+      return { value: currentParent, label: `${name ?? "Current person"} (kept)` };
     }
     if (!team.reportsToUserId && team.parentId && !parents.some((row) => row.id === team.parentId)) {
       const name = teams.find((row) => row.id === team.parentId)?.name;
-      return { value: currentParent, label: `${name ?? "Current parent"} (other company)` };
+      return { value: currentParent, label: `${name ?? "Current parent"} (kept)` };
     }
     return null;
   })();
@@ -1145,8 +1412,12 @@ function TeamEditor({
           teams={parents}
           people={people}
           extra={extraParent}
+          disabled={busy}
         />
-        <Field label="Lead" hint="Display only. This does not decide who can approve requests or work plans.">
+        <Field
+          label="Lead"
+          hint="Work Plan approvals use this Lead seat. OICs approve before Lead unless the requestor is an OIC."
+        >
           <select value={leadId} onChange={(event) => setLeadId(event.target.value)} className={fieldClass}>
             <option value="">None</option>
             {members.map((member) => (
@@ -1155,6 +1426,19 @@ function TeamEditor({
               </option>
             ))}
           </select>
+        </Field>
+        <Field
+          label="OICs"
+          hint="Use Mark OIC on a member — it saves immediately (no Save needed)."
+        >
+          <p className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200">
+            {oicNodeIds.size === 0
+              ? "None selected"
+              : members
+                  .filter((member) => oicNodeIds.has(member.id))
+                  .map((member) => member.personName)
+                  .join(", ")}
+          </p>
         </Field>
         <div className="flex items-end">
           <Button type="submit" className="rounded-lg" disabled={busy || !name.trim()}>
@@ -1276,14 +1560,22 @@ function TeamEditor({
           <p className="mt-3 text-xs text-zinc-500">No members yet.</p>
         ) : (
           <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800">
-            {members.map((member) => (
+            {members.map((member) => {
+              const isLead = leadId === member.id;
+              const isOic = oicNodeIds.has(member.id);
+              return (
               <li key={member.id} className="flex items-center gap-2 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {member.personName}
-                    {team.displayLeadNodeId === member.id ? (
+                    {isLead ? (
                       <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                         Lead
+                      </span>
+                    ) : null}
+                    {isOic ? (
+                      <span className="ml-2 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                        OIC
                       </span>
                     ) : null}
                   </span>
@@ -1291,6 +1583,15 @@ function TeamEditor({
                     {[member.personRole, member.companyName].filter(Boolean).join(" · ")}
                   </span>
                 </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={isOic ? `Remove OIC from ${member.personName}` : `Make ${member.personName} OIC`}
+                  onClick={() => onToggleOic(member)}
+                  className="inline-flex h-8 items-center rounded-lg border border-sky-300 px-2 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-40 dark:border-sky-800 dark:text-sky-200 dark:hover:bg-sky-950/40"
+                >
+                  {isOic ? "Unmark OIC" : "Mark OIC"}
+                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -1302,7 +1603,8 @@ function TeamEditor({
                   Remove
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>
@@ -1452,7 +1754,10 @@ function PersonChainEditor({
   onSave: (child: string, parent: string | null) => void;
 }) {
   const currentParentOf = useMemo(
-    () => new Map(links.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId])),
+    () =>
+      new Map(
+        links.map((link) => [link.mergedSourceUserId, link.parentMergedSourceUserId ?? ""]),
+      ),
     [links],
   );
   const [child, setChild] = useState(personId ?? "");
@@ -1481,7 +1786,10 @@ function PersonChainEditor({
   const parentOptions = reportsToCandidates.filter(
     (person) => person.mergedSourceUserId !== child && !below.has(person.mergedSourceUserId),
   );
-  const currentParent = child ? currentParentOf.get(child) ?? "" : "";
+  const hasChildLink = Boolean(child) && currentParentOf.has(child);
+  const currentParent = hasChildLink ? (currentParentOf.get(child) ?? "") : "";
+  // New people can be saved as roots even when reports-to is still "No one".
+  const canSave = Boolean(child) && (!hasChildLink || parent !== currentParent);
   const reportsHere = links
     .filter((link) => link.parentMergedSourceUserId === child)
     .map((link) => personNameById.get(link.mergedSourceUserId) ?? "Unknown person");
@@ -1504,7 +1812,7 @@ function PersonChainEditor({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!child || parent === currentParent) return;
+        if (!canSave) return;
         onSave(child, parent || null);
       }}
     >
@@ -1553,7 +1861,11 @@ function PersonChainEditor({
           onSelect={setParent}
           placeholder="Search people on this chart…"
           ariaLabel="Search reports-to person"
-          emptyText="No matching people on this chart."
+          emptyText={
+            parentOptions.length === 0
+              ? "No one else on this chart yet — keep “No one (top of chain)” selected."
+              : "No matching people on this chart."
+          }
           disabled={busy || !child}
           allowClear
           clearLabel="No one (top of chain)"
@@ -1567,17 +1879,13 @@ function PersonChainEditor({
         </div>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          className="rounded-lg"
-          disabled={busy || !child || parent === currentParent}
-        >
+        <Button type="submit" className="rounded-lg" disabled={busy || !canSave}>
           Save
         </Button>
         <Button type="button" variant="outline" className="rounded-lg" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        {currentParent ? (
+        {hasChildLink && currentParent ? (
           <Button
             type="button"
             variant="outline"

@@ -35,6 +35,7 @@ import {
   displayWorkPlanImplementationPeriod,
   emptyWorkPlanDraft,
   emptyPersonnelRow,
+  emptyWorkPlanTravelBlock,
   applyWorkPlanRequestorDefaults,
   formatWorkPlanAmount,
   isWorkPlanSectionComplete,
@@ -48,6 +49,7 @@ import {
 } from "@/modules/work-plans/work-plan";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
 import type { WorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
+import { filterRocelynFromWorkPlanSeats } from "@/modules/work-plans/work-plan-trip-ticket-approvals";
 
 type AgentOption = {
   id: string;
@@ -112,6 +114,9 @@ export function TravelOrderRequestModal({
   const [wizardStepId, setWizardStepId] = useState<WorkPlanSectionId>("general");
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quietAutosaveClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** When trip ticket toggles, re-apply seats even if approval levels already exist. */
+  const reapplyOrgPathSeatsRef = useRef(false);
+  const includesTravel = draft.workPlan.includesTravel === true;
 
   const effectiveMainTask =
     deriveWorkPlanOrderRequest(draft.workPlan).slice(0, 160) ||
@@ -360,9 +365,10 @@ export function TravelOrderRequestModal({
     setOrgPathLoading(true);
     setOrgPathError(null);
     const requestorId = companyScopeAgentId?.trim() || "";
-    const qs = requestorId
-      ? `?agentId=${encodeURIComponent(requestorId)}`
-      : "";
+    const params = new URLSearchParams();
+    if (requestorId) params.set("agentId", requestorId);
+    if (includesTravel) params.set("includesTravel", "1");
+    const qs = params.toString() ? `?${params.toString()}` : "";
     void (async () => {
       const url = `/api/travel-orders/work-plan-org-chart-path${qs}`;
       async function loadOnce(timeoutMs: number) {
@@ -386,12 +392,17 @@ export function TravelOrderRequestModal({
           setOrgPath(null);
           return;
         }
+        const seats =
+          includesTravel && body.seats?.length
+            ? filterRocelynFromWorkPlanSeats(body.seats)
+            : (body.seats ?? []);
+        const nextPath = { ...body, seats };
         setOrgPathError(body.error?.trim() || null);
-        setOrgPath(body);
+        setOrgPath(nextPath);
         // Ensure recommended people appear in the picker list.
         setAllAgents((prev) => {
           const byId = new Map(prev.map((a) => [a.id, a]));
-          for (const seat of body.seats ?? []) {
+          for (const seat of seats) {
             const id = seat?.agentId?.trim() || "";
             if (!id) continue;
             const designation =
@@ -440,14 +451,22 @@ export function TravelOrderRequestModal({
           return [...byId.values()];
         });
         // Prefill empty seats once (resume drafts keep their own choices).
+        // Trip-ticket toggle forces a re-apply so Rocelyn is added/removed.
+        const forceReapply = reapplyOrgPathSeatsRef.current;
+        reapplyOrgPathSeatsRef.current = false;
         setDraft((prev) => {
           let next = applyWorkPlanRequestorDefaults(prev, body.defaults);
           if (!next.confirmationByAgentId.trim()) {
             const confirmerId = body.recommendedConfirmation?.agentId?.trim() || "";
             if (confirmerId) next = { ...next, confirmationByAgentId: confirmerId };
           }
-          if (next.approvalLevels.some((l) => l.agentId.trim())) return next;
-          const levels = buildWorkPlanApprovalLevelsFromSeats(body.seats ?? [], {
+          const seats =
+            includesTravel && body.seats?.length
+              ? filterRocelynFromWorkPlanSeats(body.seats)
+              : (body.seats ?? []);
+          const hasFilled = next.approvalLevels.some((l) => l.agentId.trim());
+          if (hasFilled && !forceReapply) return next;
+          const levels = buildWorkPlanApprovalLevelsFromSeats(seats, {
             tripTicket: next.workPlan.tripTicket === true,
           });
           if (levels.length === 0) return next;
@@ -465,7 +484,7 @@ export function TravelOrderRequestModal({
     return () => {
       cancelled = true;
     };
-  }, [open, companyScopeAgentId]);
+  }, [open, companyScopeAgentId, includesTravel]);
 
   useEffect(() => {
     if (!open || !companyScopeAgentId) return;
@@ -712,13 +731,17 @@ export function TravelOrderRequestModal({
 
   function applyOrgChartRecommendations() {
     if (!orgPath?.seats?.length && !orgPath?.recommendedConfirmation?.agentId) return;
+    const seats =
+      includesTravel && orgPath.seats?.length
+        ? filterRocelynFromWorkPlanSeats(orgPath.seats)
+        : (orgPath.seats ?? []);
+    const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
     setDraft((prev) => {
-      const levels = orgPath.seats?.length
-        ? buildWorkPlanApprovalLevelsFromSeats(orgPath.seats, {
+      const levels = seats.length
+        ? buildWorkPlanApprovalLevelsFromSeats(seats, {
             tripTicket: prev.workPlan.tripTicket === true,
           })
         : [];
-      const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
       return {
         ...prev,
         approvalLevels: levels.length > 0 ? levels : prev.approvalLevels,
@@ -749,7 +772,21 @@ export function TravelOrderRequestModal({
       }
       return { ...prev, workPlan: nextWorkPlan };
     });
-    setError(null);
+  }
+
+  function setIncludesTravel(checked: boolean) {
+    reapplyOrgPathSeatsRef.current = true;
+    setDraft((prev) => ({
+      ...prev,
+      workPlan: {
+        ...prev.workPlan,
+        includesTravel: checked,
+        travel: checked
+          ? prev.workPlan.travel ??
+            emptyWorkPlanTravelBlock({ driverPresent: prev.workPlan.driverPresent })
+          : null,
+      },
+    }));
   }
 
   function updateApprovalLevel(level: number, agentId: string) {
@@ -903,11 +940,15 @@ export function TravelOrderRequestModal({
               </span>
             </label>
             <WorkPlanApprovalRecommendationGuide
-              seats={workPlanApprovalSeatsForTripTicket(
-                orgPath?.seats ?? [],
-                draft.workPlan.tripTicket === true,
-              )}
-              requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
+  seats={
+    workPlanApprovalSeatsForTripTicket(
+      includesTravel && orgPath?.seats?.length
+        ? filterRocelynFromWorkPlanSeats(orgPath.seats)
+        : (orgPath?.seats ?? []),
+      draft.workPlan.tripTicket === true,
+    )
+  }
+  requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
               confirmation={
                 orgPath?.recommendedConfirmation?.agentId?.trim() ||
                 orgPath?.recommendedConfirmation?.agentName?.trim()
@@ -918,6 +959,8 @@ export function TravelOrderRequestModal({
               error={orgPathError}
               disabled={busy}
               usedFallback={orgPath?.usedFallback ?? true}
+              includesTravel={includesTravel}
+              onIncludesTravelChange={setIncludesTravel}
               onApply={applyOrgChartRecommendations}
             />
             {approvalLevels.map((lvl) => {

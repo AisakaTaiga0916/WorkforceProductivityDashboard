@@ -361,7 +361,187 @@ export type ViewerSectionScope = {
   sectionIds: string[];
   /** Agent ids in those sections plus people in the viewer's reports-to downline. */
   agentIds: string[];
+  /** People in the viewer's reports-to downline (emails for creator/requestor matching). */
+  agentEmails?: string[];
+  /** True when the viewer has at least one person below them on the org chart. */
+  isManager?: boolean;
 };
+
+export type ManagerScope = {
+  /** True when the viewer has at least one transitive report below them. */
+  isManager: boolean;
+  /** Viewer's org-chart merged source user id (string form). */
+  mergedSourceUserId: string | null;
+  /** Sections the viewer/downline head or that report to the viewer/downline. */
+  sectionIds: string[];
+  /** Viewer plus every transitive report, for assignment and assignee matching. */
+  agentIds: string[];
+  /** Emails for the same people, for creator/requestor matching. */
+  agentEmails: string[];
+  /** Merged/HRIS ids for the same people, for roster and attendance matching. */
+  mergedSourceUserIds: string[];
+};
+
+/**
+ * Person reports-to scope for managers: viewer plus every transitive report.
+ * Team/section roots are included for request routing, but agent ids stay exact
+ * so a manager does not inherit every peer in a report's department.
+ */
+export async function resolveManagerScopeForMergedUser(
+  mergedSourceUserId: string | null | undefined,
+): Promise<ManagerScope> {
+  const key = (mergedSourceUserId ?? "").trim();
+  const empty = (): ManagerScope => ({
+    isManager: false,
+    mergedSourceUserId: key || null,
+    sectionIds: [],
+    agentIds: [],
+    agentEmails: [],
+    mergedSourceUserIds: [],
+  });
+  if (!key) return empty();
+
+  const nodes = await prisma.orgChartNode.findMany({
+    select: { id: true, parentId: true, mergedSourceUserId: true, sectionId: true },
+  });
+
+  const rootNodeIds = nodes
+    .filter((n) => (n.mergedSourceUserId ?? "").trim() === key)
+    .map((n) => n.id);
+
+  const downlineNodeIds = collectOrgChartPersonDownlineNodeIds(rootNodeIds, nodes);
+
+  const [sections, memberships] = await Promise.all([
+    prisma.orgChartSection.findMany({
+      select: {
+        id: true,
+        parentId: true,
+        reportsToNodeId: true,
+        reportsToUserId: true,
+        headNodeId: true,
+        displayLeadNodeId: true,
+      },
+    }),
+    prisma.orgChartNodeSectionMembership.findMany({
+      select: { nodeId: true, sectionId: true },
+    }),
+  ]);
+
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const sectionMemberNodeIds = new Map<string, Set<string>>();
+  const addMember = (sectionId: string, nodeId: string) => {
+    const sid = sectionId.trim();
+    const nid = nodeId.trim();
+    if (!sid || !nid) return;
+    const set = sectionMemberNodeIds.get(sid) ?? new Set<string>();
+    set.add(nid);
+    sectionMemberNodeIds.set(sid, set);
+  };
+  for (const membership of memberships) {
+    addMember(membership.sectionId, membership.nodeId);
+  }
+  for (const node of nodes) {
+    if (node.sectionId) addMember(node.sectionId, node.id);
+  }
+
+  const downlineSet = new Set(downlineNodeIds);
+  const managedSectionRoots = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const downlineMergedIds = new Set(
+      [
+        key,
+        ...[...downlineSet]
+          .map((id) => (nodeById.get(id)?.mergedSourceUserId ?? "").trim())
+          .filter(Boolean),
+      ],
+    );
+    for (const section of sections) {
+      const reportsToUs =
+        (section.reportsToNodeId != null && downlineSet.has(section.reportsToNodeId)) ||
+        (section.reportsToUserId != null &&
+          downlineMergedIds.has(section.reportsToUserId.trim()));
+      const ledByUs =
+        (section.headNodeId != null && downlineSet.has(section.headNodeId)) ||
+        (section.displayLeadNodeId != null && downlineSet.has(section.displayLeadNodeId));
+      if (!reportsToUs && !ledByUs) continue;
+
+      managedSectionRoots.add(section.id);
+      for (const sectionId of collectOrgChartDescendantIds([section.id], sections)) {
+        for (const nodeId of sectionMemberNodeIds.get(sectionId) ?? []) {
+          if (downlineSet.has(nodeId)) continue;
+          downlineSet.add(nodeId);
+          changed = true;
+        }
+      }
+    }
+    for (const node of nodes) {
+      if (node.parentId && downlineSet.has(node.parentId) && !downlineSet.has(node.id)) {
+        downlineSet.add(node.id);
+        changed = true;
+      }
+    }
+  }
+
+  const rootNodeIdSetAfter = new Set(rootNodeIds);
+  if (![...downlineSet].some((id) => !rootNodeIdSetAfter.has(id))) return empty();
+
+  const sectionIds = collectOrgChartDescendantIds([...managedSectionRoots], sections);
+  const staff = await loadHrisAssignableStaff({});
+
+  const staffByMerged = new Map<
+    string,
+    { agentId: string; email: string }
+  >();
+  for (const row of staff) {
+    const merged = (row.mergedSourceUserId ?? "").trim();
+    if (!merged || !row.agentId) continue;
+    staffByMerged.set(merged, {
+      agentId: row.agentId,
+      email: (row.email ?? "").trim().toLowerCase(),
+    });
+  }
+
+  const agentIds = new Set<string>();
+  const agentEmails = new Set<string>();
+  const self = staffByMerged.get(key);
+  if (self) {
+    agentIds.add(self.agentId);
+    if (self.email) agentEmails.add(self.email);
+  }
+  for (const nodeId of downlineSet) {
+    const merged = (nodeById.get(nodeId)?.mergedSourceUserId ?? "").trim();
+    if (!merged) continue;
+    const person = staffByMerged.get(merged);
+    if (!person) continue;
+    agentIds.add(person.agentId);
+    if (person.email) agentEmails.add(person.email);
+  }
+
+  const mergedSourceUserIds = new Set([key]);
+  for (const nodeId of downlineSet) {
+    const merged = (nodeById.get(nodeId)?.mergedSourceUserId ?? "").trim();
+    if (merged) mergedSourceUserIds.add(merged);
+  }
+
+  return {
+    isManager: true,
+    mergedSourceUserId: key,
+    sectionIds,
+    agentIds: [...agentIds],
+    agentEmails: [...agentEmails],
+    mergedSourceUserIds: [...mergedSourceUserIds],
+  };
+}
+
+/** Convenience wrapper for session-driven callers. */
+export async function resolveManagerScopeForSessionEmail(
+  email: string | null | undefined,
+): Promise<ManagerScope> {
+  const mergedId = await resolveMergedSourceUserIdForSessionEmail(email);
+  return resolveManagerScopeForMergedUser(mergedId);
+}
 
 /**
  * Departments and people under the viewer's org-chart reports-to tree.
@@ -463,6 +643,16 @@ export async function resolveViewerOrgChartSectionScope(
   email: string | null | undefined,
 ): Promise<ViewerSectionScope> {
   const mergedId = await resolveMergedSourceUserIdForSessionEmail(email);
+  const manager = await resolveManagerScopeForMergedUser(mergedId);
+  if (manager.isManager) {
+    return {
+      sectionIds: manager.sectionIds,
+      agentIds: manager.agentIds,
+      agentEmails: manager.agentEmails,
+      isManager: true,
+    };
+  }
+
   const [membershipIds, downline] = await Promise.all([
     resolveOrgChartSectionIdsForMergedUser(mergedId),
     resolveOrgChartDownlineScopeForMergedUser(mergedId),
@@ -569,12 +759,25 @@ export async function sectionScopedTicketWhere(input: {
     clauses.push({ orgChartSectionId: { in: scope.sectionIds } });
   }
   // Intake "Send to company" stores teamId with orgChartSectionId null — same
-  // rule as Group Board (e.g. AGC REQ-2026-00386 / 00387).
-  if (companyIds.length > 0) {
+  // rule as Group Board (e.g. AGC REQ-2026-00386 / 00387). Managers stay on
+  // their combined downline, so company-only tickets are added only when the
+  // assignee/requestor clauses below match.
+  if (!scope.isManager && companyIds.length > 0) {
     clauses.push({ teamId: { in: companyIds }, orgChartSectionId: null });
   }
   if (personal) {
     clauses.push(personal);
+  }
+  if (scope.isManager) {
+    if (scope.agentIds.length > 0) {
+      clauses.push({ assignedAgentId: { in: scope.agentIds } });
+    }
+    const downlineEmails = (scope.agentEmails ?? []).filter(Boolean);
+    if (downlineEmails.length > 0) {
+      clauses.push({
+        requestorEmail: { in: downlineEmails, mode: "insensitive" },
+      });
+    }
   }
 
   if (clauses.length === 0) return { id: "__none__" };
@@ -583,21 +786,39 @@ export async function sectionScopedTicketWhere(input: {
 }
 
 /** True when the ticket's send-to department is in the viewer's org-chart section tree,
- *  or company-only send-to matches a company in the viewer's scope. */
+ *  or (non-managers only) company-only send-to matches a company in the viewer's scope. */
 export async function ticketInViewerSectionScope(input: {
   email: string | null | undefined;
   orgChartSectionId: string | null | undefined;
   teamId?: string | null | undefined;
+  /** Include a manager's downline requestor even when the send-to team differs. */
+  requestorEmail?: string | null | undefined;
+  /** Include a manager's downline assignee even when the send-to team differs. */
+  assignedAgentId?: string | null | undefined;
 }): Promise<boolean> {
   const sectionId = (input.orgChartSectionId ?? "").trim();
   const scope = await resolveViewerOrgChartSectionScope(input.email);
-  if (sectionId) {
-    return scope.sectionIds.includes(sectionId);
-  }
+  if (sectionId && scope.sectionIds.includes(sectionId)) return true;
+
   const teamId = (input.teamId ?? "").trim();
-  if (!teamId) return false;
-  const companyIds = await resolveCompanyTeamIdsForViewerSectionScope(input.email);
-  return companyIds.includes(teamId);
+  if (!scope.isManager && !sectionId && teamId) {
+    const companyIds = await resolveCompanyTeamIdsForViewerSectionScope(input.email);
+    if (companyIds.includes(teamId)) return true;
+  }
+
+  if (scope.isManager) {
+    const requestor = (input.requestorEmail ?? "").trim().toLowerCase();
+    if (
+      requestor &&
+      (scope.agentEmails ?? []).some((email) => email.trim().toLowerCase() === requestor)
+    ) {
+      return true;
+    }
+    const assigned = (input.assignedAgentId ?? "").trim();
+    if (assigned && scope.agentIds.includes(assigned)) return true;
+  }
+
+  return false;
 }
 
 /** Human-readable department scope label for dashboards (falls back to company). */
@@ -670,13 +891,19 @@ export function kpiRowInSectionAgentScope(
   row: {
     assignedAgentId: string | null;
     subKpis: unknown;
+    createdBy?: string | null;
   },
   sectionAgentIds: Set<string>,
+  createdByEmails?: readonly string[] | null,
 ): boolean {
-  if (sectionAgentIds.size === 0) return false;
+  if (sectionAgentIds.size === 0 && !createdByEmails?.length) return false;
   if (row.assignedAgentId && sectionAgentIds.has(row.assignedAgentId)) return true;
   for (const agentId of sectionAgentIds) {
     if (hasSubKpiAssignedTo(row.subKpis, agentId)) return true;
+  }
+  const created = (row.createdBy ?? "").trim().toLowerCase();
+  if (created && createdByEmails?.some((email) => email.trim().toLowerCase() === created)) {
+    return true;
   }
   return false;
 }

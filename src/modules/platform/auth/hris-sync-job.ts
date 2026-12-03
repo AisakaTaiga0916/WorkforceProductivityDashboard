@@ -12,6 +12,7 @@ export type HrisSyncResult = {
   mergeAttendanceChanges?: number;
   attendanceUpserted?: number;
   passwordsUpdated?: number;
+  statusUpdated?: number;
 };
 
 export async function runHrisPortalSync(): Promise<HrisSyncResult> {
@@ -44,9 +45,11 @@ export async function runHrisPortalSync(): Promise<HrisSyncResult> {
   }
 
   let passwordsUpdated = 0;
+  let statusUpdated = 0;
   try {
     const pw = await syncHrisPasswordsIntoMerged();
     passwordsUpdated = pw.updated;
+    statusUpdated = pw.statusUpdated;
   } catch (e) {
     console.error("[hris-sync-job] password sync failed", e);
   }
@@ -68,5 +71,6 @@ export async function runHrisPortalSync(): Promise<HrisSyncResult> {
     mergeAttendanceChanges,
     attendanceUpserted,
     passwordsUpdated,
+    statusUpdated,
   };
 }

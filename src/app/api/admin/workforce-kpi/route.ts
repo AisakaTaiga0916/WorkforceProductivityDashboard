@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
-import { loadPersonnelAccountsPayload } from "@/lib/personnel-accounts-data";
+import {
+  filterPersonnelAccountsForManagerScope,
+  loadPersonnelAccountsPayload,
+} from "@/lib/personnel-accounts-data";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
+import { resolveManagerScopeForSessionEmail } from "@/modules/platform/scope/org-chart-section-scope";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { parsePersonnelKpiRange } from "@/modules/workforce/personnel-kpi-range";
 import {
@@ -31,10 +35,16 @@ export async function GET(req: Request) {
     to: url.searchParams.get("to"),
   });
   const access = await getCompanyAccess(session);
-  const payload = await loadPersonnelAccountsPayload({
-    role: session.user.role,
-    currentCompanyId: access.currentCompanyId,
-  });
+  const [payloadRaw, managerScope] = await Promise.all([
+    loadPersonnelAccountsPayload({
+      role: session.user.role,
+      currentCompanyId: access.currentCompanyId,
+    }),
+    session.user.role === "Admin"
+      ? resolveManagerScopeForSessionEmail(session.user.email)
+      : Promise.resolve(null),
+  ]);
+  const payload = filterPersonnelAccountsForManagerScope(payloadRaw, managerScope);
 
   const mode = url.searchParams.get("mode") === "detail" ? "detail" : "summary";
   if (mode === "summary") {

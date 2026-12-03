@@ -15,6 +15,8 @@ type Props = {
   error?: string | null;
   disabled?: boolean;
   usedFallback?: boolean;
+  includesTravel?: boolean;
+  onIncludesTravelChange?: (checked: boolean) => void;
   onApply: () => void;
 };
 
@@ -26,6 +28,8 @@ export function WorkPlanApprovalRecommendationGuide({
   disabled = false,
   usedFallback = false,
   confirmation = null,
+  includesTravel = false,
+  onIncludesTravelChange,
   onApply,
 }: Props) {
   const filled = seats.filter((s) => s.agentId?.trim());
@@ -50,6 +54,17 @@ export function WorkPlanApprovalRecommendationGuide({
             Approval recommendations
           </p>
           <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{helpText}</p>
+          {onIncludesTravelChange ? (
+            <label className="mt-2 inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+              <input
+                type="checkbox"
+                checked={includesTravel}
+                disabled={disabled || loading}
+                onChange={(e) => onIncludesTravelChange(e.target.checked)}
+              />
+              Trip ticket
+            </label>
+          ) : null}
         </div>
         <Button
           type="button"
