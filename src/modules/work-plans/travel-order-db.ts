@@ -1376,7 +1376,11 @@ export async function updateTravelOrderGatePass(input: {
     if (order.actualDepartureEndedAt) {
       throw new Error("Actual departure End was already captured.");
     }
+    const startedAt = new Date(order.actualDepartureStartedAt).getTime();
     const endedAt = input.actualDepartureEndedAt ?? now;
+    if (endedAt.getTime() < startedAt) {
+      throw new Error("Actual departure End must be on or after Start.");
+    }
     const endGuard =
       input.gatePassEndGuardOnDuty !== undefined
         ? normalizeGuard(input.gatePassEndGuardOnDuty)

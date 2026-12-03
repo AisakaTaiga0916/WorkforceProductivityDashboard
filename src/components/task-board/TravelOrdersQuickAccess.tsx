@@ -6,6 +6,7 @@ import { LogOut } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { TravelOrderSummaryPanel } from "@/components/task-board/TravelOrderSummaryPanel";
 import { TravelOrdersHub } from "@/components/task-board/TravelOrdersHub";
+import { GuardGatePassBoard } from "@/components/task-board/GuardGatePassBoard";
 import { BRAND_TITLE } from "@/lib/brand";
 
 type TravelOrdersQuickAccessProps = {
@@ -97,14 +98,18 @@ export function TravelOrdersQuickAccess({
         )}
       </div>
 
-      <TravelOrderSummaryPanel
-        source="visible"
-        interactionMode="gatePassOnly"
-        operatorAgentId={operatorAgentId}
-        canAssignWork={canAssignWork}
-        canCheckIn
-        personnelGuard={personnelGuard}
-      />
+      {personnelGuard ? (
+        <GuardGatePassBoard onChanged={() => undefined} />
+      ) : (
+        <TravelOrderSummaryPanel
+          source="visible"
+          interactionMode="gatePassOnly"
+          operatorAgentId={operatorAgentId}
+          canAssignWork={canAssignWork}
+          canCheckIn
+          personnelGuard={personnelGuard}
+        />
+      )}
     </div>
   );
 }
