@@ -859,34 +859,82 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   );
   const nodeById = new Map(orgNodes.map((n) => [n.id, n]));
   const parentByNodeId = orgChartReportingParentByNodeId(orgNodes, sections);
+  const personParentByMergedId = new Map<string, string | null>();
   // The Workforce org chart stores person-to-person reporting separately from
   // org-chart node parents. Use the same saved links shown in View Chart when
   // walking Personnel Involved, with the most recently ordered company link
   // taking precedence when a person appears in multiple company charts.
   for (const link of personParentLinks) {
     const child = nodeByMergedId.get(String(link.mergedSourceUserId).trim());
+    const childMergedId = String(link.mergedSourceUserId).trim();
+    const parentMergedId = link.parentMergedSourceUserId?.trim() || null;
+    personParentByMergedId.set(childMergedId, parentMergedId);
     const parent = link.parentMergedSourceUserId
       ? nodeByMergedId.get(String(link.parentMergedSourceUserId).trim())
       : null;
-    if (child) parentByNodeId.set(child.id, parent?.id ?? null);
+    if (child && parent) parentByNodeId.set(child.id, parent.id);
+    else if (child && !parentMergedId) parentByNodeId.set(child.id, null);
   }
   const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
+
+  function reportingParentMergedId(mergedId: string): string | null {
+    const merged = mergedId.trim();
+    if (!merged) return null;
+    if (personParentByMergedId.has(merged)) {
+      return personParentByMergedId.get(merged) ?? null;
+    }
+    const node = nodeByMergedId.get(merged);
+    if (!node) return null;
+    const parentId = parentByNodeId.get(node.id) ?? null;
+    return parentId ? nodeById.get(parentId)?.mergedSourceUserId.trim() ?? null : null;
+  }
+
+  function layerForMergedId(mergedId: string): number {
+    const merged = mergedId.trim();
+    const node = nodeByMergedId.get(merged);
+    if (node && !personParentByMergedId.has(merged)) {
+      return layerByNodeId.get(node.id) ?? WORK_PLAN_APPROVAL_TOP_ORG_LAYER;
+    }
+
+    // Person-parent links can exist for HRIS people who have no org-chart node.
+    // Calculate their layer from the same saved merged-user chain.
+    let layer = 1;
+    let current = merged;
+    const visited = new Set<string>();
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      const parent = reportingParentMergedId(current);
+      if (!parent || visited.has(parent)) break;
+      layer += 1;
+      current = parent;
+    }
+    return layer;
+  }
+
+  function ancestorFromMergedId(mergedId: string): TravelOrderOrgChartAncestor {
+    const merged = mergedId.trim();
+    const staffRow = agentByMergedId.get(merged);
+    const node = nodeByMergedId.get(merged);
+    return {
+      orgChartLayer: layerForMergedId(merged),
+      agentId: staffRow?.agentId ?? null,
+      agentName: staffRow?.name ?? node?.personName ?? merged,
+      mergedSourceUserId: merged,
+      alternateAgents: [],
+    };
+  }
 
   /** True when the agent's reporting parent is the COO in the org chart. */
   function reportsDirectlyToCoo(id: string): boolean {
     const mergedId = agentMergedIdByAgentId.get(id.trim()) ?? "";
     if (!mergedId) return false;
-    const node = nodeByMergedId.get(mergedId);
-    if (!node) return false;
-    const parentNodeId = parentByNodeId.get(node.id) ?? null;
-    if (!parentNodeId) return false;
-    const parentNode = nodeById.get(parentNodeId);
-    if (!parentNode) return false;
+    const parentMergedId = reportingParentMergedId(mergedId);
+    if (!parentMergedId) return false;
+    const parentNode = nodeByMergedId.get(parentMergedId);
     return isWorkPlanCooApprover({
       agentName:
-        agentByMergedId.get(parentNode.mergedSourceUserId)?.name ??
-        parentNode.personName,
-      mergedSourceUserId: parentNode.mergedSourceUserId,
+        agentByMergedId.get(parentMergedId)?.name ?? parentNode?.personName,
+      mergedSourceUserId: parentMergedId,
     });
   }
 
@@ -932,30 +980,24 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   const peopleAncestors: TravelOrderOrgChartAncestor[] = [];
 
   if (mergedSourceUserId) {
-    const start = nodeByMergedId.get(mergedSourceUserId);
-    if (start) {
-      requestorOrgLayer = layerByNodeId.get(start.id) ?? 1;
-      let currentId = parentByNodeId.get(start.id) ?? null;
-      const visiting = new Set<string>();
-      while (currentId && !visiting.has(currentId)) {
-        visiting.add(currentId);
-        const current = nodeById.get(currentId);
-        if (!current) break;
-        const layer = layerByNodeId.get(current.id) ?? 1;
-        const staffRow = agentByMergedId.get(current.mergedSourceUserId);
-        const ancestorAgentId = staffRow?.agentId ?? null;
-        // Include every ancestor up to Layer 2 (skip Layer 1).
-        if (ancestorAgentId !== agentId && layer >= WORK_PLAN_APPROVAL_TOP_ORG_LAYER) {
-          peopleAncestors.push({
-            orgChartLayer: layer,
-            agentId: ancestorAgentId,
-            agentName: staffRow?.name ?? current.personName,
-            mergedSourceUserId: current.mergedSourceUserId,
-            alternateAgents: [],
-          });
-        }
-        currentId = parentByNodeId.get(current.id) ?? null;
+    requestorOrgLayer = layerForMergedId(mergedSourceUserId);
+    let currentMergedId = mergedSourceUserId;
+    const visiting = new Set<string>([currentMergedId]);
+    let parentMergedId = reportingParentMergedId(currentMergedId);
+    while (parentMergedId && !visiting.has(parentMergedId)) {
+      visiting.add(parentMergedId);
+      const ancestor = ancestorFromMergedId(parentMergedId);
+      // Include every ancestor up to Layer 2 (skip Layer 1), except the COO
+      // when Personnel Involved makes her an eligible required approver.
+      if (
+        ancestor.agentId !== agentId &&
+        (ancestor.orgChartLayer >= WORK_PLAN_APPROVAL_TOP_ORG_LAYER ||
+          (cooIncluded && isWorkPlanCooApprover(ancestor)))
+      ) {
+        peopleAncestors.push(ancestor);
       }
+      currentMergedId = parentMergedId;
+      parentMergedId = reportingParentMergedId(currentMergedId);
     }
   }
 
@@ -1012,34 +1054,21 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   const superiorsBySubjectKey = new Map<string, TravelOrderOrgChartAncestor[]>();
   for (const personnelId of personnelAgentIds) {
     const personnelMergedId = agentMergedIdByAgentId.get(personnelId) ?? "";
-    const personnelNode = personnelMergedId ? nodeByMergedId.get(personnelMergedId) : null;
-    if (!personnelNode) continue;
+    if (!personnelMergedId) continue;
     const subject: TravelOrderOrgChartAncestor = {
-      orgChartLayer: layerByNodeId.get(personnelNode.id) ?? 1,
+      ...ancestorFromMergedId(personnelMergedId),
       agentId: personnelId,
-      agentName: agentByMergedId.get(personnelMergedId)?.name ?? personnelNode.personName,
-      mergedSourceUserId: personnelMergedId,
-      alternateAgents: [],
     };
     personnelSubjects.push(subject);
     const superiors: TravelOrderOrgChartAncestor[] = [];
-    let parentId = parentByNodeId.get(personnelNode.id) ?? null;
-    const visited = new Set<string>([personnelNode.id]);
-    while (parentId && !visited.has(parentId)) {
-      visited.add(parentId);
-      const parent = nodeById.get(parentId);
-      if (!parent) break;
-      const layer = layerByNodeId.get(parent.id) ?? 1;
-      const merged = String(parent.mergedSourceUserId).trim();
-      const staffRow = agentByMergedId.get(merged);
-      superiors.push({
-        orgChartLayer: layer,
-        agentId: staffRow?.agentId ?? null,
-        agentName: staffRow?.name ?? parent.personName,
-        mergedSourceUserId: merged,
-        alternateAgents: [],
-      });
-      parentId = parentByNodeId.get(parent.id) ?? null;
+    let currentMergedId = personnelMergedId;
+    const visited = new Set<string>([currentMergedId]);
+    let parentMergedId = reportingParentMergedId(currentMergedId);
+    while (parentMergedId && !visited.has(parentMergedId)) {
+      visited.add(parentMergedId);
+      superiors.push(ancestorFromMergedId(parentMergedId));
+      currentMergedId = parentMergedId;
+      parentMergedId = reportingParentMergedId(currentMergedId);
     }
     superiorsBySubjectKey.set(workPlanApprovalAncestorKey(subject), superiors);
   }
