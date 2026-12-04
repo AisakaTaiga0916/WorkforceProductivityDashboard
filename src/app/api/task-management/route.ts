@@ -15,6 +15,7 @@ import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
 import { DateTime } from "luxon";
 import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
+import { resolveAgentCompanyIds } from "@/modules/platform/scope/staff-company-scope";
 
 const statusSet = new Set(Object.values(TaskStatus));
 
@@ -50,12 +51,22 @@ export async function GET() {
   const perms = await resolveOpsPermissions(session);
   const role = session.user.role;
 
-  const where =
-    role === "Admin" || isElevatedUserRole(role)
-      ? {}
-      : perms.canAssignWork
-        ? {}
-        : { assignedAgentId: perms.operator?.id ?? "__none__" };
+  // SuperAdmin / HighAdmin retain the elevated global queue policy. Admin keeps
+  // assignment permissions, but list visibility remains team + involvement.
+  const teamIds = perms.operator?.id
+    ? await resolveAgentCompanyIds(perms.operator.id).catch(() => [])
+    : [];
+  const where = isElevatedUserRole(role)
+    ? {}
+    : {
+        OR: [
+          ...(perms.operator?.id ? [{ assignedAgentId: perms.operator.id }] : []),
+          ...(session.user.email ? [{ createdBy: { equals: session.user.email, mode: "insensitive" as const } }] : []),
+          ...(teamIds.length > 0
+            ? [{ assignedAgent: { is: { teamId: { in: teamIds } } } }]
+            : []),
+        ],
+      };
   const rows = await prisma.taskItem.findMany({
     where,
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],

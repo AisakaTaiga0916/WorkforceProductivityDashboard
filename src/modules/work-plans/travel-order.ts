@@ -303,6 +303,46 @@ export function travelOrderAllLocationsCompleted(
 }
 
 /**
+ * Confirm rule: a travel order must have at least one location visit (`startedAt` +
+ * `endedAt`), and every location visit must be done. No locations = nothing to check.
+ */
+export function travelOrderLocationsOkForConfirm(order: {
+  locations?: Array<{
+    startedAt?: string | Date | null;
+    endedAt?: string | Date | null;
+    checkedAt?: string | Date | null;
+  }> | null;
+}): boolean {
+  const locs = order.locations ?? [];
+  if (locs.length === 0) return true;
+  return travelOrderAllLocationsCompleted(order);
+}
+
+/**
+ * Confirm rule: when a Gate Pass is part of the order, Actual Departure Start and
+ * End must both be captured and End must be on/after Start. Orders without a Gate
+ * Pass pass this check.
+ */
+export function travelOrderGatePassOkForConfirm(order: {
+  gatePassIncluded?: boolean | null;
+  workPlanMeta?: unknown;
+  actualDepartureStartedAt?: string | Date | null;
+  actualDepartureEndedAt?: string | Date | null;
+}): boolean {
+  const gatePassInUse =
+    travelOrderHasGatePass(order) ||
+    workPlanUsesGatePass({
+      workPlanMeta: order.workPlanMeta as { includesTravel?: boolean; gatePassIncluded?: boolean } | null,
+      gatePassIncluded: order.gatePassIncluded,
+    });
+  if (!gatePassInUse) return true;
+  if (!order.actualDepartureStartedAt || !order.actualDepartureEndedAt) return false;
+  const started = Date.parse(String(order.actualDepartureStartedAt));
+  const ended = Date.parse(String(order.actualDepartureEndedAt));
+  return Number.isFinite(started) && Number.isFinite(ended) && ended >= started;
+}
+
+/**
  * Confirm unlock:
  * - Work Plan with travel/Gate Pass: after Gate Pass End + every location visit completed
  * - Work Plan without travel: after every location visit completed (or no locations)
@@ -312,6 +352,7 @@ export function travelOrderAllLocationsCompleted(
 export function isTravelOrderConfirmReady(order: {
   status?: string | null;
   gatePassIncluded?: boolean | null;
+  actualDepartureStartedAt?: string | Date | null;
   actualDepartureEndedAt?: string | Date | null;
   locations?: Array<{
     startedAt?: string | Date | null;
@@ -320,24 +361,32 @@ export function isTravelOrderConfirmReady(order: {
   }> | null;
   workPlanMeta?: unknown;
 }): boolean {
-  if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) return false;
-  if (isWorkPlanMeta(order.workPlanMeta)) {
-    const locationsDone = travelOrderAllLocationsCompleted(order);
-    if (
-      workPlanUsesGatePass({
-        workPlanMeta: order.workPlanMeta,
-        gatePassIncluded: order.gatePassIncluded,
-      })
-    ) {
-      return Boolean(order.actualDepartureEndedAt) && locationsDone;
-    }
-    const locs = order.locations ?? [];
-    return locs.length === 0 ? true : locationsDone;
+  return travelOrderConfirmBlockReason(order) === null;
+}
+
+/**
+ * Why Confirm is blocked for this order (short, user-facing), or null when the
+ * order may be confirmed. Eligibility (status + designated confirmer) is checked
+ * separately by `canConfirmTravelOrderNow`.
+ */
+export function travelOrderConfirmBlockReason(order: {
+  status?: string | null;
+  gatePassIncluded?: boolean | null;
+  actualDepartureStartedAt?: string | Date | null;
+  actualDepartureEndedAt?: string | Date | null;
+  locations?: Array<{
+    startedAt?: string | Date | null;
+    endedAt?: string | Date | null;
+    checkedAt?: string | Date | null;
+  }> | null;
+  workPlanMeta?: unknown;
+}): string | null {
+  if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) {
+    return "Only a running (approved) travel order can be confirmed.";
   }
-  if (travelOrderHasGatePass(order)) {
-    return Boolean(order.actualDepartureEndedAt);
-  }
-  return travelOrderAllLocationsCompleted(order);
+  if (!travelOrderGatePassOkForConfirm(order)) return "Complete gate pass IN/OUT";
+  if (!travelOrderLocationsOkForConfirm(order)) return "Complete all location visits";
+  return null;
 }
 
 export type TravelOrderDto = {
@@ -1224,30 +1273,44 @@ export function canRejectTravelOrderNow(
   return canApproveTravelOrderNow(operatorAgentId, order, opts);
 }
 
-/** Designated confirmer may confirm or decline confirmation on a running order. */
+/** The operator is the order's designated confirmer (eligibility only). */
+export function isTravelOrderDesignatedConfirmer(
+  operatorAgentId: string | null | undefined,
+  order: { confirmationByAgentId?: string | null },
+): boolean {
+  return Boolean(
+    operatorAgentId &&
+      order.confirmationByAgentId &&
+      operatorAgentId === order.confirmationByAgentId,
+  );
+}
+
+/**
+ * Designated confirmer may confirm or decline confirmation on a running order.
+ * Confirm additionally requires the Gate Pass (when included) and every location
+ * visit to be complete.
+ */
 export function canConfirmTravelOrderNow(
   operatorAgentId: string | null | undefined,
   order: {
     status?: string;
     confirmationByAgentId?: string | null;
     gatePassIncluded?: boolean | null;
+    workPlanMeta?: unknown;
     actualDepartureStartedAt?: string | Date | null;
     actualDepartureEndedAt?: string | Date | null;
+    locations?: Array<{
+      startedAt?: string | Date | null;
+      endedAt?: string | Date | null;
+      checkedAt?: string | Date | null;
+    }> | null;
   },
   _opts?: { canAssignWork?: boolean },
 ): boolean {
   if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) return false;
-  if (!order.confirmationByAgentId) return false;
   // Only the designated confirmer — no admin proxy.
-  if (!(operatorAgentId && operatorAgentId === order.confirmationByAgentId)) return false;
-  // When a Gate Pass is in use, confirm is post-execution: require start + end (end >= start).
-  if (order.gatePassIncluded === true) {
-    if (!order.actualDepartureStartedAt || !order.actualDepartureEndedAt) return false;
-    const started = Date.parse(String(order.actualDepartureStartedAt));
-    const ended = Date.parse(String(order.actualDepartureEndedAt));
-    if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return false;
-  }
-  return true;
+  if (!isTravelOrderDesignatedConfirmer(operatorAgentId, order)) return false;
+  return travelOrderConfirmBlockReason(order) === null;
 }
 
 /** Creator may cancel before the order is confirmed, rejected, or already cancelled. */

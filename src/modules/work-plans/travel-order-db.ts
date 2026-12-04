@@ -1829,6 +1829,36 @@ export async function kpiIdsWhereAgentIsTravelOrderTraveler(
   );
 }
 
+/** Work Plan / travel-order KPIs where an agent is involved in any named seat. */
+export async function kpiIdsWhereAgentIsTravelOrderInvolved(
+  agentId: string,
+): Promise<Set<string>> {
+  const id = typeof agentId === "string" ? agentId.trim() : "";
+  if (!id) return new Set();
+  return withTravelOrderFallback(
+    "kpiIdsWhereAgentIsTravelOrderInvolved",
+    new Set<string>(),
+    async () => {
+      const rows = await prisma.$queryRaw<Array<{ kpi_maintenance_id: string }>>`
+        SELECT DISTINCT kpi_maintenance_id
+        FROM travel_orders t
+        WHERE t.created_by_agent_id = ${id}
+           OR t.confirmation_by_agent_id = ${id}
+           OR t.traveler_agent_ids @> ${JSON.stringify([id])}::jsonb
+           OR t.approved_by_agent_ids @> ${JSON.stringify([id])}::jsonb
+           OR t.approval_levels @> ${JSON.stringify([{ agentId: id }])}::jsonb
+           OR t.work_plan_meta->>'personInChargeAgentId' = ${id}
+           OR EXISTS (
+             SELECT 1
+             FROM jsonb_array_elements(COALESCE(t.work_plan_meta->'personnel', '[]'::jsonb)) p
+             WHERE p->>'agentId' = ${id}
+           )
+      `;
+      return new Set(rows.map((row) => row.kpi_maintenance_id));
+    },
+  );
+}
+
 export type TravelOrderBoardSummary = {
   orderRequest: string;
   /** @deprecated Prefer personInCharge for Work Plans. */

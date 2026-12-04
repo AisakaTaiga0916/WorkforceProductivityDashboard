@@ -188,6 +188,19 @@ in (main-DB credentials or Google) and their sessions expire on the next refresh
 - **Degrades without the merged DB.** `/api/agents` lists staff as offline and Workforce renders without Activity data when attendance is unreachable.
 - **UI:** Personnel → Employee in role labels, selects, the Workforce registry, the Assignment board grouping, and the Insights tab.
 
+## Session and service-worker recovery
+
+- The session JWT stamps `loginAt` and a 15-minute `idleExpiresAt` on sign-in; the
+  absolute lifetime is 12 hours. A new sign-in clears any stale `SessionExpired`
+  marker carried by the previous JWT.
+- Development unregisters existing service workers and clears Cache Storage to
+  avoid stale auth/client bundles.
+- If production users still see a stale auth flow after a deployment, publish a
+  new `sw.js` and bump the `SHELL_CACHE`, `PAGES_CACHE`, `API_CACHE`, and
+  `STATIC_CACHE` version suffixes in `public/sw.js`. For a one-time recovery,
+  unregister the site's service worker and clear its Cache Storage in browser
+  site settings, then reload and sign in again.
+
 ## Not done yet (by design)
 
 - Guest / Customer redesign — the Customer staff paths stay until Guest is defined.

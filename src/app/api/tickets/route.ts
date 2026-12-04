@@ -179,11 +179,16 @@ export async function GET(req: Request) {
     where: {
       ...(status ? { status: status as never } : {}),
       ...(isElevatedUserRole(session.user.role) && teamIdParam ? { teamId: teamIdParam } : {}),
-      ...(sectionBoardWhere ?? {}),
-      ...(sectionBoardWhere ? {} : personnelWhere ?? {}),
       ...(session.user.role === "Customer"
         ? customerTicketWhereBySessionEmail(session.user.email ?? "")
-        : {}),
+        : {
+            OR: [
+              ...(sectionBoardWhere ? [sectionBoardWhere] : personnelWhere ? [personnelWhere] : []),
+              ...(session.user.email
+                ? [{ requestorEmail: { equals: session.user.email, mode: "insensitive" as const } }]
+                : []),
+            ],
+          }),
     },
     orderBy: { createdAt: "desc" },
     select: {

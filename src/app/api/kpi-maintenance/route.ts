@@ -363,7 +363,7 @@ export async function GET(req: Request) {
   }
 
   // Admin / Personnel: only tasks assigned within the viewer's org-chart section tree.
-  if (roleUsesCompanyDepartmentTaskAssignScope(session.user.role)) {
+  if (roleUsesCompanyDepartmentTaskAssignScope(session.user.role) && session.user.role !== "Admin") {
     const sectionScope = await resolveViewerOrgChartSectionScope(session.user.email);
     const sectionAgentIds = new Set(sectionScope.agentIds);
     if (perms.canAssignWork) {
@@ -387,6 +387,11 @@ export async function GET(req: Request) {
   const travelerKpiIds = viewerAgentId
     ? await kpiIdsWhereAgentIsTravelOrderTraveler(viewerAgentId)
     : new Set<string>();
+  const involvedTravelOrderKpiIds = perms.operator?.id
+    ? await import("@/modules/work-plans/travel-order-db").then((m) =>
+        m.kpiIdsWhereAgentIsTravelOrderInvolved(perms.operator!.id).catch(() => new Set<string>()),
+      )
+    : new Set<string>();
 
   const pendingApprovalIdList = await listPendingVerificationKpiIdsForOrgChartHead({
     email: session.user.email,
@@ -395,14 +400,36 @@ export async function GET(req: Request) {
   });
   const pendingApprovalIds = new Set(pendingApprovalIdList);
 
-  if (!perms.canAssignWork) {
-    rows = filterKpiRowsForViewer(
-      rows,
-      viewerAgentId,
-      travelerKpiIds,
-      pendingApprovalIds,
-    );
-  } else if (filterByAssigned) {
+  // Staff list reads stay within shared company membership or direct
+  // involvement. Elevated platform roles intentionally keep the existing
+  // global queue policy; Admin still retains its RBAC assignment actions.
+  if (!isElevatedUserRole(session.user.role)) {
+    const companyIds = perms.operator?.id
+      ? await resolveAgentCompanyIds(perms.operator.id).catch(() => [])
+      : [];
+    const memberAgentIds = new Set<string>();
+    for (const companyId of companyIds) {
+      const ids = await loadAgentIdsForCompanyTeam(companyId).catch(() => []);
+      for (const id of ids) memberAgentIds.add(id);
+    }
+    const ownId = perms.operator?.id ?? "";
+    rows = rows.filter((row) => {
+      const inTeam = Boolean(row.scopedCompanyTeamId && companyIds.includes(row.scopedCompanyTeamId)) ||
+        Boolean(row.assignedAgentId && memberAgentIds.has(row.assignedAgentId)) ||
+        [...memberAgentIds].some((id) => hasSubKpiAssignedTo(row.subKpis, id));
+      const involved = Boolean(
+        (ownId && row.assignedAgentId === ownId) ||
+          (ownId && hasSubKpiAssignedTo(row.subKpis, ownId)) ||
+          (ownId && travelerKpiIds.has(row.id)) ||
+          involvedTravelOrderKpiIds.has(row.id) ||
+          pendingApprovalIds.has(row.id) ||
+          (session.user.email && row.createdBy?.trim().toLowerCase() === session.user.email.trim().toLowerCase()),
+      );
+      return inTeam || involved;
+    });
+  }
+
+  if (filterByAssigned) {
     rows = filterKpiRowsForViewer(
       rows,
       filterByAssigned,

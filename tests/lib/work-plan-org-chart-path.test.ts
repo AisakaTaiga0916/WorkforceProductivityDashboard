@@ -174,6 +174,11 @@ vi.mock("@/app/admin/superadmin-settings/org-chart-layers", () => ({
 const { resolveWorkPlanOrgChartApprovalPath } = await import(
   "@/modules/work-plans/work-plan-org-chart-path"
 );
+const {
+  expandWorkPlanApprovalAncestors,
+  pickWorkPlanRecommendedConfirmer,
+  workPlanApprovalAncestorKey,
+} = await import("@/modules/work-plans/work-plan-org-chart-path");
 const { buildWorkPlanApprovalLevelsFromSeats } = await import(
   "@/modules/work-plans/work-plan"
 );
@@ -290,5 +295,66 @@ describe("resolveWorkPlanOrgChartApprovalPath — COO seat gating", () => {
       off.seats.some((seat) => seat.agentId === "agent-coo"),
       false,
     );
+  });
+});
+
+describe("personnel-superior approval expansion", () => {
+  it("adds Satorre's Cortez parent once, excludes the top layer, and keeps required seats", () => {
+    const satorre = {
+      orgChartLayer: 3,
+      agentId: "agent-satorre",
+      agentName: "Satorre",
+      mergedSourceUserId: "1687",
+      alternateAgents: [],
+    };
+    const existing = [
+      { ...satorre },
+      { orgChartLayer: 2, agentId: "agent-hr", agentName: "HR", mergedSourceUserId: "600", alternateAgents: [] },
+    ];
+    const cortez = {
+      orgChartLayer: 2,
+      agentId: "agent-coo",
+      agentName: "Cortez",
+      mergedSourceUserId: "1842",
+      alternateAgents: [],
+    };
+    const top = {
+      orgChartLayer: 1,
+      agentId: "agent-top",
+      agentName: "Top",
+      mergedSourceUserId: "top",
+      alternateAgents: [],
+    };
+    const result = expandWorkPlanApprovalAncestors({
+      ancestors: existing,
+      subjects: [satorre],
+      superiorsBySubjectKey: new Map([
+        [workPlanApprovalAncestorKey(satorre), [cortez, { ...cortez }, top]],
+      ]),
+      requestorAgentId: "agent-ruth",
+      terminalKey: workPlanApprovalAncestorKey(existing[1]!),
+    });
+    assert.deepEqual(result.map((person) => person.agentId), ["agent-satorre", "agent-coo", "agent-hr"]);
+    assert.equal(result.every((person) => person.orgChartLayer >= 2), true);
+  });
+
+  it("uses another eligible head as confirmer when the default is already an approver", () => {
+    const picked = pickWorkPlanRecommendedConfirmer({
+      current: {
+        agentId: "head-a",
+        agentName: "Head A",
+        sectionId: "section-a",
+        sectionName: "Team A",
+        hint: "Department head — Team A",
+      },
+      seatAgentIds: ["head-a", "approver-b"],
+      candidates: [
+        { agentId: "requestor", agentName: "Requestor", sectionName: "Team A" },
+        { agentId: "approver-b", agentName: "Approver B", sectionName: "Team B" },
+        { agentId: "head-c", agentName: "Head C", sectionName: "Team C" },
+      ],
+      requestorAgentId: "requestor",
+    });
+    assert.equal(picked.agentId, "head-c");
   });
 });

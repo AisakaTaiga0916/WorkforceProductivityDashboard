@@ -9,12 +9,12 @@ import {
   TRAVEL_ORDER_STATUS,
   canApproveTravelOrderNow,
   canCancelTravelOrderNow,
-  canConfirmTravelOrderNow,
   getOperatorActionableApprovalLevel,
   hasHierarchicalApprovals,
   isTravelOrderApproved,
-  isTravelOrderConfirmReady,
+  isTravelOrderDesignatedConfirmer,
   isTravelOrderTraveler,
+  travelOrderConfirmBlockReason,
   isValidLatLng,
   parseOptionalDateTimeInput,
   travelOrderHasGatePass,
@@ -295,7 +295,11 @@ export async function PATCH(
 
   if (action === "reject" || statusRaw === TRAVEL_ORDER_STATUS.REJECTED) {
     const canRejectAsApprover = canApproveTravelOrderNow(operatorId, order, { canAssignWork });
-    const canRejectAsConfirmer = canConfirmTravelOrderNow(operatorId, order, { canAssignWork });
+    // Declining is an eligibility action — gate/location readiness only blocks Confirm,
+    // not a confirmer's ability to decline a stuck order.
+    const canRejectAsConfirmer =
+      order.status === TRAVEL_ORDER_STATUS.APPROVED &&
+      isTravelOrderDesignatedConfirmer(operatorId, order);
     if (!canRejectAsApprover && !canRejectAsConfirmer) {
       return NextResponse.json(
         {
@@ -389,35 +393,27 @@ export async function PATCH(
 
   try {
     if (statusRaw === TRAVEL_ORDER_STATUS.CONFIRMED) {
-      if (!canConfirmTravelOrderNow(operatorId, order, { canAssignWork })) {
-        if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) {
-          return NextResponse.json(
-            { error: "Only a running (approved) travel order can be confirmed." },
-            { status: 400 },
-          );
-        }
-        if (!order.confirmationByAgentId) {
-          return NextResponse.json(
-            { error: "This travel order has no confirmation person assigned." },
-            { status: 400 },
-          );
-        }
+      if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) {
+        return NextResponse.json(
+          { error: "Only a running (approved) travel order can be confirmed." },
+          { status: 400 },
+        );
+      }
+      if (!order.confirmationByAgentId) {
+        return NextResponse.json(
+          { error: "This travel order has no confirmation person assigned." },
+          { status: 400 },
+        );
+      }
+      if (!isTravelOrderDesignatedConfirmer(operatorId, order)) {
         return NextResponse.json(
           { error: "Only the designated confirmer can confirm this travel order." },
           { status: 403 },
         );
       }
-      if (!isTravelOrderConfirmReady(order)) {
-        return NextResponse.json(
-          {
-            error: isWorkPlanOrder(order)
-              ? "Confirm unlocks after every approver has signed."
-              : travelOrderHasGatePass(order)
-                ? "Confirm unlocks after Gate Pass Actual Arrival End is captured."
-                : "Confirm unlocks after every location visit is completed.",
-          },
-          { status: 400 },
-        );
+      const blockReason = travelOrderConfirmBlockReason(order);
+      if (blockReason) {
+        return NextResponse.json({ error: blockReason }, { status: 409 });
       }
     }
 

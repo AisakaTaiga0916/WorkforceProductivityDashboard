@@ -8,8 +8,9 @@ import {
   getOperatorActionableApprovalLevel,
   hasHierarchicalApprovals,
   isApprovalHierarchySatisfied,
-  isTravelOrderConfirmReady,
+  isTravelOrderDesignatedConfirmer,
   TRAVEL_ORDER_STATUS,
+  travelOrderConfirmBlockReason,
   travelOrderVehicleLabel,
   type TravelOrderDto,
 } from "@/modules/work-plans/travel-order";
@@ -98,7 +99,10 @@ export function WorkPlanOrderCard({
     canApproveTravelOrderNow(operatorAgentId, { ...order, approvalLevels: levels }, { canAssignWork });
   const canConfirm =
     !gatePassOnly && canConfirmTravelOrderNow(operatorAgentId, order, { canAssignWork });
-  const confirmReady = isTravelOrderConfirmReady(order);
+  const isConfirmer =
+    !gatePassOnly && isTravelOrderDesignatedConfirmer(operatorAgentId, order);
+  const confirmBlockReason = travelOrderConfirmBlockReason(order);
+  const confirmReady = confirmBlockReason === null;
   const canCancel = !gatePassOnly && canCancelTravelOrderNow(operatorAgentId, order);
   const rejected = order.status === TRAVEL_ORDER_STATUS.REJECTED;
   const cancelled = order.status === TRAVEL_ORDER_STATUS.CANCELLED;
@@ -469,10 +473,10 @@ export function WorkPlanOrderCard({
             <p className="mt-0.5 text-xs text-zinc-500">Cancelled — confirmation closed</p>
           ) : approved && order.confirmationByAgentId ? (
             <p className="mt-0.5 text-xs text-orange-700 dark:text-orange-300">
-              {canConfirm
+              {isConfirmer
                 ? confirmReady
                   ? "Awaiting your confirmation"
-                  : "Waiting for Gate Pass End and every location visit to be completed"
+                  : confirmBlockReason ?? "Waiting for confirmation"
                 : "Waiting for confirmation"}
             </p>
           ) : (
@@ -480,22 +484,22 @@ export function WorkPlanOrderCard({
               After approvals, locations, and Gate Pass (when travel is included)
             </p>
           )}
-          {!gatePassOnly && !rejected && !cancelled && !confirmed && canConfirm ? (
+          {!gatePassOnly && !rejected && !cancelled && !confirmed && isConfirmer ? (
             <ApprovalDecisionControls
               compact
               busy={busy}
               approveLabel="Confirm"
               rejectLabel="Reject"
-              approveDisabled={!confirmReady}
+              approveDisabled={!canConfirm || !confirmReady}
               remarksPlaceholder="Optional for confirm — required if you reject"
               onApprove={() => onConfirm(order)}
               onReject={(remarks) => onDecline(order, remarks, true)}
             />
           ) : null}
-          {!gatePassOnly && canConfirm && !confirmReady && !rejected && !cancelled && !confirmed ? (
+          {!gatePassOnly && isConfirmer && !confirmReady && !rejected && !cancelled && !confirmed ? (
             <p className="text-[11px] text-zinc-500">
-              Confirm unlocks after the trip is running, every location visit is completed, and Gate
-              Pass End is captured (when travel is included).
+              {confirmBlockReason ??
+                "Complete the Gate Pass (IN/OUT) and every location visit before confirming."}
             </p>
           ) : null}
         </div>

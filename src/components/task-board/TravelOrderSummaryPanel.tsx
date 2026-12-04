@@ -35,7 +35,8 @@ import {
   isTravelOrderApproved,
   isTravelOrderRunning,
   isTravelOrderFileImage,
-  isTravelOrderConfirmReady,
+  isTravelOrderDesignatedConfirmer,
+  travelOrderConfirmBlockReason,
   MAX_TRAVEL_ORDER_ATTACHMENTS,
   TRAVEL_ORDER_STATUS,
   sortTravelOrderLevelsByDisplayLayer,
@@ -1275,7 +1276,10 @@ export function TravelOrderSummaryPanel({
               order,
               { canAssignWork },
             );
-          const confirmReady = isTravelOrderConfirmReady(order);
+          const isConfirmerThis =
+            !gatePassOnly && isTravelOrderDesignatedConfirmer(operatorAgentId, order);
+          const confirmBlockReason = travelOrderConfirmBlockReason(order);
+          const confirmReady = confirmBlockReason === null;
           const locationsUnlocked = travelOrderLocationsUnlocked(order);
           const hasGatePass = travelOrderHasGatePass(order);
           const rejected = order.status === TRAVEL_ORDER_STATUS.REJECTED;
@@ -1927,7 +1931,7 @@ export function TravelOrderSummaryPanel({
                         <p className="mt-1 text-[11px] text-zinc-600 dark:text-zinc-400">
                           Cancelled — confirmation closed
                         </p>
-                      ) : canConfirmThis ? (
+                      ) : isConfirmerThis ? (
                         <div className="mt-2 space-y-2">
                           <ApprovalDecisionControls
                             compact
@@ -1937,20 +1941,15 @@ export function TravelOrderSummaryPanel({
                             }
                             approveLabel="Confirm"
                             rejectLabel="Reject"
-                            approveDisabled={!confirmReady}
+                            approveDisabled={!canConfirmThis || !confirmReady}
                             remarksPlaceholder="Optional for confirm — required if you reject"
                             onApprove={() => void confirmOrder(order)}
                             onReject={(remarks) => void rejectOrder(order, true, remarks)}
                           />
                           {!confirmReady ? (
                             <p className="text-[11px] text-zinc-500">
-                              {isWorkPlanOrder(order)
-                                ? hasGatePass || workPlanUsesGatePass(order)
-                                  ? "Confirm unlocks after Gate Pass End and every location visit are completed."
-                                  : "Confirm unlocks after every location visit is completed."
-                                : hasGatePass
-                                  ? "Confirm unlocks after Gate Pass Actual Arrival End is captured."
-                                  : "Confirm unlocks after every location visit is completed."}
+                              {confirmBlockReason ??
+                                "Complete the Gate Pass (IN/OUT) and every location visit before confirming."}
                             </p>
                           ) : null}
                         </div>

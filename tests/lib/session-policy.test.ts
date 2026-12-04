@@ -78,6 +78,25 @@ describe("JWT callback", () => {
     expect(token.error).toBeUndefined();
   });
 
+  it("clears a stale expired marker when a fresh sign-in arrives", async () => {
+    const token = await at(T0, {
+      token: {
+        email: "staff@example.com",
+        error: "SessionExpired",
+        sessionEndReason: "idle",
+        exp: T0 - 1,
+      } as JWT,
+      user: { id: "u1", email: "staff@example.com", role: "Personnel" } as never,
+      account: { provider: "credentials", type: "credentials", providerAccountId: "u1" } as never,
+      trigger: "signIn",
+    } as never);
+    expect(token.error).toBeUndefined();
+    expect(token.sessionEndReason).toBeUndefined();
+    expect(token.loginAt).toBe(T0);
+    expect(token.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(token.exp).toBe(T0 + SESSION_SLIDING_SECONDS);
+  });
+
   it("does not extend on a plain session read (background polling)", async () => {
     const token = await signIn();
     const read = await at(T0 + 600, { token } as never);

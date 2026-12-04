@@ -286,7 +286,10 @@ export const authOptions: NextAuthOptions = {
       const now = Math.floor(Date.now() / 1000);
       const isNewLogin = Boolean(user);
 
-      if (token.error === "SessionExpired") {
+      // NextAuth can hand the callback a stale expired JWT during a fresh
+      // sign-in. The new user object is authoritative: clear the old expiry
+      // marker below and issue a new 15-minute idle window.
+      if (token.error === "SessionExpired" && !isNewLogin) {
         return token;
       }
 
@@ -302,6 +305,8 @@ export const authOptions: NextAuthOptions = {
       if (isNewLogin) {
         delete token.error;
         delete token.sessionEndReason;
+        delete token.sessionExpiresAt;
+        delete token.exp;
         token.loginAt = now;
         token.idleExpiresAt = nextSlidingExpiresAt(now, now);
       } else {

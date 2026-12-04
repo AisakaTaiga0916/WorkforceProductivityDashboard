@@ -230,6 +230,114 @@ export function mergePicIntoApprovalAncestors(opts: {
   return out;
 }
 
+/** Stable dedupe key for an approval person (agent id first, then merged HRIS id). */
+export function workPlanApprovalAncestorKey(person: {
+  agentId?: string | null;
+  mergedSourceUserId?: string | null;
+}): string {
+  const agentId = person.agentId?.trim() || "";
+  if (agentId) return `a:${agentId}`;
+  const merged = person.mergedSourceUserId?.trim() || "";
+  return merged ? `m:${merged}` : "";
+}
+
+/**
+ * Merge each subject's direct/indirect superiors into the approval chain.
+ *
+ * - A superior is inserted right after the subject who reports to them
+ *   (personnel not already on the path land before the terminal seat).
+ * - Layer 1 (top of the org chart) is excluded; every added seat is required.
+ * - Dedupes by agent id / merged id, never adds the requestor.
+ * - Does not invent an unrelated department head: only real org-chart parents
+ *   and real section heads (walked from the subject's own section) are added.
+ */
+export function expandWorkPlanApprovalAncestors(opts: {
+  ancestors: readonly TravelOrderOrgChartAncestor[];
+  subjects: readonly TravelOrderOrgChartAncestor[];
+  superiorsBySubjectKey: ReadonlyMap<string, readonly TravelOrderOrgChartAncestor[]>;
+  requestorAgentId: string;
+  topOrgLayer?: number;
+  /** Key of the terminal (HR/COO) seat — new ancestors are inserted before it. */
+  terminalKey?: string | null;
+}): TravelOrderOrgChartAncestor[] {
+  const top = opts.topOrgLayer ?? WORK_PLAN_APPROVAL_TOP_ORG_LAYER;
+  const requestor = opts.requestorAgentId.trim();
+  const out = [...opts.ancestors];
+
+  const isEligible = (person: TravelOrderOrgChartAncestor) => {
+    if (!workPlanApprovalAncestorKey(person)) return false;
+    if (person.agentId?.trim() && person.agentId.trim() === requestor) return false;
+    return Number.isFinite(person.orgChartLayer) && person.orgChartLayer >= top;
+  };
+
+  for (const subject of opts.subjects) {
+    const chain = opts.superiorsBySubjectKey.get(workPlanApprovalAncestorKey(subject)) ?? [];
+    const seen = new Set(out.map(workPlanApprovalAncestorKey));
+    const additions: TravelOrderOrgChartAncestor[] = [];
+    for (const superior of chain) {
+      const key = workPlanApprovalAncestorKey(superior);
+      if (!key || seen.has(key) || !isEligible(superior)) continue;
+      seen.add(key);
+      additions.push(superior);
+    }
+    if (additions.length === 0) continue;
+
+    const anchorIndex = out.findIndex((person) => sameWorkPlanPerson(person, subject));
+    const terminalIndex = opts.terminalKey
+      ? out.findIndex((person) => workPlanApprovalAncestorKey(person) === opts.terminalKey)
+      : -1;
+    let insertAt: number;
+    if (anchorIndex >= 0) {
+      insertAt = anchorIndex + 1;
+      if (terminalIndex >= 0 && insertAt > terminalIndex) insertAt = terminalIndex;
+    } else {
+      insertAt = terminalIndex >= 0 ? terminalIndex : out.length;
+    }
+    out.splice(insertAt, 0, ...additions);
+  }
+
+  return out;
+}
+
+/**
+ * Confirmer default: keep the department head unless that person is already an
+ * approver. In that case use the next eligible head (never the requestor).
+ */
+export function pickWorkPlanRecommendedConfirmer(opts: {
+  current: TravelOrderRecommendedConfirmer;
+  seatAgentIds: readonly string[];
+  candidates: ReadonlyArray<{
+    agentId?: string | null;
+    agentName?: string | null;
+    sectionName?: string | null;
+    hint?: string | null;
+  }>;
+  requestorAgentId: string;
+}): TravelOrderRecommendedConfirmer {
+  const seatIds = new Set(opts.seatAgentIds.map((id) => id.trim()).filter(Boolean));
+  const requestor = opts.requestorAgentId.trim();
+  const currentId = opts.current.agentId?.trim() || "";
+  if (!currentId) return opts.current;
+  if (!seatIds.has(currentId)) return opts.current;
+
+  for (const candidate of opts.candidates) {
+    const id = candidate.agentId?.trim() || "";
+    if (!id || id === requestor || seatIds.has(id) || id === currentId) continue;
+    const sectionName = candidate.sectionName?.trim() || opts.current.sectionName;
+    return {
+      agentId: id,
+      agentName: candidate.agentName?.trim() || null,
+      sectionId: opts.current.sectionId,
+      sectionName: sectionName ?? null,
+      hint:
+        candidate.hint?.trim() || (sectionName ? `Department head — ${sectionName}` : "Department head"),
+    };
+  }
+
+  // No other eligible head exists — keep the original recommendation.
+  return opts.current;
+}
+
 /**
  * Insert the PIC's immediate superior before the HR/COO terminal seat.
  * The COO is filtered from the chain when `cooIncluded` is false, then re-added
@@ -869,12 +977,89 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     requestorAgentId: agentId,
   });
 
+  // Personnel Involved can add an employee who reports to a different parent
+  // than the requestor (for example Satorre → Cortez). Walk each selected
+  // personnel member's own reporting chain and merge those real superiors into
+  // the required approval seats before the terminal HR/COO seat.
+  const personnelSubjects: TravelOrderOrgChartAncestor[] = [];
+  const superiorsBySubjectKey = new Map<string, TravelOrderOrgChartAncestor[]>();
+  for (const personnelId of personnelAgentIds) {
+    if (personnelId === agentId) continue;
+    const personnelMergedId = agentMergedIdByAgentId.get(personnelId) ?? "";
+    const personnelNode = personnelMergedId ? nodeByMergedId.get(personnelMergedId) : null;
+    if (!personnelNode) continue;
+    const subject: TravelOrderOrgChartAncestor = {
+      orgChartLayer: layerByNodeId.get(personnelNode.id) ?? 1,
+      agentId: personnelId,
+      agentName: agentByMergedId.get(personnelMergedId)?.name ?? personnelNode.personName,
+      mergedSourceUserId: personnelMergedId,
+      alternateAgents: [],
+    };
+    personnelSubjects.push(subject);
+    const superiors: TravelOrderOrgChartAncestor[] = [];
+    let parentId = parentByNodeId.get(personnelNode.id) ?? null;
+    const visited = new Set<string>([personnelNode.id]);
+    while (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      const parent = nodeById.get(parentId);
+      if (!parent) break;
+      const layer = layerByNodeId.get(parent.id) ?? 1;
+      const merged = String(parent.mergedSourceUserId).trim();
+      const staffRow = agentByMergedId.get(merged);
+      superiors.push({
+        orgChartLayer: layer,
+        agentId: staffRow?.agentId ?? null,
+        agentName: staffRow?.name ?? parent.personName,
+        mergedSourceUserId: merged,
+        alternateAgents: [],
+      });
+      parentId = parentByNodeId.get(parent.id) ?? null;
+    }
+    superiorsBySubjectKey.set(workPlanApprovalAncestorKey(subject), superiors);
+  }
+  for (const subject of ancestorsWithPic) {
+    const subjectKey = workPlanApprovalAncestorKey(subject);
+    if (!subjectKey || superiorsBySubjectKey.has(subjectKey)) continue;
+    const merged = subject.mergedSourceUserId?.trim() ||
+      (subject.agentId ? agentMergedIdByAgentId.get(subject.agentId) : "") || "";
+    const subjectNode = merged ? nodeByMergedId.get(merged) : null;
+    if (!subjectNode) continue;
+    const superiors: TravelOrderOrgChartAncestor[] = [];
+    let parentId = parentByNodeId.get(subjectNode.id) ?? null;
+    const visited = new Set<string>([subjectNode.id]);
+    while (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      const parent = nodeById.get(parentId);
+      if (!parent) break;
+      const staffRow = agentByMergedId.get(String(parent.mergedSourceUserId).trim());
+      superiors.push({
+        orgChartLayer: layerByNodeId.get(parent.id) ?? 1,
+        agentId: staffRow?.agentId ?? null,
+        agentName: staffRow?.name ?? parent.personName,
+        mergedSourceUserId: String(parent.mergedSourceUserId).trim(),
+        alternateAgents: [],
+      });
+      parentId = parentByNodeId.get(parent.id) ?? null;
+    }
+    superiorsBySubjectKey.set(subjectKey, superiors);
+  }
+  const expandedAncestors = expandWorkPlanApprovalAncestors({
+    ancestors: ancestorsWithPic,
+    subjects: [...ancestorsWithPic, ...personnelSubjects],
+    superiorsBySubjectKey,
+    requestorAgentId: agentId,
+    terminalKey:
+      ancestorsWithPic.length > 0
+        ? workPlanApprovalAncestorKey(ancestorsWithPic[ancestorsWithPic.length - 1]!)
+        : null,
+  });
+
   const seats =
     sectionHeadResult.sectionHeads.length > 0
-      ? buildTravelOrderRecommendedPathFromChain(ancestorsWithPic)
+      ? buildTravelOrderRecommendedPathFromChain(expandedAncestors)
       : buildTravelOrderRecommendedPath({
           requestorOrgLayer,
-          ancestors: ancestorsWithPic,
+          ancestors: expandedAncestors,
           topOrgLayer: WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
         });
 
@@ -944,10 +1129,21 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     insertBeforeTerminal: true,
   });
 
-  const recommendedConfirmation = confirmerFromDefaults(
+  const initialRecommendedConfirmation = confirmerFromDefaults(
     defaults,
     sectionHeadResult.confirmerSectionName,
   );
+  const recommendedConfirmation = pickWorkPlanRecommendedConfirmer({
+    current: initialRecommendedConfirmation,
+    seatAgentIds: labeledSeats.map((seat) => seat.agentId).filter((id): id is string => Boolean(id)),
+    candidates: sectionHeadResult.sectionHeads.map((person) => ({
+      agentId: person.agentId,
+      agentName: person.agentName,
+      sectionName: defaults.sectionName,
+      hint: defaults.sectionName ? `Department head — ${defaults.sectionName}` : null,
+    })),
+    requestorAgentId: agentId,
+  });
 
   if (labeledSeats.length === 0) {
     return {
