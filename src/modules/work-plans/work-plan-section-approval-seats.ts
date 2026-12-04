@@ -6,6 +6,8 @@
  * If the requestor is an OIC, that OIC seat is skipped so Lead comes first.
  */
 
+import { isHrSectionName } from "@/modules/hierarchy/hr-section-name";
+
 export type SectionApprovalPerson = {
   nodeId: string | null;
   agentId: string | null;
@@ -102,5 +104,5 @@ export function isAuditTeamName(name: string | null | undefined): boolean {
 }
 
 export function isHumanResourceTeamName(name: string | null | undefined): boolean {
-  return /^human\s*resources?$/i.test((name ?? "").trim());
+  return isHrSectionName(name);
 }

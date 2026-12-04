@@ -2,7 +2,12 @@ import { point } from "@turf/helpers";
 import type { TaskScreenshotMetaItem } from "@/modules/tasks/task-screenshot-meta";
 import { isIntakeAttachmentImage } from "@/modules/requests/ticket-intake-screenshots-meta";
 import type { WorkPlanMeta } from "@/modules/work-plans/work-plan";
-import { deriveWorkPlanOrderRequest, isWorkPlanMeta, parseWorkPlanMeta } from "@/modules/work-plans/work-plan";
+import {
+  deriveWorkPlanOrderRequest,
+  isWorkPlanMeta,
+  parseWorkPlanMeta,
+  workPlanUsesGatePass,
+} from "@/modules/work-plans/work-plan";
 import type { WorkPlanDraft } from "@/modules/work-plans/work-plan";
 
 /** Location visit images (JPEG/PNG only). */
@@ -318,9 +323,12 @@ export function isTravelOrderConfirmReady(order: {
   if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) return false;
   if (isWorkPlanMeta(order.workPlanMeta)) {
     const locationsDone = travelOrderAllLocationsCompleted(order);
-    const usesGatePass =
-      order.workPlanMeta.includesTravel === true || order.gatePassIncluded === true;
-    if (usesGatePass) {
+    if (
+      workPlanUsesGatePass({
+        workPlanMeta: order.workPlanMeta,
+        gatePassIncluded: order.gatePassIncluded,
+      })
+    ) {
       return Boolean(order.actualDepartureEndedAt) && locationsDone;
     }
     const locs = order.locations ?? [];

@@ -590,7 +590,10 @@ export async function createTravelOrderWithLocations(input: {
       throw new Error("Driver must be one of the selected travelers.");
     }
   }
-  const travelGatePass = includesTravel
+  const workPlanGatePassOn = Boolean(
+    isWorkPlan && (workPlanMeta?.gatePassIncluded ?? includesTravel),
+  );
+  const travelGatePass = workPlanGatePassOn
     ? {
         included: true,
         estDepartureAt: (() => {

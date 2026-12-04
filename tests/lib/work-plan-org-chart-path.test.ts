@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { describe, it, vi } from "vitest";
+
+/**
+ * Tiny org chart:
+ *   Alice Requestor (Layer 4, agent-a)
+ *     └─ Bob Person-in-Charge (Layer 3, agent-b, leads TEAM A)
+ *          └─ Carol Boss (Layer 2, agent-c)
+ *   Helen HR (Layer 2, agent-hr, HUMAN RESOURCE head → terminal seat)
+ *
+ * Alice's team chain only yields Bob + HR, so Carol can only appear when the
+ * resolver continues the upward walk from the PIC's own node.
+ */
+const SECTION_A = {
+  id: "sec-a",
+  name: "TEAM A",
+  parentId: null,
+  headNodeId: "nB",
+  displayLeadNodeId: "nB",
+  reportsToUserId: null,
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
+const SECTION_HR = {
+  id: "sec-hr",
+  name: "HUMAN RESOURCE",
+  parentId: null,
+  headNodeId: "nH",
+  displayLeadNodeId: "nH",
+  reportsToUserId: null,
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
+const SECTION_C = {
+  id: "sec-c",
+  name: "TEAM C",
+  parentId: null,
+  headNodeId: "nCarl",
+  displayLeadNodeId: "nCarl",
+  reportsToUserId: "1687",
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
+
+vi.mock("@/modules/platform/db/prisma", () => ({
+  prisma: {
+    orgChartNode: {
+      findMany: async () => [
+        { id: "nA", parentId: null, mergedSourceUserId: "100", personName: "Alice Requestor" },
+        { id: "nB", parentId: null, mergedSourceUserId: "200", personName: "Bob PIC" },
+        { id: "nC", parentId: null, mergedSourceUserId: "300", personName: "Carol Boss" },
+        { id: "nH", parentId: null, mergedSourceUserId: "600", personName: "Helen HR" },
+        { id: "nRuth", parentId: null, mergedSourceUserId: "900", personName: "Ruth Requestor" },
+        { id: "nCarl", parentId: null, mergedSourceUserId: "500", personName: "Carl Lead" },
+        { id: "nS", parentId: null, mergedSourceUserId: "1687", personName: "Satorre, Engelbert" },
+        { id: "nCOO", parentId: null, mergedSourceUserId: "1842", personName: "Cortez, Rocelyn" },
+        { id: "nU", parentId: null, mergedSourceUserId: "1676", personName: "Uykimpang, Manuel" },
+      ],
+      findUnique: async () => ({ personName: "Alice Requestor", personRole: "Staff" }),
+    },
+    orgChartSection: {
+      findMany: async () => [SECTION_A, SECTION_C, SECTION_HR],
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        [SECTION_A, SECTION_C, SECTION_HR].find(
+          (section) => section.id === where.id,
+        ) ?? null,
+    },
+    orgChartPersonParent: {
+      findFirst: async ({ where }: { where: { mergedSourceUserId: string } }) => {
+        if (where.mergedSourceUserId === "1687") {
+          return { parentMergedSourceUserId: "1842" };
+        }
+        if (where.mergedSourceUserId === "1842") {
+          return { parentMergedSourceUserId: "1676" };
+        }
+        return null;
+      },
+    },
+    company: { findUnique: async () => null },
+  },
+}));
+
+vi.mock("@/modules/platform/approvals/approval-position-resolver", () => ({
+  resolveMergedSourceUserIdForAgent: async (agentId: string) =>
+    ({
+      "agent-a": "100",
+      "agent-b": "200",
+      "agent-c": "300",
+      "agent-hr": "600",
+      "agent-ruth": "900",
+      "agent-carl": "500",
+      "agent-satorre": "1687",
+      "agent-coo": "1842",
+    })[agentId] ?? null,
+}));
+
+vi.mock("@/modules/hierarchy/hris-staff-roster", () => {
+  const row = (agentId: string, name: string, mergedSourceUserId: string) => ({
+    agentId,
+    name,
+    mergedSourceUserId,
+    email: `${agentId}@example.com`,
+    portalRole: null,
+    headPrivileges: false,
+    assignmentCompany: null,
+    teamLabel: "",
+  });
+  return {
+    loadHrisAssignableStaff: async () => [
+      row("agent-a", "Alice Requestor", "100"),
+      row("agent-b", "Bob PIC", "200"),
+      row("agent-c", "Carol Boss", "300"),
+      row("agent-hr", "Helen HR", "600"),
+      row("agent-ruth", "Ruth Requestor", "900"),
+      row("agent-carl", "Carl Lead", "500"),
+      row("agent-satorre", "Satorre, Engelbert", "1687"),
+      row("agent-coo", "Cortez, Rocelyn", "1842"),
+      row("agent-u", "Uykimpang, Manuel", "1676"),
+    ],
+  };
+});
+
+vi.mock("@/modules/hierarchy/org-chart-section-roster", () => ({
+  resolveOrgChartSectionIdsForMergedUser: async (mergedSourceUserId: string) =>
+    mergedSourceUserId === "900"
+      ? ["sec-c"]
+      : mergedSourceUserId === "100" || mergedSourceUserId === "200"
+        ? ["sec-a"]
+        : [],
+  pickDeepestOrgChartSectionId: async (ids: readonly string[]) => ids[0] ?? null,
+  resolveOrgChartSectionContext: async (sectionId: string) => {
+    if (sectionId === "sec-c") {
+      return {
+        selected: { id: "sec-c", name: "TEAM C", parentId: null, headNodeId: "nCarl" },
+        main: { id: "sec-c", name: "TEAM C", parentId: null, headNodeId: "nCarl" },
+        isSubsection: false,
+      };
+    }
+    return {
+      selected: { id: "sec-a", name: "TEAM A", parentId: null, headNodeId: "nB" },
+      main: { id: "sec-a", name: "TEAM A", parentId: null, headNodeId: "nB" },
+      isSubsection: false,
+    };
+  },
+  resolveDepartmentDesignationsByMergedIds: async () => new Map<string, string>(),
+}));
+
+vi.mock("@/modules/platform/scope/staff-company-scope", () => ({
+  resolveAgentDesignatedCompanyId: async () => null,
+}));
+
+// People chart: Alice → Bob (PIC) → Carol. Layers: 4 / 3 / 2.
+// Team C: Ruth → Carl (lead); Carl's team reports to Satorre → Rocelyn (COO).
+vi.mock("@/app/admin/superadmin-settings/org-chart-layers", () => ({
+  orgChartReportingParentByNodeId: () =>
+    new Map([
+      ["nA", "nB"],
+      ["nB", "nC"],
+      ["nRuth", "nCarl"],
+      ["nS", "nCOO"],
+      ["nCOO", "nU"],
+    ]),
+  orgChartLayerById: () =>
+    new Map([
+      ["nA", 4],
+      ["nB", 3],
+      ["nC", 2],
+      ["nH", 2],
+      ["nRuth", 4],
+      ["nCarl", 3],
+      ["nS", 3],
+      ["nCOO", 2],
+      ["nU", 1],
+    ]),
+}));
+
+const { resolveWorkPlanOrgChartApprovalPath } = await import(
+  "@/modules/work-plans/work-plan-org-chart-path"
+);
+const { buildWorkPlanApprovalLevelsFromSeats } = await import(
+  "@/modules/work-plans/work-plan"
+);
+
+describe("resolveWorkPlanOrgChartApprovalPath — PIC approval path", () => {
+  it("recommends the PIC and continues upward to the PIC's boss", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      picAgentId: "agent-b",
+    });
+
+    assert.deepEqual(
+      path.seats.map((seat) => seat.agentId),
+      ["agent-b", "agent-c", "agent-hr"],
+    );
+    assert.equal(path.usedFallback, false);
+    assert.equal(path.requestorHasTeamDesignation, true);
+    // Every seat is required — no optional approvers.
+    assert.equal(path.seats.every((seat) => seat.recommendedOptional === false), true);
+    // Requestor never approves their own Work Plan, and no seat is duplicated.
+    assert.equal(
+      path.seats.some((seat) => seat.agentId === "agent-a"),
+      false,
+    );
+    assert.equal(
+      new Set(path.seats.map((seat) => seat.agentId)).size,
+      path.seats.length,
+    );
+    // The PIC's boss only appears because the walk continues from the PIC.
+    assert.deepEqual(
+      path.seats.map((seat) => seat.orgChartLayer),
+      [3, 2, 2],
+    );
+  });
+
+  it("does not duplicate the PIC when they are already the team lead", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      picAgentId: "agent-b",
+    });
+    assert.equal(
+      path.seats.filter((seat) => seat.agentId === "agent-b").length,
+      1,
+    );
+  });
+
+  it("keeps the full chain for legacy tripTicket rows", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      picAgentId: "agent-b",
+    });
+    const levels = buildWorkPlanApprovalLevelsFromSeats(path.seats, {
+      tripTicket: true,
+    });
+    assert.deepEqual(
+      levels.map((level) => level.agentId),
+      ["agent-b", "agent-c", "agent-hr"],
+    );
+    assert.equal(levels.every((level) => level.optional === false), true);
+  });
+
+  it("defaults the PIC to the department head and still walks upward", async () => {
+    // No explicit PIC on the draft → the team lead (Bob) is the default PIC,
+    // so Bob's boss (Carol) is recommended as well.
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a");
+    assert.deepEqual(
+      path.seats.map((seat) => seat.agentId),
+      ["agent-b", "agent-c", "agent-hr"],
+    );
+    assert.equal(path.defaults.departmentHeadAgentId, "agent-b");
+    assert.equal(path.recommendedConfirmation.agentId, "agent-b");
+  });
+});
+
+describe("resolveWorkPlanOrgChartApprovalPath — COO seat gating", () => {
+  // Ruth's team recommends Carl → Satorre → (COO) → HR. The COO is only kept
+  // when Personnel Involved has someone who reports directly to the COO.
+  it("omits the COO when only the requestor is involved", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-ruth", {
+      personnelAgentIds: ["agent-ruth"],
+    });
+    assert.equal(path.cooIncluded, false);
+    assert.deepEqual(
+      path.seats.map((seat) => seat.agentId),
+      ["agent-carl", "agent-satorre", "agent-hr"],
+    );
+  });
+
+  it("includes the COO when a direct report of the COO is in personnel", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-ruth", {
+      personnelAgentIds: ["agent-ruth", "agent-satorre"],
+    });
+    assert.equal(path.cooIncluded, true);
+    assert.deepEqual(
+      path.seats.map((seat) => seat.agentId),
+      ["agent-carl", "agent-satorre", "agent-coo", "agent-hr"],
+    );
+  });
+
+  it("honors an explicit Add COO on/off override", async () => {
+    const on = await resolveWorkPlanOrgChartApprovalPath("agent-ruth", {
+      personnelAgentIds: ["agent-ruth"],
+      includeCoo: true,
+    });
+    assert.equal(on.cooIncluded, true);
+    assert.equal(
+      on.seats.some((seat) => seat.agentId === "agent-coo"),
+      true,
+    );
+
+    const off = await resolveWorkPlanOrgChartApprovalPath("agent-ruth", {
+      personnelAgentIds: ["agent-satorre"],
+      includeCoo: false,
+    });
+    assert.equal(off.cooIncluded, false);
+    assert.equal(
+      off.seats.some((seat) => seat.agentId === "agent-coo"),
+      false,
+    );
+  });
+});

@@ -48,14 +48,24 @@ export async function GET(req: Request) {
 
     // Defaults only (entity / print) — resolver does not scope the graph by this id.
     const companyTeamId = await resolveAgentDesignatedCompanyId(agentId);
-    const includesTravelRaw = searchParams.get("includesTravel")?.trim().toLowerCase() ?? "";
-    const includesTravel =
-      includesTravelRaw === "1" ||
-      includesTravelRaw === "true" ||
-      includesTravelRaw === "yes";
+    // "Add COO" checkbox; omitted = default (on only for direct reports of the COO).
+    const includeCooRaw = searchParams.get("includeCoo")?.trim().toLowerCase() ?? "";
+    const includeCoo = ["1", "true", "yes"].includes(includeCooRaw)
+      ? true
+      : ["0", "false", "no"].includes(includeCooRaw)
+        ? false
+        : null;
+    // Personnel Involved + PIC from the form, for the PIC-of-PIC approver rule.
+    const personnelAgentIds = (searchParams.get("personnel") ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
+    const picAgentId = searchParams.get("pic")?.trim() || null;
     const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
       companyTeamId,
-      includesTravel,
+      includeCoo,
+      personnelAgentIds,
+      picAgentId,
     });
     return NextResponse.json(path);
   } catch (error) {

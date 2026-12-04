@@ -34,7 +34,10 @@ import { TRAVEL_ORDER_STATUS } from "@/modules/work-plans/travel-order";
  */
 export async function GET() {
   const { session, unauthorized } = await requirePermission("work_plans.gate_pass");
-  if (unauthorized || !session) return unauthorized;
+  if (!session) {
+    // `unauthorized` is null only for a valid session; keep the narrow return type.
+    return unauthorized ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
   try {
     await ensureEmployeeGuardSeeded();

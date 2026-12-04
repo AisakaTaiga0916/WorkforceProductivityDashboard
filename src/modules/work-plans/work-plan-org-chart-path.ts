@@ -46,8 +46,8 @@ import {
   type SectionApprovalPerson,
 } from "@/modules/work-plans/work-plan-section-approval-seats";
 import {
-  filterRocelynFromWorkPlanSeats,
-  isRocelynWorkPlanApprover,
+  filterCooFromWorkPlanSeats,
+  isWorkPlanCooApprover,
 } from "@/modules/work-plans/work-plan-trip-ticket-approvals";
 import type { TravelOrderRecommendedConfirmer } from "@/modules/work-plans/travel-order-org-chart-path";
 
@@ -161,7 +161,123 @@ export type WorkPlanOrgChartApprovalPath = {
   defaults: WorkPlanRequestorDefaults;
   /** Department head for To be Confirmed by. */
   recommendedConfirmation: TravelOrderRecommendedConfirmer;
+  /**
+   * COO seat is included in the recommendation. Auto-on only when Personnel
+   * Involved contains someone who reports directly to the COO (the requestor
+   * is a personnel row in `only_me` mode), unless `opts.includeCoo` overrides.
+   */
+  cooIncluded: boolean;
 };
+
+function sameWorkPlanPerson(
+  a: { agentId?: string | null; mergedSourceUserId?: string | null },
+  b: { agentId?: string | null; mergedSourceUserId?: string | null },
+): boolean {
+  const aAgent = a.agentId?.trim() || "";
+  const bAgent = b.agentId?.trim() || "";
+  if (aAgent && bAgent && aAgent === bAgent) return true;
+  const aMerged = a.mergedSourceUserId?.trim() || "";
+  const bMerged = b.mergedSourceUserId?.trim() || "";
+  return Boolean(aMerged && bMerged && aMerged === bMerged);
+}
+
+/**
+ * Ensure the PIC is part of the ancestor chain (prepend when missing), drop the
+ * requestor, dedupe by agent/merged id, and append the PIC's superiors.
+ * `upward` is appended after the existing chain so callers that push a terminal
+ * seat later keep the terminal last.
+ */
+export function mergePicIntoApprovalAncestors(opts: {
+  ancestors: readonly TravelOrderOrgChartAncestor[];
+  pic: TravelOrderOrgChartAncestor | null;
+  upward?: readonly TravelOrderOrgChartAncestor[];
+  requestorAgentId: string;
+}): TravelOrderOrgChartAncestor[] {
+  const requestor = opts.requestorAgentId.trim();
+  const out: TravelOrderOrgChartAncestor[] = [];
+  const push = (ancestor: TravelOrderOrgChartAncestor) => {
+    const agentId = ancestor.agentId?.trim() || "";
+    if (agentId && agentId === requestor) return;
+    const key = agentId || ancestor.mergedSourceUserId?.trim() || "";
+    if (!key) return;
+    if (out.some((existing) => sameWorkPlanPerson(existing, ancestor))) return;
+    out.push(ancestor);
+  };
+
+  let picIndex = -1;
+  if (opts.pic) {
+    picIndex = opts.ancestors.findIndex((ancestor) =>
+      sameWorkPlanPerson(ancestor, opts.pic!),
+    );
+  }
+  for (const ancestor of opts.ancestors) {
+    if (opts.pic && sameWorkPlanPerson(ancestor, opts.pic)) {
+      // Chain already knew this person (possibly only by merged id): fill the
+      // resolved agent id, keep the original name/order.
+      push({
+        ...ancestor,
+        agentId: ancestor.agentId?.trim() || opts.pic.agentId,
+        agentName: ancestor.agentName?.trim() || opts.pic.agentName,
+      });
+      continue;
+    }
+    push(ancestor);
+  }
+  if (opts.pic && picIndex < 0) {
+    out.unshift({ ...opts.pic, alternateAgents: opts.pic.alternateAgents ?? [] });
+  }
+  for (const ancestor of opts.upward ?? []) push(ancestor);
+  return out;
+}
+
+/**
+ * Insert the PIC's immediate superior before the HR/COO terminal seat.
+ * The COO is filtered from the chain when `cooIncluded` is false, then re-added
+ * when the PIC's superior *is* the COO (a real reporting-line approver).
+ */
+export function applyPicOfPicApproverRule(opts: {
+  seats: readonly TravelOrderOrgChartPathSeat[];
+  approver: {
+    agentId?: string | null;
+    agentName?: string | null;
+    mergedSourceUserId?: string | null;
+    orgChartLayer?: number | null;
+    hint?: string | null;
+  } | null;
+  cooIncluded: boolean;
+  insertBeforeTerminal: boolean;
+}): TravelOrderOrgChartPathSeat[] {
+  const base = opts.cooIncluded
+    ? opts.seats.map((seat) => ({ ...seat }))
+    : filterCooFromWorkPlanSeats(opts.seats).map((seat) => ({ ...seat }));
+  const approver = opts.approver;
+  const approverAgentId = approver?.agentId?.trim() || "";
+  const approverMergedId = approver?.mergedSourceUserId?.trim() || "";
+  if (!approver || (!approverAgentId && !approverMergedId)) {
+    return base.map((seat, index) => ({ ...seat, sequenceLevel: index + 1 }));
+  }
+  const alreadyThere = base.some((seat) => sameWorkPlanPerson(seat, approver));
+  if (!alreadyThere) {
+    const seat: TravelOrderOrgChartPathSeat = {
+      sequenceLevel: 0,
+      orgChartLayer:
+        approver.orgChartLayer ?? WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
+      label: "Approved by",
+      hint: approver.hint?.trim() || "",
+      recommendedOptional: false,
+      agentId: approverAgentId || null,
+      agentName: approver.agentName?.trim() || null,
+      mergedSourceUserId: approverMergedId || null,
+      alternateAgents: [],
+    };
+    const insertAt =
+      opts.insertBeforeTerminal && base.length > 1
+        ? base.length - 1
+        : base.length;
+    base.splice(insertAt, 0, seat);
+  }
+  return base.map((seat, index) => ({ ...seat, sequenceLevel: index + 1 }));
+}
 
 function emptyConfirmer(): TravelOrderRecommendedConfirmer {
   return {
@@ -295,8 +411,15 @@ async function resolveSectionHeadAncestors(opts: {
   layerByNodeId: Map<string, number>;
   nodeById: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
   nodeByMergedId: Map<string, { id: string; mergedSourceUserId: string; personName: string | null }>;
-  /** Trip ticket on: omit Rocelyn from after-reports-to and Audit terminal. */
-  dropRocelyn?: boolean;
+  /** Full section list (name/heads) used to resolve the HR terminal. */
+  sections: ReadonlyArray<{
+    id: string;
+    name: string;
+    headNodeId: string | null;
+    displayLeadNodeId: string | null;
+  }>;
+  /** COO off: omit the COO from after-reports-to and the Audit terminal. */
+  dropCoo?: boolean;
 }): Promise<{
   sectionHeads: TravelOrderOrgChartAncestor[];
   departmentHeadAgentId: string | null;
@@ -384,22 +507,11 @@ async function resolveSectionHeadAncestors(opts: {
     currentId = current.parentId;
   }
 
-  async function resolveHrHead(): Promise<SectionApprovalPerson | null> {
-    const hrSection = await prisma.orgChartSection.findFirst({
-      where: {
-        OR: [
-          { name: { equals: "HUMAN RESOURCE", mode: "insensitive" } },
-          { name: { equals: "HUMAN RESOURCES", mode: "insensitive" } },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        displayLeadNodeId: true,
-        headNodeId: true,
-      },
-    });
-    if (!hrSection || !isHumanResourceTeamName(hrSection.name)) return null;
+  function resolveHrHead(): SectionApprovalPerson | null {
+    const hrSection =
+      opts.sections.find((section) => isHumanResourceTeamName(section.name)) ??
+      null;
+    if (!hrSection) return null;
     return (
       personFromNodeId(hrSection.displayLeadNodeId, resolveOpts) ??
       personFromNodeId(hrSection.headNodeId, resolveOpts)
@@ -407,24 +519,24 @@ async function resolveSectionHeadAncestors(opts: {
   }
 
   let terminal: SectionApprovalPerson | null = null;
-  if (deepestIsAudit && !opts.dropRocelyn) {
+  if (deepestIsAudit && !opts.dropCoo) {
     const matched =
       [...opts.agentByMergedId.entries()].find(([merged, row]) =>
-        isRocelynWorkPlanApprover({
+        isWorkPlanCooApprover({
           name: row.name,
           mergedSourceUserId: merged,
         }),
       ) ?? null;
     terminal = matched ? personFromMergedId(matched[0], resolveOpts) : null;
-    if (!terminal) terminal = await resolveHrHead();
+    if (!terminal) terminal = resolveHrHead();
   } else {
-    terminal = await resolveHrHead();
+    terminal = resolveHrHead();
   }
 
   // After the team's reports-to person, insert their leader-chain parent
   // (e.g. Sherryl → Rocelyn) before the HR / Audit terminal. Skip org tops
   // (null parent on the leader chain) — e.g. Manuel Go Uykimpang Iii.
-  // Trip ticket: also skip Rocelyn.
+  // COO off: also skip the COO.
   const afterReportsTo: SectionApprovalPerson[] = [];
   if (reportsToMergedId) {
     const link = await prisma.orgChartPersonParent.findFirst({
@@ -448,7 +560,7 @@ async function resolveSectionHeadAncestors(opts: {
         const parentPerson = personFromMergedId(parentMerged, resolveOpts);
         if (
           parentPerson &&
-          !(opts.dropRocelyn && isRocelynWorkPlanApprover(parentPerson))
+          !(opts.dropCoo && isWorkPlanCooApprover(parentPerson))
         ) {
           afterReportsTo.push(parentPerson);
         }
@@ -555,8 +667,12 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   requestorAgentId: string,
   opts?: {
     companyTeamId?: string | null;
-    /** Trip ticket on: omit Rocelyn (after reports-to and Audit terminal). */
-    includesTravel?: boolean | null;
+    /** Explicit "Add COO" override; omit/null = auto from Personnel Involved. */
+    includeCoo?: boolean | null;
+    /** Personnel Involved agent ids — COO seat trigger + PIC-of-PIC rule. */
+    personnelAgentIds?: readonly string[];
+    /** Person in charge on the draft; defaults to the department head. */
+    picAgentId?: string | null;
   },
 ): Promise<WorkPlanOrgChartApprovalPath> {
   const agentId = requestorAgentId.trim();
@@ -569,6 +685,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       usedFallback: true,
       defaults: emptyDefaults(),
       recommendedConfirmation: emptyConfirmer(),
+      cooIncluded: false,
     };
   }
 
@@ -590,6 +707,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
         name: true,
         parentId: true,
         headNodeId: true,
+        displayLeadNodeId: true,
         reportsToNodeId: true,
       },
     }),
@@ -606,6 +724,11 @@ export async function resolveWorkPlanOrgChartApprovalPath(
           ] as const,
       ),
   );
+  const agentMergedIdByAgentId = new Map(
+    staff
+      .filter((s) => s.mergedSourceUserId)
+      .map((s) => [s.agentId, String(s.mergedSourceUserId).trim()] as const),
+  );
 
   const parentByNodeId = orgChartReportingParentByNodeId(orgNodes, sections);
   const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
@@ -614,6 +737,34 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   );
   const nodeById = new Map(orgNodes.map((n) => [n.id, n]));
 
+  /** True when the agent's reporting parent is the COO in the org chart. */
+  function reportsDirectlyToCoo(id: string): boolean {
+    const mergedId = agentMergedIdByAgentId.get(id.trim()) ?? "";
+    if (!mergedId) return false;
+    const node = nodeByMergedId.get(mergedId);
+    if (!node) return false;
+    const parentNodeId = parentByNodeId.get(node.id) ?? null;
+    if (!parentNodeId) return false;
+    const parentNode = nodeById.get(parentNodeId);
+    if (!parentNode) return false;
+    return isWorkPlanCooApprover({
+      agentName:
+        agentByMergedId.get(parentNode.mergedSourceUserId)?.name ??
+        parentNode.personName,
+      mergedSourceUserId: parentNode.mergedSourceUserId,
+    });
+  }
+
+  // COO default: on only when Personnel Involved has a direct report of the
+  // COO (the requestor is a personnel row in only_me mode). Explicit off wins.
+  const personnelAgentIds = (opts?.personnelAgentIds ?? [])
+    .map((id) => id?.trim() || "")
+    .filter(Boolean);
+  const cooIncluded =
+    typeof opts?.includeCoo === "boolean"
+      ? opts.includeCoo
+      : personnelAgentIds.some(reportsDirectlyToCoo);
+
   const sectionHeadResult = await resolveSectionHeadAncestors({
     requestorAgentId: agentId,
     mergedSourceUserId,
@@ -621,15 +772,12 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     layerByNodeId,
     nodeById,
     nodeByMergedId,
-    // Only team-chained seats are affected; with no section the flag is inert.
-    dropRocelyn: opts?.includesTravel === true,
+    sections,
+    // Only team-chained/terminal seats are affected; inert without a section.
+    dropCoo: !cooIncluded,
   });
 
-  // Individuals with no team designation (no org-chart section) keep the
-  // original approval sequence — the trip-ticket Rocelyn drop does not apply.
   const requestorHasTeamDesignation = Boolean(sectionHeadResult.sectionId);
-  const applyTripTicketSeats =
-    opts?.includesTravel === true && requestorHasTeamDesignation;
 
   const defaults = await resolveWorkPlanRequestorDefaults(
     agentId,
@@ -676,7 +824,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     }
   }
 
-  // Org sequence (Lead → reports-to → HR / Rocelyn) is authoritative when present.
+  // Org sequence (Lead → reports-to → HR / COO) is authoritative when present.
   // People-chart ancestors are fallback only when the requestor has no team seats.
   const orderedAncestors =
     sectionHeadResult.sectionHeads.length > 0
@@ -693,38 +841,108 @@ export async function resolveWorkPlanOrgChartApprovalPath(
           layerByNodeId,
         });
 
+  // Ensure the PIC approves: explicit draft PIC, else the department head.
+  const effectivePicAgentId =
+    opts?.picAgentId?.trim() || defaults.departmentHeadAgentId?.trim() || "";
+  const picMergedId =
+    agentMergedIdByAgentId.get(effectivePicAgentId) ?? "";
+  const picNode = picMergedId ? nodeByMergedId.get(picMergedId) ?? null : null;
+  const picAncestor: TravelOrderOrgChartAncestor | null =
+    effectivePicAgentId && effectivePicAgentId !== agentId && picMergedId
+      ? {
+          orgChartLayer:
+            (picNode ? layerByNodeId.get(picNode.id) : undefined) ??
+            WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
+          agentId: effectivePicAgentId,
+          agentName:
+            agentByMergedId.get(picMergedId)?.name ??
+            picNode?.personName ??
+            null,
+          mergedSourceUserId: picMergedId,
+          alternateAgents: [],
+        }
+      : null;
+  const ancestorsWithPic = mergePicIntoApprovalAncestors({
+    ancestors: orderedAncestors,
+    pic: picAncestor,
+    upward: [],
+    requestorAgentId: agentId,
+  });
+
   const seats =
     sectionHeadResult.sectionHeads.length > 0
-      ? buildTravelOrderRecommendedPathFromChain(orderedAncestors)
+      ? buildTravelOrderRecommendedPathFromChain(ancestorsWithPic)
       : buildTravelOrderRecommendedPath({
           requestorOrgLayer,
-          ancestors: orderedAncestors,
+          ancestors: ancestorsWithPic,
           topOrgLayer: WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
         });
+
+  // The PIC's immediate resolvable superior (the "PIC of PIC") approves before
+  // the HR/COO terminal. Find the first superior at Layer 2+ with an agent id.
+  let picOfPicAncestor: TravelOrderOrgChartAncestor | null = null;
+  if (picNode) {
+    let currentId = parentByNodeId.get(picNode.id) ?? null;
+    const visiting = new Set<string>([picNode.id]);
+    while (currentId && !visiting.has(currentId)) {
+      visiting.add(currentId);
+      const current = nodeById.get(currentId);
+      if (!current) break;
+      const layer = layerByNodeId.get(current.id) ?? 1;
+      const staffRow = agentByMergedId.get(
+        String(current.mergedSourceUserId).trim(),
+      );
+      const superiorAgentId = staffRow?.agentId ?? null;
+      if (
+        layer >= WORK_PLAN_APPROVAL_TOP_ORG_LAYER &&
+        superiorAgentId &&
+        superiorAgentId !== agentId
+      ) {
+        picOfPicAncestor = {
+          orgChartLayer: layer,
+          agentId: superiorAgentId,
+          agentName: staffRow?.name ?? current.personName,
+          mergedSourceUserId: String(current.mergedSourceUserId).trim(),
+          alternateAgents: [],
+        };
+        break;
+      }
+      currentId = parentByNodeId.get(current.id) ?? null;
+    }
+  }
 
   let designations = new Map<string, string>();
   try {
     designations = await resolveDepartmentDesignationsByMergedIds(
-      seats
-        .map((seat) => seat.mergedSourceUserId)
-        .filter((id): id is string => Boolean(id?.trim())),
+      [
+        ...seats.map((seat) => seat.mergedSourceUserId),
+        picOfPicAncestor?.mergedSourceUserId ?? null,
+      ].filter((id): id is string => Boolean(id?.trim())),
     );
   } catch {
     designations = new Map();
   }
   // Work Plans: every recommended seat is required (ignore travel-order optional heuristics).
-  let labeledSeats = seats.map((seat) => ({
-    ...seat,
-    recommendedOptional: false,
-    label: "Approved by",
-    hint:
-      (seat.mergedSourceUserId
-        ? designations.get(seat.mergedSourceUserId)
-        : null) ?? "",
-  }));
-  if (applyTripTicketSeats) {
-    labeledSeats = filterRocelynFromWorkPlanSeats(labeledSeats);
-  }
+  const labeledSeats = applyPicOfPicApproverRule({
+    seats: seats.map((seat) => ({
+      ...seat,
+      recommendedOptional: false,
+      label: "Approved by",
+      hint:
+        (seat.mergedSourceUserId
+          ? designations.get(seat.mergedSourceUserId)
+          : null) ?? "",
+    })),
+    approver: picOfPicAncestor
+      ? {
+          ...picOfPicAncestor,
+          hint:
+            designations.get(picOfPicAncestor.mergedSourceUserId) ?? "",
+        }
+      : null,
+    cooIncluded,
+    insertBeforeTerminal: true,
+  });
 
   const recommendedConfirmation = confirmerFromDefaults(
     defaults,
@@ -740,6 +958,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       usedFallback: true,
       defaults,
       recommendedConfirmation,
+      cooIncluded,
     };
   }
 
@@ -753,5 +972,6 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     usedFallback,
     defaults,
     recommendedConfirmation,
+    cooIncluded,
   };
 }

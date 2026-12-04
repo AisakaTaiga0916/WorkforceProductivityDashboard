@@ -6,6 +6,8 @@
 
 import {
   buildApprovalLevelsFromOrgChartPath,
+  emptyGatePassDraft,
+  validateTravelOrderGatePass,
   type TravelOrderApprovalLevelDraft,
   type TravelOrderOrgChartPathSeat,
 } from "@/modules/work-plans/travel-order";
@@ -216,12 +218,20 @@ export type WorkPlanMeta = {
   budgetNotRequired: boolean;
   /** People step: requestor-only vs requestor + others. */
   personnelMode: WorkPlanPersonnelMode;
-  /** Trip ticket toggle: optional travel fields + Gate Pass on this Work Plan. */
+  /** Trip ticket tag on this Work Plan (optional travel fields). Does not change approvers. */
   includesTravel: boolean;
+  /** When true, a gate pass is required for this work plan (departure/arrival capture). */
+  gatePassIncluded?: boolean;
+  /** When true, the COO seat is included in the approval sequence.
+   * Auto-on only when Personnel Involved contains a direct report of the COO.
+   */
+  cooIncluded?: boolean;
   travel: WorkPlanTravelBlock | null;
+  /** @deprecated Legacy "Add COO" value; recommendations use `cooIncluded`. */
+  addCoo?: boolean;
   /**
-   * Trip Ticket mode: drops the final (most senior / Layer 2) approver from the
-   * Management Approval chain. Confirmer is unchanged.
+   * Legacy Trip Ticket mode. Retired: it never shortens the approval chain and
+   * is always written as false.
    */
   tripTicket: boolean;
 };
@@ -414,6 +424,13 @@ export function isWorkPlanPeopleSectionComplete(meta: WorkPlanMeta): boolean {
   );
   if (!rowsOk) return false;
   if (meta.driverPresent && !named.some((p) => p.isDriver)) return false;
+  if (meta.driverPresent) {
+    const drivers = named.filter((p) => p.isDriver === true);
+    for (const driver of drivers) {
+      if (!(driver.vehicle ?? "").trim()) return false;
+      if (!(driver.plateNumber ?? "").trim()) return false;
+    }
+  }
   return true;
 }
 
@@ -565,6 +582,8 @@ export function emptyWorkPlanMeta(partial?: Partial<WorkPlanMeta>): WorkPlanMeta
   const implementationPeriod =
     formatWorkPlanImplementationPeriod(implementationStartAt, implementationEndAt) ||
     legacyPeriod;
+  // Gate Pass is the single source of truth; `includesTravel` is the legacy alias.
+  const gatePassIncluded = partial?.gatePassIncluded ?? partial?.includesTravel === true;
   return {
     formatVersion: WORK_PLAN_FORMAT_VERSION,
     departmentBusinessUnit: partial?.departmentBusinessUnit ?? "",
@@ -596,14 +615,16 @@ export function emptyWorkPlanMeta(partial?: Partial<WorkPlanMeta>): WorkPlanMeta
     expectedResults,
     budgetNotRequired: partial?.budgetNotRequired === true,
     personnelMode: normalizeWorkPlanPersonnelMode(partial?.personnelMode),
-    includesTravel: partial?.includesTravel === true,
+    includesTravel: gatePassIncluded === true,
+    gatePassIncluded,
+    cooIncluded: partial?.cooIncluded,
+    ...(typeof partial?.addCoo === "boolean" ? { addCoo: partial.addCoo } : {}),
     travel:
-      partial?.includesTravel === true
-        ? emptyWorkPlanTravelBlock(partial.travel ?? undefined)
-        : partial?.travel
-          ? emptyWorkPlanTravelBlock(partial.travel)
-          : null,
-    tripTicket: partial?.tripTicket === true,
+      gatePassIncluded === true || partial?.travel
+        ? emptyWorkPlanTravelBlock(partial?.travel ?? undefined)
+        : null,
+    // Trip Ticket is retired: never persisted as on.
+    tripTicket: false,
   };
 }
 
@@ -666,13 +687,17 @@ export function isWorkPlanOrder(order: {
   return isWorkPlanMeta(order.workPlanMeta);
 }
 
-/** Work Plans with travel use the same Gate Pass Start/End flow as Travel Orders. */
+/** Work Plans with Gate Pass on use the same Gate Pass Start/End flow as Travel Orders. */
 export function workPlanUsesGatePass(order: {
-  workPlanMeta?: { includesTravel?: boolean } | null;
+  workPlanMeta?: { includesTravel?: boolean; gatePassIncluded?: boolean } | null;
   gatePassIncluded?: boolean | null;
 }): boolean {
   if (!isWorkPlanOrder(order)) return false;
-  return order.workPlanMeta?.includesTravel === true || order.gatePassIncluded === true;
+  const meta = order.workPlanMeta;
+  return (
+    order.gatePassIncluded === true ||
+    (meta?.gatePassIncluded ?? meta?.includesTravel) === true
+  );
 }
 
 export function parseWorkPlanMeta(raw: unknown): WorkPlanMeta | null {
@@ -714,37 +739,35 @@ export function deriveWorkPlanOrderRequest(meta: WorkPlanMeta): string {
 }
 
 export type WorkPlanApprovalSeatOptions = {
-  /** Drop the final (most senior) seat when Trip Ticket is on. */
+  /**
+   * @deprecated Trip Ticket is retired and no longer shortens the chain.
+   * Kept so existing call sites keep compiling.
+   */
   tripTicket?: boolean;
 };
 
 /**
- * Trip Ticket removes the last recommended seat (Layer 2 / final approver).
- * Keeps at least one seat when the chain would otherwise be empty.
+ * @deprecated Trip Ticket no longer removes the final approver (seat builders
+ * treat it as off, including legacy rows with `tripTicket: true`).
+ * Returns the seats unchanged, renumbered for safety.
  */
 export function workPlanApprovalSeatsForTripTicket(
   seats: readonly TravelOrderOrgChartPathSeat[],
-  tripTicket: boolean,
+  tripTicket?: boolean,
 ): TravelOrderOrgChartPathSeat[] {
-  if (!tripTicket || seats.length <= 1) return [...seats];
-  return seats.slice(0, -1).map((seat, index) => ({
-    ...seat,
-    sequenceLevel: index + 1,
-  }));
+  // Retired flag: any value (including legacy `true`) leaves the chain intact.
+  void tripTicket;
+  return seats.map((seat, index) => ({ ...seat, sequenceLevel: index + 1 }));
 }
 
-/** Drop the last approval level when Trip Ticket is on (keeps ≥1 level). */
+/**
+ * @deprecated Trip Ticket no longer drops approval levels. Every level is kept
+ * and renumbered; required flags are normalized.
+ */
 export function truncateApprovalLevelsForTripTicket(
   levels: readonly TravelOrderApprovalLevelDraft[],
 ): TravelOrderApprovalLevelDraft[] {
-  if (levels.length <= 1) {
-    return levels.map((lvl, index) => ({
-      ...lvl,
-      level: index + 1,
-      optional: false,
-    }));
-  }
-  return levels.slice(0, -1).map((lvl, index) => ({
+  return levels.map((lvl, index) => ({
     ...lvl,
     level: index + 1,
     optional: false,
@@ -923,6 +946,16 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
     }
   }
 
+  // Gate Pass fields are only validated when included (or when data is present).
+  const gatePassError = validateTravelOrderGatePass(
+    emptyGatePassDraft({
+      included: m.gatePassIncluded === true,
+      estDepartureAt: m.travel?.estDepartureAt ?? "",
+      estArrivalAt: m.travel?.estArrivalAt ?? "",
+    }),
+  );
+  if (gatePassError) return gatePassError;
+
   if (draft.approvalLevels.length === 0) {
     return "Add at least one approver.";
   }
@@ -968,10 +1001,12 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
     .map((v) => emptyVenue({ label: v.label }))
     .filter((v) => v.label.trim());
   const total = budgetNotRequired ? 0 : sumWorkPlanBudgetLines(budgetLines);
-  const includesTravel = meta.includesTravel === true;
+  // Gate Pass is authoritative; keep the legacy `includesTravel` alias in sync.
+  const gatePassIncluded = (meta.gatePassIncluded ?? meta.includesTravel) === true;
+  const includesTravel = gatePassIncluded;
   const primaryDriver = personnel.find((p) => p.isDriver) ?? null;
   const travel =
-    includesTravel || driverPresent
+    gatePassIncluded || includesTravel || driverPresent
       ? emptyWorkPlanTravelBlock({
           ...(meta.travel ?? undefined),
           locations: (meta.travel?.locations ?? [])
@@ -1024,7 +1059,8 @@ export function normalizeWorkPlanMetaForStore(meta: WorkPlanMeta): WorkPlanMeta 
     venues: venues.length > 0 ? venues : [emptyVenue()],
     venueLocation: joinWorkPlanVenues(venues),
     includesTravel,
+    gatePassIncluded,
     travel,
-    tripTicket: meta.tripTicket === true,
+    tripTicket: false,
   });
 }

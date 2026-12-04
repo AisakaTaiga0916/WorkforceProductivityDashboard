@@ -134,5 +134,6 @@ describe("team name helpers", () => {
     expect(isAuditTeamName("Audit Committee")).toBe(false);
     expect(isHumanResourceTeamName("HUMAN RESOURCE")).toBe(true);
     expect(isHumanResourceTeamName("Human Resources")).toBe(true);
+    expect(isHumanResourceTeamName("HR TEAM")).toBe(true);
   });
 });

@@ -518,7 +518,7 @@ export function WorkPlanPeopleSection({
                   {meta.driverPresent && row.isDriver ? (
                     <div className="flex w-44 flex-col gap-2">
                       <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
-                        Vehicle
+                        Vehicle <span className="text-rose-600">*</span>
                         <Input
                           value={row.vehicle ?? ""}
                           disabled={disabled}
@@ -550,7 +550,7 @@ export function WorkPlanPeopleSection({
                         />
                       </label>
                       <label className="flex flex-col gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
-                        Plate #
+                        Plate # <span className="text-rose-600">*</span>
                         <Input
                           value={row.plateNumber ?? ""}
                           disabled={disabled}

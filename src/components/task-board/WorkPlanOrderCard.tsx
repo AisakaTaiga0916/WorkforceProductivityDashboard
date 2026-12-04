@@ -132,7 +132,7 @@ export function WorkPlanOrderCard({
             <span>
               Approvals {approvedCount} of {Math.max(levels.length, 1)}
             </span>
-            {meta.includesTravel ? <span>Trip ticket</span> : null}
+            {meta.gatePassIncluded || meta.includesTravel ? <span>Gate pass</span> : null}
           </p>
         </div>
         <WorkPlanPrintButton order={order} />
@@ -318,8 +318,8 @@ export function WorkPlanOrderCard({
         </div>
       </Section>
 
-      {meta.includesTravel ? (
-        <Section title="Trip ticket">
+      {meta.gatePassIncluded || meta.includesTravel ? (
+        <Section title="Travel details">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field
               label="Locations"

@@ -17,11 +17,13 @@ import {
   displayWorkPlanImplementationPeriod,
   emptyWorkPlanDraft,
   emptyWorkPlanMeta,
+  emptyWorkPlanTravelBlock,
   applyWorkPlanRequestorDefaults,
   formatWorkPlanAmount,
   formatWorkPlanImplementationPeriod,
   isWorkPlanImplementationSingleDay,
   isWorkPlanOrder,
+  isWorkPlanPeopleSectionComplete,
   truncateApprovalLevelsForTripTicket,
   workPlanApprovalSeatsForTripTicket,
   workPlanUsesGatePass,
@@ -35,6 +37,11 @@ import {
   WORK_PLAN_WIZARD_STEPS,
   workPlanVenueLabels,
 } from "../../src/modules/work-plans/work-plan";
+import {
+  filterCooFromWorkPlanSeats,
+  isWorkPlanCooApprover,
+  WORK_PLAN_COO_MERGED_SOURCE_USER_ID,
+} from "../../src/modules/work-plans/work-plan-trip-ticket-approvals";
 
 function completeMeta() {
   return emptyWorkPlanMeta({
@@ -308,6 +315,45 @@ describe("work plan validation", () => {
     });
     assert.equal(validateWorkPlanDraft(tagged), null);
   });
+
+  it("people section is incomplete while a driver's vehicle or plate is blank", () => {
+    const base = {
+      name: "Jane Doe",
+      positionDepartment: "IT / Ops",
+      responsibilityRole: "Lead",
+      isDriver: true,
+    };
+    const meta = (person: { vehicle?: string; plateNumber?: string }) =>
+      emptyWorkPlanMeta({
+        ...completeMeta(),
+        driverPresent: true,
+        personnel: [{ ...base, ...person }],
+      });
+
+    assert.equal(isWorkPlanPeopleSectionComplete(meta({ vehicle: "", plateNumber: "" })), false);
+    assert.equal(
+      isWorkPlanPeopleSectionComplete(
+        meta({ vehicle: "Service vehicle", plateNumber: "" }),
+      ),
+      false,
+    );
+    assert.equal(
+      isWorkPlanPeopleSectionComplete(
+        meta({ vehicle: "Service vehicle", plateNumber: "ABC-1234" }),
+      ),
+      true,
+    );
+    assert.equal(
+      isWorkPlanPeopleSectionComplete(
+        emptyWorkPlanMeta({
+          ...completeMeta(),
+          driverPresent: false,
+          personnel: [{ ...base, isDriver: false }],
+        }),
+      ),
+      true,
+    );
+  });
 });
 
 describe("work plan budget helpers", () => {
@@ -531,7 +577,37 @@ describe("work plan approval seats", () => {
     assert.equal(levels.length, 2);
   });
 
-  it("Trip Ticket drops the final (Layer 2) approver from recommended seats", () => {
+  it("Add COO keeps or removes the COO seat; Trip ticket alone keeps every seat", () => {
+    const seats = buildTravelOrderRecommendedPathFromChain([
+      { orgChartLayer: 3, agentId: "lead", agentName: "Team Lead", mergedSourceUserId: "m3" },
+      {
+        orgChartLayer: 2,
+        agentId: "coo",
+        agentName: "Cortez, Rocelyn",
+        mergedSourceUserId: WORK_PLAN_COO_MERGED_SOURCE_USER_ID,
+      },
+    ]);
+    assert.equal(isWorkPlanCooApprover(seats[1]!), true);
+    assert.equal(isWorkPlanCooApprover(seats[0]!), false);
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsFromSeats(seats).map((l) => l.agentId),
+      ["lead", "coo"],
+    );
+    assert.deepEqual(
+      buildWorkPlanApprovalLevelsFromSeats(filterCooFromWorkPlanSeats(seats)).map(
+        (l) => l.agentId,
+      ),
+      ["lead"],
+    );
+    assert.equal(emptyWorkPlanMeta().addCoo, undefined);
+    assert.equal(emptyWorkPlanMeta({ addCoo: false }).addCoo, false);
+    assert.equal(
+      normalizeWorkPlanMetaForStore(emptyWorkPlanMeta({ addCoo: true })).addCoo,
+      true,
+    );
+  });
+
+  it("Trip Ticket no longer drops the final (Layer 2) approver from recommended seats", () => {
     const seats = buildTravelOrderRecommendedPathFromChain([
       {
         orgChartLayer: 3,
@@ -553,40 +629,64 @@ describe("work plan approval seats", () => {
     const tripSeats = workPlanApprovalSeatsForTripTicket(seats, true);
     assert.deepEqual(
       tripSeats.map((s) => s.agentId),
-      ["mgr3"],
+      ["mgr3", "mgr2"],
     );
     assert.deepEqual(
       buildWorkPlanApprovalLevelsFromSeats(seats, { tripTicket: true }).map(
         (l) => l.agentId,
       ),
-      ["mgr3"],
+      ["mgr3", "mgr2"],
     );
     assert.deepEqual(
       buildWorkPlanApprovalLevelsForStore(seats, { tripTicket: true }).map(
         (l) => l.agentId,
       ),
-      ["mgr3"],
+      ["mgr3", "mgr2"],
     );
     assert.deepEqual(
       truncateApprovalLevelsForTripTicket([
         { level: 1, agentId: "mgr3", optional: false },
         { level: 2, agentId: "mgr2", optional: false },
       ]).map((l) => l.agentId),
-      ["mgr3"],
+      ["mgr3", "mgr2"],
     );
-    // Never empty the chain when only one seat exists.
+    // Legacy rows with tripTicket: true never shorten seats or persist as on.
     assert.deepEqual(
       buildWorkPlanApprovalLevelsFromSeats(seats.slice(0, 1), {
         tripTicket: true,
       }).map((l) => l.agentId),
       ["mgr3"],
     );
-    assert.equal(emptyWorkPlanMeta({ tripTicket: true }).tripTicket, true);
+    assert.equal(emptyWorkPlanMeta({ tripTicket: true }).tripTicket, false);
     assert.equal(
       normalizeWorkPlanMetaForStore(emptyWorkPlanMeta({ tripTicket: true }))
         .tripTicket,
-      true,
+      false,
     );
+  });
+
+  it("keeps Gate Pass inclusion and estimate times through a draft round-trip", () => {
+    const meta = emptyWorkPlanMeta({
+      gatePassIncluded: true,
+      travel: emptyWorkPlanTravelBlock({
+        estDepartureAt: "2026-12-04T08:30",
+        estArrivalAt: "2026-12-04T17:00",
+      }),
+    });
+    assert.equal(meta.gatePassIncluded, true);
+    // Legacy alias stays in sync with the Gate Pass checkbox.
+    assert.equal(meta.includesTravel, true);
+
+    const stored = normalizeWorkPlanMetaForStore(meta);
+    assert.equal(stored.gatePassIncluded, true);
+    assert.equal(stored.includesTravel, true);
+    assert.equal(stored.travel?.estDepartureAt, "2026-12-04T08:30");
+    assert.equal(stored.travel?.estArrivalAt, "2026-12-04T17:00");
+
+    // Unchecking keeps the entered times so re-checking restores them.
+    const unchecked = emptyWorkPlanMeta({ ...stored, gatePassIncluded: false });
+    assert.equal(unchecked.gatePassIncluded, false);
+    assert.equal(unchecked.includesTravel, false);
   });
 
   it("detects work plan orders by meta", () => {
@@ -614,6 +714,21 @@ describe("work plan approval seats", () => {
       workPlanUsesGatePass({
         workPlanMeta: emptyWorkPlanMeta(),
         gatePassIncluded: true,
+      }),
+      true,
+    );
+  });
+
+  it("uses the Gate pass checkbox independently of Trip ticket", () => {
+    assert.equal(
+      workPlanUsesGatePass({
+        workPlanMeta: emptyWorkPlanMeta({ includesTravel: true, gatePassIncluded: false }),
+      }),
+      false,
+    );
+    assert.equal(
+      workPlanUsesGatePass({
+        workPlanMeta: emptyWorkPlanMeta({ includesTravel: false, gatePassIncluded: true }),
       }),
       true,
     );
