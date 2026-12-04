@@ -1011,7 +1011,6 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   const personnelSubjects: TravelOrderOrgChartAncestor[] = [];
   const superiorsBySubjectKey = new Map<string, TravelOrderOrgChartAncestor[]>();
   for (const personnelId of personnelAgentIds) {
-    if (personnelId === agentId) continue;
     const personnelMergedId = agentMergedIdByAgentId.get(personnelId) ?? "";
     const personnelNode = personnelMergedId ? nodeByMergedId.get(personnelMergedId) : null;
     if (!personnelNode) continue;
