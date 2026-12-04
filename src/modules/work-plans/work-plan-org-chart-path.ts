@@ -256,6 +256,7 @@ export function expandWorkPlanApprovalAncestors(opts: {
   subjects: readonly TravelOrderOrgChartAncestor[];
   superiorsBySubjectKey: ReadonlyMap<string, readonly TravelOrderOrgChartAncestor[]>;
   requestorAgentId: string;
+  cooIncluded?: boolean;
   topOrgLayer?: number;
   /** Key of the terminal (HR/COO) seat — new ancestors are inserted before it. */
   terminalKey?: string | null;
@@ -267,7 +268,13 @@ export function expandWorkPlanApprovalAncestors(opts: {
   const isEligible = (person: TravelOrderOrgChartAncestor) => {
     if (!workPlanApprovalAncestorKey(person)) return false;
     if (person.agentId?.trim() && person.agentId.trim() === requestor) return false;
-    return Number.isFinite(person.orgChartLayer) && person.orgChartLayer >= top;
+    // The COO is normally a Layer 2 approver, but some org-chart snapshots put
+    // her on Layer 1. When COO approval is enabled, keep her even at that layer
+    // so a selected direct report's manager is not silently dropped.
+    return (
+      (Number.isFinite(person.orgChartLayer) && person.orgChartLayer >= top) ||
+      (opts.cooIncluded === true && isWorkPlanCooApprover(person))
+    );
   };
 
   for (const subject of opts.subjects) {
@@ -798,7 +805,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   }
 
   // Intentionally unscoped: company filter must not drop cross-company parents/heads.
-  const [mergedSourceUserId, staff, orgNodes, sections] = await Promise.all([
+  const [mergedSourceUserId, staff, orgNodes, sections, personParentLinks] = await Promise.all([
     resolveMergedSourceUserIdForAgent(agentId),
     loadHrisAssignableStaff({}),
     prisma.orgChartNode.findMany({
@@ -819,6 +826,15 @@ export async function resolveWorkPlanOrgChartApprovalPath(
         reportsToNodeId: true,
       },
     }),
+    prisma.orgChartPersonParent.findMany({
+      select: {
+        companyId: true,
+        mergedSourceUserId: true,
+        parentMergedSourceUserId: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "asc" },
+    }),
   ]);
 
   const agentByMergedId = new Map(
@@ -838,12 +854,23 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       .map((s) => [s.agentId, String(s.mergedSourceUserId).trim()] as const),
   );
 
-  const parentByNodeId = orgChartReportingParentByNodeId(orgNodes, sections);
-  const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
   const nodeByMergedId = new Map(
     orgNodes.map((n) => [String(n.mergedSourceUserId).trim(), n] as const),
   );
   const nodeById = new Map(orgNodes.map((n) => [n.id, n]));
+  const parentByNodeId = orgChartReportingParentByNodeId(orgNodes, sections);
+  // The Workforce org chart stores person-to-person reporting separately from
+  // org-chart node parents. Use the same saved links shown in View Chart when
+  // walking Personnel Involved, with the most recently ordered company link
+  // taking precedence when a person appears in multiple company charts.
+  for (const link of personParentLinks) {
+    const child = nodeByMergedId.get(String(link.mergedSourceUserId).trim());
+    const parent = link.parentMergedSourceUserId
+      ? nodeByMergedId.get(String(link.parentMergedSourceUserId).trim())
+      : null;
+    if (child) parentByNodeId.set(child.id, parent?.id ?? null);
+  }
+  const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
 
   /** True when the agent's reporting parent is the COO in the org chart. */
   function reportsDirectlyToCoo(id: string): boolean {
@@ -1048,6 +1075,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     subjects: [...ancestorsWithPic, ...personnelSubjects],
     superiorsBySubjectKey,
     requestorAgentId: agentId,
+    cooIncluded,
     terminalKey:
       ancestorsWithPic.length > 0
         ? workPlanApprovalAncestorKey(ancestorsWithPic[ancestorsWithPic.length - 1]!)
