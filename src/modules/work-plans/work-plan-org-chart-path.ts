@@ -824,6 +824,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
         headNodeId: true,
         displayLeadNodeId: true,
         reportsToNodeId: true,
+        reportsToUserId: true,
       },
     }),
     prisma.orgChartPersonParent.findMany({
@@ -938,15 +939,53 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     });
   }
 
+  // Team-level Reports to can name the COO independently of each leader's
+  // person-to-person parent link. Keep those links in the recommendation path
+  // for involved team leaders as well.
+  const cooMergedId = [...agentByMergedId.entries()].find(([mergedId, person]) =>
+    isWorkPlanCooApprover({ agentName: person.name, mergedSourceUserId: mergedId }),
+  )?.[0] ?? null;
+  const teamLeaderReportsToCoo = new Set<string>();
+  for (const section of sections) {
+    const reportsToNode = section.reportsToNodeId
+      ? nodeById.get(section.reportsToNodeId)
+      : null;
+    const reportsToMergedId =
+      section.reportsToUserId?.trim() ||
+      reportsToNode?.mergedSourceUserId.trim() ||
+      "";
+    if (!reportsToMergedId) continue;
+    if (
+      !isWorkPlanCooApprover({
+        agentName:
+          agentByMergedId.get(reportsToMergedId)?.name ?? reportsToNode?.personName,
+        mergedSourceUserId: reportsToMergedId,
+      })
+    ) {
+      continue;
+    }
+    for (const leaderNodeId of [section.displayLeadNodeId, section.headNodeId]) {
+      const leaderNode = leaderNodeId ? nodeById.get(leaderNodeId) : null;
+      const leaderMergedId = leaderNode?.mergedSourceUserId.trim() || "";
+      if (leaderMergedId) teamLeaderReportsToCoo.add(leaderMergedId);
+    }
+  }
+
   // COO default: on only when Personnel Involved has a direct report of the
   // COO (the requestor is a personnel row in only_me mode). Explicit off wins.
   const personnelAgentIds = (opts?.personnelAgentIds ?? [])
     .map((id) => id?.trim() || "")
     .filter(Boolean);
+  const personnelMergedIds = new Set(
+    personnelAgentIds
+      .map((id) => agentMergedIdByAgentId.get(id) ?? "")
+      .filter(Boolean),
+  );
   const cooIncluded =
     typeof opts?.includeCoo === "boolean"
       ? opts.includeCoo
-      : personnelAgentIds.some(reportsDirectlyToCoo);
+      : personnelAgentIds.some(reportsDirectlyToCoo) ||
+        [...personnelMergedIds].some((id) => teamLeaderReportsToCoo.has(id));
 
   const sectionHeadResult = await resolveSectionHeadAncestors({
     requestorAgentId: agentId,
@@ -1061,6 +1100,9 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     };
     personnelSubjects.push(subject);
     const superiors: TravelOrderOrgChartAncestor[] = [];
+    if (cooMergedId && teamLeaderReportsToCoo.has(personnelMergedId)) {
+      superiors.push(ancestorFromMergedId(cooMergedId));
+    }
     let currentMergedId = personnelMergedId;
     const visited = new Set<string>([currentMergedId]);
     let parentMergedId = reportingParentMergedId(currentMergedId);
