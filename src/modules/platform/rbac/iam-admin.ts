@@ -11,6 +11,7 @@ import {
   ACCOUNT_STATUS_LEGACY_CONFLICT,
 } from "./account-status";
 import {
+  PERMISSION_CATALOG,
   PERMISSION_RESOURCE_LABELS,
   allPermissionKeys,
   permissionCatalogByResource,
@@ -79,16 +80,41 @@ export function permissionCatalogForUi(): IamPermissionGroup[] {
 
 /** Replace a role's grants (row presence = allow). */
 export async function replaceRoleGrants(roleId: string, keys: readonly PermissionKey[]) {
-  const permissions = await prismaPrimary.permission.findMany({
-    where: { key: { in: [...keys] } },
-    select: { id: true },
+  const definitionsByKey = new Map(
+    PERMISSION_CATALOG.map((permission) => [permission.key, permission]),
+  );
+  await prismaPrimary.$transaction(async (tx) => {
+    // The UI catalog can be newer than an existing database's permission rows.
+    // Upsert selected entries before making grants so newly added permissions
+    // (such as Cases actions) are not silently discarded by a lookup miss.
+    const permissions = await Promise.all(
+      [...new Set(keys)].map(async (key) => {
+        const definition = definitionsByKey.get(key);
+        if (!definition) throw new Error(`Unknown permission key: ${key}`);
+        return tx.permission.upsert({
+          where: { key },
+          create: {
+            key,
+            resource: definition.resource,
+            action: definition.action,
+            description: definition.description,
+          },
+          update: {
+            resource: definition.resource,
+            action: definition.action,
+            description: definition.description,
+          },
+          select: { id: true },
+        });
+      }),
+    );
+    await tx.rolePermission.deleteMany({ where: { roleId } });
+    if (permissions.length > 0) {
+      await tx.rolePermission.createMany({
+        data: permissions.map((permission) => ({ roleId, permissionId: permission.id })),
+      });
+    }
   });
-  await prismaPrimary.$transaction([
-    prismaPrimary.rolePermission.deleteMany({ where: { roleId } }),
-    prismaPrimary.rolePermission.createMany({
-      data: permissions.map((p) => ({ roleId, permissionId: p.id })),
-    }),
-  ]);
 }
 
 export async function countActiveSuperAdmins(): Promise<number> {
