@@ -21,13 +21,13 @@ import type { TravelOrderDto } from "@/modules/work-plans/travel-order";
 type BoardColumn = "in" | "out";
 
 function columnTitle(column: BoardColumn): string {
-  return column === "in" ? "IN — Awaiting Departure" : "OUT — Awaiting Return";
+  return column === "out" ? "OUT — Waiting START" : "IN — Waiting END";
 }
 
 function columnPlaceholder(column: BoardColumn): string {
-  return column === "in"
-    ? "No vehicles waiting to depart. All gate-pass trips are either IN transit or complete."
-    : "No vehicles awaiting return. All departed trips have come back.";
+  return column === "out"
+    ? "No approved gate-pass trips are waiting for START."
+    : "No trips are waiting for END. All started trips have returned or are complete.";
 }
 
 function readDeviceGps(): Promise<{ latitude: number; longitude: number }> {
@@ -121,19 +121,23 @@ function dateKey(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return null;
-  return d.toISOString().slice(0, 10);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 /** Today's date as YYYY-MM-DD. */
 function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return dateKey(new Date().toISOString()) ?? "";
 }
 
 /** Add days to a YYYY-MM-DD key. */
 function addDays(key: string, days: number): string {
-  const d = new Date(key + "T00:00:00");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  const [year, month, day] = key.split("-").map(Number);
+  const d = new Date(year, month - 1, day);
+  d.setDate(d.getDate() + days);
+  return dateKey(d.toISOString()) ?? key;
 }
 
 /** Whether `key` (YYYY-MM-DD) falls within [fromKey, toKey] inclusive. */
@@ -145,7 +149,7 @@ function inRange(key: string | null, fromKey: string | null, toKey: string | nul
 /** Whether an ISO datetime matches a date preset + optional custom range. */
 function matchesDatePreset(
   iso: string | null | undefined,
-  preset: "all" | "today" | "next7" | "custom",
+  preset: "all" | "today" | "next7" | "overdue" | "custom",
   customFrom: string | null,
   customTo: string | null,
 ): boolean {
@@ -159,13 +163,14 @@ function matchesDatePreset(
   if (preset === "next7") {
     return inRange(key, todayKey(), addDays(todayKey(), 7));
   }
+  if (preset === "overdue") return key < todayKey();
   if (preset === "custom") {
     return inRange(key, customFrom, customTo);
   }
   return true;
 }
 
-type FilterPreset = "all" | "today" | "next7" | "custom";
+type FilterPreset = "all" | "today" | "next7" | "overdue" | "custom";
 
 type GuardFilters = {
   search: string;
@@ -186,7 +191,9 @@ function parseFilters(searchParams: URLSearchParams): GuardFilters {
     searchParams.get(name) || def;
   const preset = (name: string, def: FilterPreset): FilterPreset => {
     const v = searchParams.get(name);
-    return v === "today" || v === "next7" || v === "custom" || v === "all" ? v : def;
+    return v === "today" || v === "next7" || v === "overdue" || v === "custom" || v === "all"
+      ? v
+      : def;
   };
   return {
     search: get("search", ""),
@@ -243,9 +250,13 @@ function matchesFilters(order: TravelOrderDto, f: GuardFilters): boolean {
   if (!matchesDatePreset(order.createdAt, f.prepared, f.preparedFrom, f.preparedTo)) return false;
   if (f.prepared === "custom" && prepKey && !inRange(prepKey, f.preparedFrom, f.preparedTo)) return false;
 
-  if (f.focus === "in" && Boolean(order.actualDepartureStartedAt)) return false;
-  if (f.focus === "out" && (!Boolean(order.actualDepartureStartedAt) || Boolean(order.actualDepartureEndedAt)))
+  if (f.focus === "out" && Boolean(order.actualDepartureStartedAt)) return false;
+  if (
+    f.focus === "in" &&
+    (!Boolean(order.actualDepartureStartedAt) || Boolean(order.actualDepartureEndedAt))
+  ) {
     return false;
+  }
 
   return true;
 }
@@ -311,8 +322,8 @@ export function GuardGatePassBoard({
     filters,
   ]);
 
-  const inOrders = filteredOrders.filter((o) => !o.actualDepartureStartedAt);
-  const outOrders = filteredOrders.filter(
+  const outOrders = filteredOrders.filter((o) => !o.actualDepartureStartedAt);
+  const inOrders = filteredOrders.filter(
     (o) => Boolean(o.actualDepartureStartedAt) && !o.actualDepartureEndedAt,
   );
 
@@ -381,6 +392,8 @@ export function GuardGatePassBoard({
           endGuardOnDuty,
         },
       });
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : "Could not capture GPS for Gate Pass.");
     } finally {
       setBusy((prev) => {
         const next = { ...prev };
@@ -408,7 +421,7 @@ export function GuardGatePassBoard({
             Guard Kiosk — IN / OUT
           </h2>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Capture Gate Pass Start (IN) and End (OUT) for approved trips with a Gate Pass. GPS +
+            Capture departure START (OUT) and END (IN) for approved trips with a Gate Pass. GPS +
             guard on duty are stamped on each capture.
           </p>
         </div>
@@ -457,12 +470,12 @@ export function GuardGatePassBoard({
               defaultValue={filters.focus === "all" ? "all" : filters.focus}
             >
               <SelectTrigger className="text-xs">
-                <SelectValue placeholder={filters.focus === "all" ? "All" : filters.focus === "in" ? "Needs IN" : "Needs OUT"} />
+                <SelectValue placeholder={filters.focus === "all" ? "All" : filters.focus === "in" ? "Needs END" : "Needs START"} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
-                <SelectItem value="in">Needs IN</SelectItem>
-                <SelectItem value="out">Needs OUT</SelectItem>
+                <SelectItem value="in">Needs END</SelectItem>
+                <SelectItem value="out">Needs START</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -488,6 +501,7 @@ export function GuardGatePassBoard({
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="today">Today</SelectItem>
                 <SelectItem value="next7">Next 7 days</SelectItem>
+                <SelectItem value="overdue">Overdue</SelectItem>
                 <SelectItem value="custom">Custom</SelectItem>
               </SelectContent>
             </Select>
@@ -530,6 +544,7 @@ export function GuardGatePassBoard({
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="today">Today</SelectItem>
                 <SelectItem value="next7">Next 7 days</SelectItem>
+                <SelectItem value="overdue">Overdue</SelectItem>
                 <SelectItem value="custom">Custom</SelectItem>
               </SelectContent>
             </Select>
@@ -629,8 +644,8 @@ export function GuardGatePassBoard({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[
-            { column: "in" as BoardColumn, items: inOrders },
             { column: "out" as BoardColumn, items: outOrders },
+            { column: "in" as BoardColumn, items: inOrders },
           ].map((section) => (
             <section
               key={section.column}
@@ -652,7 +667,7 @@ export function GuardGatePassBoard({
                     const started = Boolean(order.actualDepartureStartedAt);
                     const isBusy = Boolean(busy[order.id]);
                     const visitAction: "start" | "end" = started ? "end" : "start";
-                    const actionLabel = started ? "Mark OUT" : "Mark IN";
+                    const actionLabel = started ? "END" : "START";
                     const actionVariant = started ? "outline" : "default";
                     const actionDisabled = isBusy;
                     return (
@@ -692,6 +707,19 @@ export function GuardGatePassBoard({
                               Est. Departure:{new Date(order.estDepartureAt).toLocaleString()}
                             </p>
                           ) : null}
+                          {order.estArrivalAt ? (
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                              Est. Arrival: {new Date(order.estArrivalAt).toLocaleString()}
+                            </p>
+                          ) : null}
+                          {order.vehicle ? (
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                              Vehicle: {order.vehicle}
+                              {order.driverPresent && order.driverAgent?.name
+                                ? ` · Driver: ${order.driverAgent.name}`
+                                : ""}
+                            </p>
+                          ) : null}
                           {started ? (
                             <div className="space-y-1 pt-1">
                               <p className="text-[11px] text-orange-700 dark:text-orange-300 font-medium">
@@ -713,7 +741,7 @@ export function GuardGatePassBoard({
                               disabled={actionDisabled}
                               onClick={() => void captureActual(order, visitAction)}
                               className={cn(
-                                "w-full sm:w-auto text-[11px]",
+                                "min-h-12 w-full rounded-xl text-base font-bold sm:w-auto sm:px-8",
                                 !started
                                   ? "bg-orange-600 text-white hover:bg-orange-500 disabled:opacity-45"
                                   : "border-emerald-500/50 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-45 dark:text-emerald-200",
@@ -755,7 +783,7 @@ export function GuardGatePassBoard({
       ) : null}
 
       <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-        IN: capture departure start (GPS + guard on duty). OUT: capture return end; the server
+        OUT: capture departure START (GPS + guard on duty). IN: capture return END; the server
         rejects an End earlier than the Start. Completed trips leave the board.
       </p>
     </section>

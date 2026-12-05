@@ -1357,7 +1357,7 @@ export async function updateTravelOrderGatePass(input: {
       input.gatePassStartGuardOnDuty !== undefined
         ? normalizeGuard(input.gatePassStartGuardOnDuty)
         : order.gatePassStartGuardOnDuty;
-    await prisma.$executeRaw`
+    const updatedRows = await prisma.$executeRaw`
       UPDATE travel_orders
       SET
         gate_pass_included = true,
@@ -1368,7 +1368,13 @@ export async function updateTravelOrderGatePass(input: {
         updated_at = ${now}
       WHERE id = ${input.travelOrderId}
         AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        AND status = ${TRAVEL_ORDER_STATUS.APPROVED}
+        AND gate_pass_included = true
+        AND actual_departure_started_at IS NULL
     `;
+    if (updatedRows === 0) {
+      throw new Error("Actual departure Start was already captured or the order is no longer eligible.");
+    }
     return findTravelOrderById(input.travelOrderId);
   }
 
@@ -1388,7 +1394,7 @@ export async function updateTravelOrderGatePass(input: {
       input.gatePassEndGuardOnDuty !== undefined
         ? normalizeGuard(input.gatePassEndGuardOnDuty)
         : order.gatePassEndGuardOnDuty;
-    await prisma.$executeRaw`
+    const updatedRows = await prisma.$executeRaw`
       UPDATE travel_orders
       SET
         gate_pass_included = true,
@@ -1399,7 +1405,15 @@ export async function updateTravelOrderGatePass(input: {
         updated_at = ${now}
       WHERE id = ${input.travelOrderId}
         AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        AND status = ${TRAVEL_ORDER_STATUS.APPROVED}
+        AND gate_pass_included = true
+        AND actual_departure_started_at IS NOT NULL
+        AND actual_departure_started_at <= ${endedAt}
+        AND actual_departure_ended_at IS NULL
     `;
+    if (updatedRows === 0) {
+      throw new Error("Actual departure End was already captured or the order is no longer eligible.");
+    }
     return findTravelOrderById(input.travelOrderId);
   }
 

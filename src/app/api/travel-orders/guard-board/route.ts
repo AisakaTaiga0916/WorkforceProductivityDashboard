@@ -29,8 +29,8 @@ import { TRAVEL_ORDER_STATUS } from "@/modules/work-plans/travel-order";
  * Phase 1.4: no link is added to requestor/traveler chrome; endpoint itself is
  * permission-gated so non-guards receive 403.
  *
- * Phase 1.5: actualDepartureStartedAt = IN, actualDepartureEndedAt = OUT (already
- * serialized).
+ * Board state: no actual start = OUT / waiting START; start without end = IN / waiting END.
+ * Completed trips are omitted from the board.
  */
 export async function GET() {
   const { session, unauthorized } = await requirePermission("work_plans.gate_pass");

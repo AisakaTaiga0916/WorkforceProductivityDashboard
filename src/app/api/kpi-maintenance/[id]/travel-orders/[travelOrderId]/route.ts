@@ -193,7 +193,7 @@ export async function PATCH(
         return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Could not update Gate Pass.";
-        return NextResponse.json({ error: message }, { status: 400 });
+        return NextResponse.json({ error: message }, { status: 409 });
       }
     }
 
