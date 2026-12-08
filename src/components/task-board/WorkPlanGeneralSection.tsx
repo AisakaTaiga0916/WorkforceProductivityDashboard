@@ -70,7 +70,6 @@ export function WorkPlanGeneralSection({
 }: Props) {
   const [companies, setCompanies] = useState<CompanyOpt[]>([]);
   const [sections, setSections] = useState<SectionOpt[]>([]);
-  const [defaultSectionId, setDefaultSectionId] = useState<string | null>(null);
   const [loadHint, setLoadHint] = useState<string | null>(null);
   const [loadingLists, setLoadingLists] = useState(true);
   const metaRef = useRef(meta);
@@ -83,15 +82,22 @@ export function WorkPlanGeneralSection({
     const companyId = requestorDefaults?.designatedCompanyTeamId?.trim() || "";
     const companyName = requestorDefaults?.designatedCompanyName?.trim() || "";
     if (companyId && companyName) {
-      setCompanies((prev) => mergeCompanies(prev, [{ id: companyId, name: companyName }]));
+      setCompanies((prev) =>
+        mergeCompanies(prev, [{ id: companyId, name: companyName }]),
+      );
     }
     const sectionId = requestorDefaults?.sectionId?.trim() || "";
     const sectionName = requestorDefaults?.sectionName?.trim() || "";
     if (sectionId && sectionName) {
       setSections((prev) =>
-        mergeSections(prev, [{ id: sectionId, name: sectionName, companyTeamId: companyId || null }]),
+        mergeSections(prev, [
+          {
+            id: sectionId,
+            name: sectionName,
+            companyTeamId: companyId || null,
+          },
+        ]),
       );
-      setDefaultSectionId((prev) => prev || sectionId);
     }
   }, [requestorDefaults]);
 
@@ -101,7 +107,10 @@ export function WorkPlanGeneralSection({
 
     async function loadJson<T>(url: string): Promise<T | null> {
       try {
-        const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+        const res = await fetch(url, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
         if (!res.ok) return null;
         return (await res.json().catch(() => null)) as T | null;
       } catch {
@@ -110,8 +119,8 @@ export function WorkPlanGeneralSection({
     }
 
     void (async () => {
-      const [companyBody, staffCompanyBody, mySectionsBody, viewerSectionsBody] =
-        await Promise.all([
+      const [companyBody, staffCompanyBody, partyTeamsBody] = await Promise.all(
+        [
           loadJson<{
             companies?: Array<{ id?: string; name?: string }>;
             currentCompanyId?: string | null;
@@ -122,21 +131,14 @@ export function WorkPlanGeneralSection({
             designatedCompanyName?: string | null;
           }>("/api/me/staff-designated-company"),
           loadJson<{
-            sections?: Array<{
+            teams?: Array<{
               id?: string;
               name?: string;
               companyTeamId?: string | null;
             }>;
-            defaultSectionId?: string | null;
-          }>("/api/me/org-chart-sections"),
-          loadJson<{
-            sections?: Array<{
-              id?: string;
-              name?: string;
-              companyTeamId?: string | null;
-            }>;
-          }>("/api/org-chart-sections?scope=viewer"),
-        ]);
+          }>("/api/travel-orders/requesting-party-teams"),
+        ],
+      );
 
       if (cancelled) return;
 
@@ -155,39 +157,40 @@ export function WorkPlanGeneralSection({
         (companyBody?.defaultCompanyId ?? "").trim() ||
         staffId;
       const preferredName =
-        fromContext.find((c) => c.id === preferredId)?.name ||
-        staffName ||
-        "";
+        fromContext.find((c) => c.id === preferredId)?.name || staffName || "";
       const preferredSingleton =
         preferredId && preferredName
           ? [{ id: preferredId, name: preferredName }]
           : [];
 
-      const companyOpts = mergeCompanies(fromContext, fromStaff, preferredSingleton);
+      const companyOpts = mergeCompanies(
+        fromContext,
+        fromStaff,
+        preferredSingleton,
+      );
       setCompanies(companyOpts);
 
-      const fromMine = (mySectionsBody?.sections ?? []).map((s) => ({
+      const fromMine = (partyTeamsBody?.teams ?? []).map((s) => ({
         id: (s.id ?? "").trim(),
         name: (s.name ?? "").trim(),
         companyTeamId: s.companyTeamId ?? null,
       }));
-      const fromViewer = (viewerSectionsBody?.sections ?? []).map((s) => ({
-        id: (s.id ?? "").trim(),
-        name: (s.name ?? "").trim(),
-        companyTeamId: s.companyTeamId ?? null,
-      }));
-      const sectionOpts = mergeSections(fromMine, fromViewer);
+      // Requesting Party is constrained to the requestor's own memberships.
+      const sectionOpts = mergeSections(fromMine);
       setSections(sectionOpts);
-      setDefaultSectionId(mySectionsBody?.defaultSectionId?.trim() || null);
 
       if (companyOpts.length === 0 && sectionOpts.length === 0) {
         setLoadHint(
           "Could not load company/section lists. Check your company membership, or ask an admin to assign your company and team.",
         );
       } else if (companyOpts.length === 0) {
-        setLoadHint("No companies in your membership — ask an admin to assign your company.");
+        setLoadHint(
+          "No companies in your membership — ask an admin to assign your company.",
+        );
       } else if (sectionOpts.length === 0) {
-        setLoadHint("No teams/sections found for your account yet — pick one when available.");
+        setLoadHint(
+          "No teams/sections found for your account yet — pick one when available.",
+        );
       } else {
         setLoadHint(null);
       }
@@ -196,11 +199,15 @@ export function WorkPlanGeneralSection({
       const latest = metaRef.current;
       const patch: Partial<WorkPlanMeta> = {};
 
-      if (!latest.departmentCompanyTeamId?.trim() || !latest.departmentBusinessUnit.trim()) {
+      if (
+        !latest.departmentCompanyTeamId?.trim() ||
+        !latest.departmentBusinessUnit.trim()
+      ) {
         const byName = latest.departmentBusinessUnit.trim()
           ? companyOpts.find(
               (c) =>
-                c.name.toLowerCase() === latest.departmentBusinessUnit.trim().toLowerCase(),
+                c.name.toLowerCase() ===
+                latest.departmentBusinessUnit.trim().toLowerCase(),
             )
           : null;
         const preferred =
@@ -218,17 +225,19 @@ export function WorkPlanGeneralSection({
         }
       }
 
-      if (!latest.requestingPartySectionId?.trim() || !latest.requestingParty.trim()) {
+      if (
+        !latest.requestingPartySectionId?.trim() ||
+        !latest.requestingParty.trim()
+      ) {
         const byName = latest.requestingParty.trim()
           ? sectionOpts.find(
-              (s) => s.name.toLowerCase() === latest.requestingParty.trim().toLowerCase(),
+              (s) =>
+                s.name.toLowerCase() ===
+                latest.requestingParty.trim().toLowerCase(),
             )
           : null;
-        const defId = mySectionsBody?.defaultSectionId?.trim() || "";
         const preferred =
-          byName ||
-          sectionOpts.find((s) => s.id === defId) ||
-          (sectionOpts.length === 1 ? sectionOpts[0] : null);
+          byName || (sectionOpts.length === 1 ? sectionOpts[0] : null);
         if (preferred) {
           if (!latest.requestingPartySectionId?.trim()) {
             patch.requestingPartySectionId = preferred.id;
@@ -253,14 +262,6 @@ export function WorkPlanGeneralSection({
   const companyId = (meta.departmentCompanyTeamId ?? "").trim();
   const sectionId = (meta.requestingPartySectionId ?? "").trim();
 
-  const sectionsForCompany = useMemo(() => {
-    if (!companyId) return sections;
-    const scoped = sections.filter(
-      (s) => !s.companyTeamId || s.companyTeamId === companyId,
-    );
-    return scoped.length > 0 ? scoped : sections;
-  }, [sections, companyId]);
-
   const companyOptions = useMemo(() => {
     const opts = [...companies];
     if (
@@ -274,7 +275,7 @@ export function WorkPlanGeneralSection({
   }, [companies, companyId, meta.departmentBusinessUnit]);
 
   const sectionOptions = useMemo(() => {
-    const opts = [...sectionsForCompany];
+    const opts = [...sections];
     if (
       sectionId &&
       meta.requestingParty.trim() &&
@@ -283,7 +284,7 @@ export function WorkPlanGeneralSection({
       opts.unshift({ id: sectionId, name: meta.requestingParty.trim() });
     }
     return opts;
-  }, [sectionsForCompany, sectionId, meta.requestingParty]);
+  }, [sections, sectionId, meta.requestingParty]);
 
   function patch(partial: Partial<WorkPlanMeta>) {
     onChange({ ...meta, ...partial });
@@ -364,10 +365,12 @@ export function WorkPlanGeneralSection({
           {sectionOptions.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
-              {defaultSectionId === s.id ? " (your section)" : ""}
             </option>
           ))}
         </select>
+        <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
+          Choose a team you belong to or a team that reports to you.
+        </span>
       </label>
 
       <div className="space-y-1.5">
@@ -384,6 +387,8 @@ export function WorkPlanGeneralSection({
             patch({
               personInChargeAgentId: agentId || null,
               personInChargeName: agent?.name?.trim() || null,
+              personInChargeAutoAssigned: false,
+              personInChargeAutoPartySectionId: null,
             });
           }}
         />

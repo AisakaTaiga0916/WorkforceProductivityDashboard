@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { useEffect } from "react";
+import { Plus, Trash2 } from "lucide-react";
 import { AmountCalculatorButton } from "@/components/task-board/AmountCalculatorModal";
 import { WorkPlanGeneralSection } from "@/components/task-board/WorkPlanGeneralSection";
 import { WorkPlanPeopleSection } from "@/components/task-board/WorkPlanPeopleSection";
@@ -17,7 +17,6 @@ import {
   formatWorkPlanImplementationPeriod,
   joinWorkPlanVenues,
   sumWorkPlanBudgetLines,
-  type WorkPlanBudgetLine,
   type WorkPlanMeta,
   type WorkPlanRequestorDefaults,
   type WorkPlanSectionId,
@@ -44,8 +43,6 @@ type WorkPlanFormFieldsProps = {
   /** Company roster for personnel / PIC pickers. */
   agents?: AgentOpt[];
   disabled?: boolean;
-  /** Budget company scope for position-based default rates. */
-  companyTeamId?: string | null;
   /** Current user / requestor for “Only me” people mode. */
   requestor?: AgentOpt | null;
   /** Org-chart / shell defaults to seed company + section selects. */
@@ -62,7 +59,6 @@ export function WorkPlanFormFields({
   onChange,
   agents = [],
   disabled = false,
-  companyTeamId = null,
   requestor = null,
   requestorDefaults = null,
   sectionId,
@@ -93,65 +89,10 @@ export function WorkPlanFormFields({
     if (changed) onChange({ ...meta, personnel });
   }, [agents, sectionId, meta, onChange]);
 
-  const [budgetFromPositionBusy, setBudgetFromPositionBusy] = useState(false);
-  const [budgetFromPositionHint, setBudgetFromPositionHint] = useState<string | null>(null);
-
   const budgetSkipped = meta.budgetNotRequired === true;
-  const budgetTotal = budgetSkipped ? 0 : sumWorkPlanBudgetLines(meta.budgetLines);
-
-  async function applyBudgetFromPosition() {
-    if (meta.budgetNotRequired) return;
-    const agentId = (meta.personInChargeAgentId ?? "").trim();
-    if (!agentId) {
-      setBudgetFromPositionHint("Select a Person-in-Charge first, then apply position defaults.");
-      return;
-    }
-    setBudgetFromPositionBusy(true);
-    setBudgetFromPositionHint(null);
-    try {
-      const params = new URLSearchParams({ agentId });
-      const companyId =
-        (meta.departmentCompanyTeamId ?? "").trim() || (companyTeamId ?? "").trim();
-      if (companyId) params.set("companyTeamId", companyId);
-      const res = await fetch(
-        `/api/travel-orders/work-plan-budget-from-position?${params.toString()}`,
-        { cache: "no-store" },
-      );
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        budgetLines?: WorkPlanBudgetLine[];
-        totalEstimatedBudget?: string;
-        position?: { code?: string; name?: string } | null;
-        templateLabel?: string | null;
-      };
-      if (!res.ok) {
-        setBudgetFromPositionHint(body.error ?? "Could not load position budget defaults.");
-        return;
-      }
-      const nextLines = Array.isArray(body.budgetLines) ? body.budgetLines : [];
-      if (nextLines.length === 0) {
-        setBudgetFromPositionHint("No budget defaults found for this position.");
-        return;
-      }
-      patch({
-        budgetLines: nextLines,
-        totalEstimatedBudget:
-          body.totalEstimatedBudget ??
-          formatWorkPlanAmount(sumWorkPlanBudgetLines(nextLines)),
-      });
-      const positionLabel = body.position?.name || body.position?.code || "position";
-      const template = body.templateLabel?.trim();
-      setBudgetFromPositionHint(
-        template
-          ? `Applied ${template} defaults for ${positionLabel}. Edit or clear lines as needed.`
-          : `Applied defaults for ${positionLabel}. Edit or clear lines as needed.`,
-      );
-    } catch {
-      setBudgetFromPositionHint("Could not load position budget defaults.");
-    } finally {
-      setBudgetFromPositionBusy(false);
-    }
-  }
+  const budgetTotal = budgetSkipped
+    ? 0
+    : sumWorkPlanBudgetLines(meta.budgetLines);
 
   if (sectionId === "general") {
     return (
@@ -192,7 +133,9 @@ export function WorkPlanFormFields({
             disabled={disabled}
             placeholder="Short title"
             maxLength={200}
-            onChange={(e) => patch({ activityProposedWorkPlan: e.target.value })}
+            onChange={(e) =>
+              patch({ activityProposedWorkPlan: e.target.value })
+            }
           />
         </label>
 
@@ -333,47 +276,19 @@ export function WorkPlanFormFields({
             }}
           />
           <span>
-            <span className="font-semibold">No budget required for this work plan</span>
+            <span className="font-semibold">No Budget Needed</span>
             <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
-              Skip budget lines and continue with ₱0. Does not create a Request for Payment.
+              Skip budget lines and continue with ₱0. Does not create a Request
+              for Payment.
             </span>
           </span>
         </label>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={linesDisabled || budgetFromPositionBusy}
-            onClick={() => void applyBudgetFromPosition()}
-            title="Fill budget lines from Person-in-Charge position defaults (editable afterward)"
-          >
-            {budgetFromPositionBusy ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : null}
-            Apply from position
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={linesDisabled || meta.budgetLines.length >= 30}
-            onClick={() => patch({ budgetLines: [...meta.budgetLines, emptyBudgetLine()] })}
-          >
-            <Plus className="mr-1 h-3.5 w-3.5" />
-            Add line
-          </Button>
-        </div>
-        {budgetFromPositionHint ? (
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">{budgetFromPositionHint}</p>
-        ) : (
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {budgetSkipped
-              ? "Budget skipped — total is ₱0. Uncheck above to enter lines."
-              : "Position defaults use the Person-in-Charge assignment when available. Lines stay editable; totals recalculate automatically. This does not create a Request for Payment."}
-          </p>
-        )}
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          {budgetSkipped
+            ? "Budget skipped — total is ₱0. Uncheck above to enter lines."
+            : "Lines stay editable; totals recalculate automatically. This does not create a Request for Payment."}
+        </p>
         <div className="flex flex-wrap gap-1.5">
           {WORK_PLAN_BUDGET_TEMPLATES.map((template) => (
             <button
@@ -384,7 +299,10 @@ export function WorkPlanFormFields({
               onClick={() => {
                 if (meta.budgetLines.length >= 30) return;
                 patch({
-                  budgetLines: [...meta.budgetLines, emptyBudgetLine({ particulars: template })],
+                  budgetLines: [
+                    ...meta.budgetLines,
+                    emptyBudgetLine({ particulars: template }),
+                  ],
                 });
               }}
             >
@@ -392,20 +310,43 @@ export function WorkPlanFormFields({
             </button>
           ))}
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Budget lines
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={linesDisabled || meta.budgetLines.length >= 30}
+            onClick={() =>
+              patch({ budgetLines: [...meta.budgetLines, emptyBudgetLine()] })
+            }
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            Add line
+          </Button>
+        </div>
         {meta.budgetLines.map((line, index) => (
           <div
             key={`budget-${index}`}
             className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"
           >
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-500">Line {index + 1}</span>
+              <span className="text-xs font-semibold text-zinc-500">
+                Line {index + 1}
+              </span>
               {meta.budgetLines.length > 1 ? (
                 <button
                   type="button"
                   disabled={linesDisabled}
                   className="text-zinc-400 hover:text-red-600 disabled:opacity-40"
                   onClick={() =>
-                    patch({ budgetLines: meta.budgetLines.filter((_, i) => i !== index) })
+                    patch({
+                      budgetLines: meta.budgetLines.filter(
+                        (_, i) => i !== index,
+                      ),
+                    })
                   }
                 >
                   <Trash2 className="h-4 w-4" />
@@ -502,8 +443,8 @@ export function WorkPlanFormFields({
   return (
     <div className="space-y-3">
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Add at least one Expected Result / Deliverable with a Target Date. Both fields on a row
-        are required.
+        Add at least one Expected Result / Deliverable with a Target Date. Both
+        fields on a row are required.
       </p>
       <div className="flex justify-end">
         <Button
@@ -512,7 +453,9 @@ export function WorkPlanFormFields({
           size="sm"
           disabled={disabled || meta.expectedResults.length >= 20}
           onClick={() =>
-            patch({ expectedResults: [...meta.expectedResults, emptyExpectedResult()] })
+            patch({
+              expectedResults: [...meta.expectedResults, emptyExpectedResult()],
+            })
           }
         >
           <Plus className="mr-1 h-3.5 w-3.5" />
@@ -526,7 +469,8 @@ export function WorkPlanFormFields({
         >
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-500">
-              Expected Result / Deliverable <span className="text-rose-600">*</span>
+              Expected Result / Deliverable{" "}
+              <span className="text-rose-600">*</span>
             </span>
             <Input
               placeholder="Expected Result / Deliverable"
@@ -566,7 +510,9 @@ export function WorkPlanFormFields({
               className="text-zinc-400 hover:text-red-600"
               onClick={() =>
                 patch({
-                  expectedResults: meta.expectedResults.filter((_, i) => i !== index),
+                  expectedResults: meta.expectedResults.filter(
+                    (_, i) => i !== index,
+                  ),
                 })
               }
             >

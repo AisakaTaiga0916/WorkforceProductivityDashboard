@@ -42,7 +42,6 @@ import {
   WORK_PLAN_WIZARD_STEPS,
   buildWorkPlanApprovalLevelsFromSeats,
   deriveWorkPlanOrderRequest,
-  displayWorkPlanImplementationPeriod,
   emptyWorkPlanDraft,
   emptyPersonnelRow,
   emptyWorkPlanTravelBlock,
@@ -51,16 +50,11 @@ import {
   isWorkPlanSectionComplete,
   sumWorkPlanBudgetLines,
   validateWorkPlanDraft,
-  workPlanVenueLabels,
   type WorkPlanDraft,
   type WorkPlanSectionId,
 } from "@/modules/work-plans/work-plan";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
 import type { WorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
-import {
-  isWorkPlanCooApprover,
-  WORK_PLAN_COO_LABEL,
-} from "@/modules/work-plans/work-plan-trip-ticket-approvals";
 
 type AgentOption = {
   id: string;
@@ -110,7 +104,9 @@ export function TravelOrderRequestModal({
   void _unusedTaskGroupTitle;
   void _allowEditDetails;
   const online = useOnlineStatus();
-  const [localDraftId, setLocalDraftId] = useState(() => newTravelOrderOfflineId("todraft"));
+  const [localDraftId, setLocalDraftId] = useState(() =>
+    newTravelOrderOfflineId("todraft"),
+  );
   /** Account (server) draft id once this form has been saved online. */
   const [serverDraftId, setServerDraftId] = useState<string | null>(null);
   const [draft, setDraft] = useState<WorkPlanDraft>(() => emptyWorkPlanDraft());
@@ -121,12 +117,18 @@ export function TravelOrderRequestModal({
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [queuedOffline, setQueuedOffline] = useState(false);
   const [confirmDiscardDraft, setConfirmDiscardDraft] = useState(false);
-  const [orgPath, setOrgPath] = useState<WorkPlanOrgChartApprovalPath | null>(null);
+  const [orgPath, setOrgPath] = useState<WorkPlanOrgChartApprovalPath | null>(
+    null,
+  );
   const [orgPathLoading, setOrgPathLoading] = useState(false);
   const [orgPathError, setOrgPathError] = useState<string | null>(null);
-  const [wizardStepId, setWizardStepId] = useState<WorkPlanSectionId>("general");
+  const [wizardStepId, setWizardStepId] =
+    useState<WorkPlanSectionId>("general");
   /** Inputs that produced the current approval-level snapshot. */
   const recommendationInputsRef = useRef("");
+  /** Track PIC defaults so a Party change does not carry the prior team's lead into the new path. */
+  const autoPicAgentIdRef = useRef("");
+  const autoPicPartySectionIdRef = useRef("");
   /** Gate Pass is the single source of truth for the optional gate fields. */
   const gatePassIncluded = draft.workPlan.gatePassIncluded === true;
   const gatePassDraft: TravelOrderGatePassDraft = emptyGatePassDraft({
@@ -143,23 +145,18 @@ export function TravelOrderRequestModal({
   /** Prefer org-chart members at Layer 2 and below (Layer 1 is excluded). */
   const approvalAgents = useMemo(() => {
     const designationById = new Map<string, string>();
-    const cooIds = new Set<string>();
     for (const seat of orgPath?.seats ?? []) {
       const id = seat.agentId?.trim();
       const designation = seat.hint?.trim();
       if (id && designation) designationById.set(id, designation);
-      if (id && isWorkPlanCooApprover(seat)) cooIds.add(id);
     }
-    const withDesignation = (agent: AgentOption): AgentOption =>
-      cooIds.has(agent.id) || isWorkPlanCooApprover({ name: agent.name })
-        ? { ...agent, name: WORK_PLAN_COO_LABEL, subtitle: null }
-        : {
-            ...agent,
-            subtitle:
-              collapseDuplicateDesignation(
-                designationById.get(agent.id) || agent.subtitle || "",
-              ) || null,
-          };
+    const withDesignation = (agent: AgentOption): AgentOption => ({
+      ...agent,
+      subtitle:
+        collapseDuplicateDesignation(
+          designationById.get(agent.id) || agent.subtitle || "",
+        ) || null,
+    });
     const onChart = allAgents
       .filter(
         (a) =>
@@ -170,7 +167,9 @@ export function TravelOrderRequestModal({
     return onChart.length > 0 ? onChart : allAgents.map(withDesignation);
   }, [allAgents, orgPath]);
 
-  const personnelCount = draft.workPlan.personnel.filter((p) => p.name.trim()).length;
+  const personnelCount = draft.workPlan.personnel.filter((p) =>
+    p.name.trim(),
+  ).length;
   /** Personnel Involved agent ids — feeds the PIC-of-PIC approver rule. */
   const personnelAgentIdsKey = useMemo(
     () =>
@@ -181,16 +180,19 @@ export function TravelOrderRequestModal({
         .join(","),
     [draft.workPlan.personnel],
   );
-  const workPlanPicAgentId = (draft.workPlan.personInChargeAgentId ?? "").trim();
+  const workPlanPicAgentId = (
+    draft.workPlan.personInChargeAgentId ?? ""
+  ).trim();
   const budgetSkipped = draft.workPlan.budgetNotRequired === true;
-  const budgetTotal = budgetSkipped ? 0 : sumWorkPlanBudgetLines(draft.workPlan.budgetLines);
+  const budgetTotal = budgetSkipped
+    ? 0
+    : sumWorkPlanBudgetLines(draft.workPlan.budgetLines);
   const approvalLevels =
     draft.approvalLevels.length > 0
       ? draft.approvalLevels.map((l) => ({ ...l, optional: false }))
       : [{ level: 1, agentId: "", optional: false }];
   const approversFilled = approvalLevels.filter((l) => l.agentId.trim()).length;
   const approversTotal = approvalLevels.length;
-  const confirmerSet = Boolean(draft.confirmationByAgentId.trim());
   const requestorAgent =
     allAgents.find((a) => a.id === (companyScopeAgentId ?? "").trim()) ?? null;
 
@@ -206,18 +208,13 @@ export function TravelOrderRequestModal({
     0,
     WORK_PLAN_WIZARD_STEPS.findIndex((s) => s.id === wizardStepId),
   );
-  const wizardStep = WORK_PLAN_WIZARD_STEPS[wizardIndex] ?? WORK_PLAN_WIZARD_STEPS[0]!;
+  const wizardStep =
+    WORK_PLAN_WIZARD_STEPS[wizardIndex] ?? WORK_PLAN_WIZARD_STEPS[0]!;
   const isFirstStep = wizardIndex <= 0;
   const isLastStep = wizardIndex >= WORK_PLAN_WIZARD_STEPS.length - 1;
-  const wizardProgress = Math.round(((wizardIndex + 1) / WORK_PLAN_WIZARD_STEPS.length) * 100);
-
-  const periodVenueShort = [
-    displayWorkPlanImplementationPeriod(draft.workPlan),
-    workPlanVenueLabels(draft.workPlan).join(" · "),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
+  const wizardProgress = Math.round(
+    ((wizardIndex + 1) / WORK_PLAN_WIZARD_STEPS.length) * 100,
+  );
   function goToStep(id: WorkPlanSectionId) {
     setWizardStepId(id);
     setError(null);
@@ -272,16 +269,18 @@ export function TravelOrderRequestModal({
           name,
           email: typeof r.email === "string" ? r.email : null,
           orgChartLayer:
-            typeof r.orgChartLayer === "number" && Number.isFinite(r.orgChartLayer)
+            typeof r.orgChartLayer === "number" &&
+            Number.isFinite(r.orgChartLayer)
               ? Math.floor(r.orgChartLayer)
               : null,
-          subtitle: collapseDuplicateDesignation(
-            typeof r.departmentDesignation === "string"
-              ? r.departmentDesignation
-              : typeof r.subtitle === "string"
-                ? r.subtitle
-                : "",
-          ) || null,
+          subtitle:
+            collapseDuplicateDesignation(
+              typeof r.departmentDesignation === "string"
+                ? r.departmentDesignation
+                : typeof r.subtitle === "string"
+                  ? r.subtitle
+                  : "",
+            ) || null,
         };
       })
       .filter(Boolean) as AgentOption[];
@@ -315,7 +314,9 @@ export function TravelOrderRequestModal({
 
     void (async () => {
       if (resumeLocalId) {
-        const existing = await getOfflineDraft(resumeLocalId).catch(() => undefined);
+        const existing = await getOfflineDraft(resumeLocalId).catch(
+          () => undefined,
+        );
         if (cancelled) return;
         if (existing?.workPlanDraft) {
           setLocalDraftId(existing.localId);
@@ -407,17 +408,38 @@ export function TravelOrderRequestModal({
     setOrgPathLoading(true);
     setOrgPathError(null);
     const requestorId = companyScopeAgentId?.trim() || "";
-    const inputsKey = `${requestorId}|${workPlanPicAgentId}|${personnelAgentIdsKey}`;
+    const partyId = (draft.workPlan.requestingPartySectionId ?? "").trim();
+    const replacingPartyDefaultPic = Boolean(
+      partyId &&
+      ((draft.workPlan.personInChargeAutoAssigned === true &&
+        draft.workPlan.personInChargeAutoPartySectionId !== partyId) ||
+        (autoPicPartySectionIdRef.current &&
+          partyId !== autoPicPartySectionIdRef.current)) &&
+      workPlanPicAgentId &&
+      (draft.workPlan.personInChargeAutoAssigned === true ||
+        workPlanPicAgentId === autoPicAgentIdRef.current),
+    );
+    const effectivePicAgentId = replacingPartyDefaultPic
+      ? ""
+      : workPlanPicAgentId;
+    const inputsKey = `${requestorId}|${partyId}|${effectivePicAgentId}|${personnelAgentIdsKey}`;
     const params = new URLSearchParams();
     if (requestorId) params.set("agentId", requestorId);
-    if (workPlanPicAgentId) params.set("pic", workPlanPicAgentId);
+    if (effectivePicAgentId) params.set("pic", effectivePicAgentId);
     if (personnelAgentIdsKey) params.set("personnel", personnelAgentIdsKey);
+    if (partyId) params.set("requestingParty", partyId);
     const qs = params.toString() ? `?${params.toString()}` : "";
     void (async () => {
       const url = `/api/travel-orders/work-plan-org-chart-path${qs}`;
       async function loadOnce(timeoutMs: number) {
-        const res = await fetchTravelOrderWithTimeout(url, { cache: "no-store" }, timeoutMs);
-        const body = (await res.json().catch(() => ({}))) as WorkPlanOrgChartApprovalPath & {
+        const res = await fetchTravelOrderWithTimeout(
+          url,
+          { cache: "no-store" },
+          timeoutMs,
+        );
+        const body = (await res
+          .json()
+          .catch(() => ({}))) as WorkPlanOrgChartApprovalPath & {
           error?: string;
         };
         return { res, body };
@@ -432,7 +454,9 @@ export function TravelOrderRequestModal({
         const { res, body } = result;
         if (cancelled) return;
         if (!res.ok) {
-          setOrgPathError(body.error ?? "Could not load org-chart recommendations.");
+          setOrgPathError(
+            body.error ?? "Could not load org-chart recommendations.",
+          );
           setOrgPath(null);
           return;
         }
@@ -449,8 +473,7 @@ export function TravelOrderRequestModal({
           for (const seat of seats) {
             const id = seat?.agentId?.trim() || "";
             if (!id) continue;
-            const designation =
-              collapseDuplicateDesignation(seat.hint) || null;
+            const designation = collapseDuplicateDesignation(seat.hint) || null;
             const existing = byId.get(id);
             if (existing) {
               byId.set(id, {
@@ -470,11 +493,13 @@ export function TravelOrderRequestModal({
               subtitle: designation,
             });
           }
-          const confirmerId = body.recommendedConfirmation?.agentId?.trim() || "";
+          const confirmerId =
+            body.recommendedConfirmation?.agentId?.trim() || "";
           if (confirmerId && !byId.has(confirmerId)) {
             byId.set(confirmerId, {
               id: confirmerId,
-              name: body.recommendedConfirmation?.agentName?.trim() || "Confirmer",
+              name:
+                body.recommendedConfirmation?.agentName?.trim() || "Confirmer",
               email: null,
               subtitle:
                 collapseDuplicateDesignation(
@@ -496,13 +521,51 @@ export function TravelOrderRequestModal({
         });
         // Prefill empty seats; re-apply when requestor/PIC/personnel changed.
         setDraft((prev) => {
+          const picWasEmpty = !prev.workPlan.personInChargeAgentId?.trim();
           let next = applyWorkPlanRequestorDefaults(prev, body.defaults);
-          if (typeof body.cooIncluded === "boolean") {
-            next = { ...next, workPlan: { ...next.workPlan, cooIncluded: body.cooIncluded } };
+          const defaultPicId =
+            body.defaults?.departmentHeadAgentId?.trim() || "";
+          const defaultPicName =
+            body.defaults?.departmentHeadName?.trim() || "";
+          if (replacingPartyDefaultPic && defaultPicId) {
+            next = {
+              ...next,
+              workPlan: {
+                ...next.workPlan,
+                personInChargeAgentId: defaultPicId,
+                personInChargeName: defaultPicName || null,
+              },
+            };
+            autoPicAgentIdRef.current = defaultPicId;
+          } else if (picWasEmpty && defaultPicId) {
+            autoPicAgentIdRef.current = defaultPicId;
           }
-          if (!next.confirmationByAgentId.trim()) {
-            const confirmerId = body.recommendedConfirmation?.agentId?.trim() || "";
-            if (confirmerId) next = { ...next, confirmationByAgentId: confirmerId };
+          if (
+            (replacingPartyDefaultPic || picWasEmpty) &&
+            defaultPicId &&
+            partyId
+          ) {
+            next = {
+              ...next,
+              workPlan: {
+                ...next.workPlan,
+                personInChargeAutoAssigned: true,
+                personInChargeAutoPartySectionId: partyId,
+              },
+            };
+          }
+          if (partyId) autoPicPartySectionIdRef.current = partyId;
+          if (typeof body.cooIncluded === "boolean") {
+            next = {
+              ...next,
+              workPlan: { ...next.workPlan, cooIncluded: body.cooIncluded },
+            };
+          }
+          if (forceReapply || !next.confirmationByAgentId.trim()) {
+            const confirmerId =
+              body.recommendedConfirmation?.agentId?.trim() || "";
+            if (confirmerId)
+              next = { ...next, confirmationByAgentId: confirmerId };
           }
           const hasFilled = next.approvalLevels.some((l) => l.agentId.trim());
           if (hasFilled && !forceReapply) return next;
@@ -522,12 +585,20 @@ export function TravelOrderRequestModal({
     return () => {
       cancelled = true;
     };
-  }, [open, companyScopeAgentId, workPlanPicAgentId, personnelAgentIdsKey]);
+  }, [
+    open,
+    companyScopeAgentId,
+    workPlanPicAgentId,
+    personnelAgentIdsKey,
+    draft.workPlan.requestingPartySectionId,
+  ]);
 
   useEffect(() => {
     if (!open || !companyScopeAgentId) return;
     setDraft((prev) => {
-      const hasNamedPersonnel = prev.workPlan.personnel.some((p) => p.name.trim());
+      const hasNamedPersonnel = prev.workPlan.personnel.some((p) =>
+        p.name.trim(),
+      );
       if (hasNamedPersonnel) return prev;
       const self = allAgents.find((a) => a.id === companyScopeAgentId);
       if (!self) return prev;
@@ -536,8 +607,7 @@ export function TravelOrderRequestModal({
           agentId: self.id,
           name: self.name,
           positionDepartment:
-            (self.subtitle ?? "").trim() ||
-            prev.workPlan.requestingParty,
+            (self.subtitle ?? "").trim() || prev.workPlan.requestingParty,
           responsibilityRole: "Requestor",
         }),
       ];
@@ -659,18 +729,28 @@ export function TravelOrderRequestModal({
     try {
       const orderRequest = deriveWorkPlanOrderRequest(draftToValidate.workPlan);
       const form = new FormData();
-      form.set("title", (effectiveMainTask.trim().replace(/\s+/g, " ").toUpperCase() || "TRAVEL ORDER"));
+      form.set(
+        "title",
+        effectiveMainTask.trim().replace(/\s+/g, " ").toUpperCase() ||
+          "TRAVEL ORDER",
+      );
       form.set("mainTask", effectiveMainTask.trim());
       form.set("orderRequest", orderRequest);
       form.set("workPlanJson", JSON.stringify(draftToValidate.workPlan));
       form.set(
         "approvalLevels",
-        JSON.stringify(levelsWithLabels(draftToValidate.approvalLevels, orgPath?.seats)),
+        JSON.stringify(
+          levelsWithLabels(draftToValidate.approvalLevels, orgPath?.seats),
+        ),
       );
       if (draftToValidate.confirmationByAgentId.trim()) {
-        form.set("confirmationByAgentId", draftToValidate.confirmationByAgentId.trim());
+        form.set(
+          "confirmationByAgentId",
+          draftToValidate.confirmationByAgentId.trim(),
+        );
       }
-      if (scopedCompanyTeamId) form.set("scopedCompanyTeamId", scopedCompanyTeamId);
+      if (scopedCompanyTeamId)
+        form.set("scopedCompanyTeamId", scopedCompanyTeamId);
 
       const payloadEntries: Record<string, string> = {};
       for (const [k, v] of form.entries()) {
@@ -753,13 +833,29 @@ export function TravelOrderRequestModal({
   }
 
   function applyOrgChartRecommendations() {
-    if (!orgPath?.seats?.length && !orgPath?.recommendedConfirmation?.agentId) return;
+    if (orgPath?.blockingError) return;
+    if (!orgPath?.seats?.length && !orgPath?.recommendedConfirmation?.agentId)
+      return;
     const seats = orgPath.seats ?? [];
     const confirmerId = orgPath.recommendedConfirmation?.agentId?.trim() || "";
+    const partyId = (draft.workPlan.requestingPartySectionId ?? "").trim();
     setDraft((prev) => {
-      const levels = seats.length ? buildWorkPlanApprovalLevelsFromSeats(seats) : [];
+      const levels = seats.length
+        ? buildWorkPlanApprovalLevelsFromSeats(seats)
+        : [];
       return {
         ...prev,
+        workPlan: {
+          ...prev.workPlan,
+          approvalPathAudit: {
+            requestingPartySectionId: partyId,
+            approverAgentIds: levels
+              .map((level) => level.agentId)
+              .filter(Boolean),
+            confirmerAgentId: confirmerId,
+            recordedAt: new Date().toISOString(),
+          },
+        },
         approvalLevels: levels.length > 0 ? levels : prev.approvalLevels,
         confirmationByAgentId: confirmerId || prev.confirmationByAgentId,
       };
@@ -776,8 +872,10 @@ export function TravelOrderRequestModal({
         gatePassIncluded: checked,
         includesTravel: checked,
         travel: checked
-          ? prev.workPlan.travel ??
-            emptyWorkPlanTravelBlock({ driverPresent: prev.workPlan.driverPresent })
+          ? (prev.workPlan.travel ??
+            emptyWorkPlanTravelBlock({
+              driverPresent: prev.workPlan.driverPresent,
+            }))
           : prev.workPlan.travel,
       },
     }));
@@ -823,9 +921,6 @@ export function TravelOrderRequestModal({
     onClose();
   }
 
-  const titleTruncated =
-    effectiveMainTask.length > 72 ? `${effectiveMainTask.slice(0, 72)}…` : effectiveMainTask;
-
   const body = (
     <>
       {!online ? <TravelOrderOfflineBanner /> : null}
@@ -845,55 +940,47 @@ export function TravelOrderRequestModal({
         </p>
       ) : null}
 
-      <div
-        className={cn(
-          "sticky z-10 -mx-1 space-y-2 border-b border-zinc-200 bg-white/95 px-1 py-2 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95",
-          variant === "page" ? "top-14" : "top-0",
-        )}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {titleTruncated}
-              </p>
-              <span className="inline-flex shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                Draft
-              </span>
-            </div>
-            {periodVenueShort ? (
-              <p className="truncate text-xs text-zinc-500">{periodVenueShort}</p>
-            ) : null}
-            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400">
-              <span>
-                Step {wizardIndex + 1} of {WORK_PLAN_WIZARD_STEPS.length}
-              </span>
-              <span>Personnel {personnelCount}</span>
-              <span>
-                Budget{" "}
-                {budgetSkipped
-                  ? "No budget"
-                  : `₱${formatWorkPlanAmount(budgetTotal) || "0.00"}`}
-              </span>
-              <span>
-                Approvers {approversFilled}/{approversTotal} required
-              </span>
-              <span>Confirm {confirmerSet ? "set" : "missing"}</span>
-            </div>
+      <div className="-mx-1 space-y-3 border-b border-zinc-200 bg-white px-3 py-3 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+          <div className="min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              Activity
+            </span>
+            <p
+              className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+              title={draft.workPlan.activityProposedWorkPlan}
+            >
+              {draft.workPlan.activityProposedWorkPlan.trim() || "Not set"}
+            </p>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy || draftSaving}
-            title="Save this work plan to your account and finish it later"
-            onClick={() => void saveDraft()}
-          >
-            {draftSaving ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-            Save draft
-          </Button>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+          <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              Personnel
+            </span>
+            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {personnelCount}
+            </p>
+          </div>
+          <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              Budget
+            </span>
+            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {budgetSkipped
+                ? "No Budget Needed"
+                : `₱${formatWorkPlanAmount(budgetTotal) || "0.00"}`}
+            </p>
+          </div>
+          <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              Approvers
+            </span>
+            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {approversFilled}/{approversTotal} required
+            </p>
+          </div>
+        </div>{" "}
+        <div className="h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
           <div
             className="h-full rounded-full bg-orange-600 transition-[width]"
             style={{ width: `${wizardProgress}%` }}
@@ -905,7 +992,6 @@ export function TravelOrderRequestModal({
           onSelect={goToStep}
         />
       </div>
-
       <div className="space-y-3">
         <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-orange-700 dark:text-orange-300">
           {wizardStep.title}
@@ -921,10 +1007,6 @@ export function TravelOrderRequestModal({
             meta={draft.workPlan}
             agents={allAgents}
             disabled={busy}
-            companyTeamId={
-              draft.workPlan.departmentCompanyTeamId?.trim() ||
-              scopedCompanyTeamId
-            }
             requestor={requestorAgent}
             requestorDefaults={orgPath?.defaults ?? null}
             sectionId={wizardStep.id}
@@ -934,16 +1016,47 @@ export function TravelOrderRequestModal({
 
         {wizardStep.id === "approval" ? (
           <div className="space-y-3">
+            <WorkPlanApprovalRecommendationGuide
+              seats={orgPath?.seats ?? []}
+              approvalLevels={approvalLevels}
+              users={approvalAgents}
+              confirmationAgentId={draft.confirmationByAgentId}
+              onApprovalChange={updateApprovalLevel}
+              onConfirmationChange={(agentId) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  confirmationByAgentId: agentId,
+                }))
+              }
+              requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
+              requestingPartyName={
+                orgPath?.requestingPartyName ?? draft.workPlan.requestingParty
+              }
+              confirmation={
+                orgPath?.recommendedConfirmation?.agentId?.trim() ||
+                orgPath?.recommendedConfirmation?.agentName?.trim()
+                  ? orgPath.recommendedConfirmation
+                  : null
+              }
+              loading={orgPathLoading}
+              error={orgPathError ?? orgPath?.blockingError ?? null}
+              disabled={busy || Boolean(orgPath?.blockingError)}
+              usedFallback={orgPath?.usedFallback ?? true}
+              onApply={applyOrgChartRecommendations}
+            />
             <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
               <label className="inline-flex items-center gap-2 font-semibold">
                 <input
                   type="checkbox"
-                  checked={gatePassIncluded}
+                  checked={!gatePassIncluded}
                   disabled={busy}
-                  onChange={(e) => setGatePassIncluded(e.target.checked)}
+                  onChange={(e) => setGatePassIncluded(!e.target.checked)}
                 />
-                Gate pass
+                From outside HQ
               </label>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                When checked, a gate pass is not required.
+              </p>
               {gatePassIncluded ? (
                 <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
                   <TravelOrderGatePassFields
@@ -954,56 +1067,11 @@ export function TravelOrderRequestModal({
                 </div>
               ) : null}
             </div>
-            <WorkPlanApprovalRecommendationGuide
-  seats={orgPath?.seats ?? []}
-  requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
-  confirmation={
-    orgPath?.recommendedConfirmation?.agentId?.trim() ||
-    orgPath?.recommendedConfirmation?.agentName?.trim()
-      ? orgPath.recommendedConfirmation
-      : null
-  }
-  loading={orgPathLoading}
-  error={orgPathError}
-  disabled={busy}
-  usedFallback={orgPath?.usedFallback ?? true}
-  onApply={applyOrgChartRecommendations}
-            />
-            {approvalLevels.map((lvl) => {
-              const excluded = draft.approvalLevels
-                .filter((other) => other.level !== lvl.level && other.agentId.trim())
-                .map((other) => other.agentId.trim());
-              return (
-                <div key={`wp-appr-${lvl.level}`} className="space-y-1.5">
-                  <CompanyUserSearchField
-                    label={`Approved by (level ${lvl.level})`}
-                    users={approvalAgents}
-                    value={lvl.agentId}
-                    disabled={busy}
-                    required
-                    excludedIds={excluded}
-                    selectedFooter="subtitle"
-                    onChange={(agentId) => updateApprovalLevel(lvl.level, agentId)}
-                  />
-                </div>
-              );
-            })}
-            <CompanyUserSearchField
-              label="To be Confirmed by"
-              users={approvalAgents}
-              value={draft.confirmationByAgentId}
-              disabled={busy}
-              required
-              selectedFooter="subtitle"
-              onChange={(agentId) =>
-                setDraft((prev) => ({ ...prev, confirmationByAgentId: agentId }))
-              }
-            />
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Approvals run in the order listed. Only the people saved on this work plan can
-              approve — org chart changes later do not rewrite this list. After all approvers
-              sign, the confirmer closes the work plan. Every seat is required; you can change
-              any suggested person
+              Approvals run in the order listed. Only the people saved on this
+              work plan can approve — org chart changes later do not rewrite
+              this list. After all approvers sign, the confirmer closes the work
+              plan. Every seat is required; you can change any suggested person
               {orgPath?.cooIncluded
                 ? ". COO is included, so the COO seat is in the sequence."
                 : "."}
@@ -1013,11 +1081,21 @@ export function TravelOrderRequestModal({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-        <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={requestClose}
+        >
           Cancel
         </Button>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={busy || isFirstStep} onClick={goBack}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || isFirstStep}
+            onClick={goBack}
+          >
             <ChevronLeft className="mr-1 h-3.5 w-3.5" />
             Back
           </Button>
@@ -1045,7 +1123,11 @@ export function TravelOrderRequestModal({
               Unsaved changes will be lost unless you save a draft first.
             </p>
             <div className="mt-4 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setConfirmDiscardDraft(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmDiscardDraft(false)}
+              >
                 Keep editing
               </Button>
               <Button

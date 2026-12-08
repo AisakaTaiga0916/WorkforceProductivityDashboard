@@ -27,7 +27,10 @@ function designatedDepartment(agent: AgentOpt | null | undefined): string {
   return (agent?.subtitle ?? "").trim();
 }
 
-function requestorRow(requestor: AgentOpt | null | undefined, fallbackDept = ""): WorkPlanPersonnelRow {
+function requestorRow(
+  requestor: AgentOpt | null | undefined,
+  fallbackDept = "",
+): WorkPlanPersonnelRow {
   return emptyPersonnelRow({
     agentId: requestor?.id ?? null,
     name: requestor?.name?.trim() || "",
@@ -61,6 +64,7 @@ export function WorkPlanPeopleSection({
   const [teamBusy, setTeamBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [teamPickerOpen, setTeamPickerOpen] = useState(false);
 
   const mode: WorkPlanPersonnelMode =
     meta.personnelMode === "me_and_others" ? "me_and_others" : "only_me";
@@ -78,10 +82,16 @@ export function WorkPlanPeopleSection({
     return emptyPersonnelRow({
       agentId: agentId || fromRoster?.id || null,
       name: name || fromRoster?.name || "",
-      positionDepartment: designatedDepartment(fromRoster) || meta.requestingParty,
+      positionDepartment:
+        designatedDepartment(fromRoster) || meta.requestingParty,
       responsibilityRole: "Person-in-Charge",
     });
-  }, [agents, meta.personInChargeAgentId, meta.personInChargeName, meta.requestingParty]);
+  }, [
+    agents,
+    meta.personInChargeAgentId,
+    meta.personInChargeName,
+    meta.requestingParty,
+  ]);
 
   const picAlreadyListed = Boolean(
     picRow && meta.personnel.some((p) => isSameWorkPlanPerson(p, picRow)),
@@ -91,17 +101,19 @@ export function WorkPlanPeopleSection({
     let cancelled = false;
     void fetch("/api/me/org-chart-sections", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((body: { sections?: Array<{ id?: string; name?: string }> } | null) => {
-        if (cancelled || !body?.sections) return;
-        setTeams(
-          body.sections
-            .map((s) => ({
-              id: (s.id ?? "").trim(),
-              name: (s.name ?? "").trim(),
-            }))
-            .filter((s) => s.id && s.name),
-        );
-      })
+      .then(
+        (body: { sections?: Array<{ id?: string; name?: string }> } | null) => {
+          if (cancelled || !body?.sections) return;
+          setTeams(
+            body.sections
+              .map((s) => ({
+                id: (s.id ?? "").trim(),
+                name: (s.name ?? "").trim(),
+              }))
+              .filter((s) => s.id && s.name),
+          );
+        },
+      )
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -117,6 +129,21 @@ export function WorkPlanPeopleSection({
       ...extra,
       personnel,
       totalPersonnel: countNamed(personnel),
+    });
+  }
+
+  function setDriverPresent(checked: boolean) {
+    onChange({
+      ...meta,
+      driverPresent: checked,
+      personnel: checked
+        ? meta.personnel
+        : meta.personnel.map((person) => ({ ...person, isDriver: false })),
+      travel: meta.travel
+        ? { ...meta.travel, driverPresent: checked }
+        : meta.includesTravel
+          ? emptyWorkPlanTravelBlock({ driverPresent: checked })
+          : meta.travel,
     });
   }
 
@@ -147,6 +174,7 @@ export function WorkPlanPeopleSection({
       patchPersonnel([self], { personnelMode: "only_me" });
       setHint(null);
       setAddPickerOpen(false);
+      setTeamPickerOpen(false);
       return;
     }
     patchPersonnel(
@@ -185,8 +213,7 @@ export function WorkPlanPeopleSection({
       return;
     }
     const base =
-      meta.personnel.length === 1 &&
-      !meta.personnel[0]?.name.trim()
+      meta.personnel.length === 1 && !meta.personnel[0]?.name.trim()
         ? []
         : meta.personnel;
     patchPersonnel([...base, nextRow], { personnelMode: "me_and_others" });
@@ -257,6 +284,7 @@ export function WorkPlanPeopleSection({
           ? `Added ${added} from ${teamName}. Edit roles as needed.`
           : `No new members to add from ${teamName}.`,
       );
+      setTeamPickerOpen(false);
     } catch {
       setHint("Could not load team members.");
     } finally {
@@ -270,49 +298,112 @@ export function WorkPlanPeopleSection({
 
   return (
     <div className="space-y-4">
-      <div
-        className="inline-flex rounded-xl border border-zinc-200 bg-zinc-50 p-1 dark:border-zinc-700 dark:bg-zinc-900"
-        role="radiogroup"
-        aria-label="Personnel mode"
-      >
-        {(
-          [
-            { id: "only_me", label: "Only me (requestor)" },
-            { id: "me_and_others", label: "Me + others" },
-          ] as const
-        ).map((opt) => (
+      <div className="flex flex-wrap items-center gap-2">
+        <div
+          className="inline-flex rounded-xl border border-zinc-300 bg-zinc-100 p-1.5 shadow-inner dark:border-zinc-600 dark:bg-zinc-950"
+          role="radiogroup"
+          aria-label="Personnel mode"
+        >
+          {(
+            [
+              { id: "only_me", label: "Only Me" },
+              { id: "me_and_others", label: "Me + others" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={mode === opt.id}
+              disabled={disabled}
+              onClick={() => setMode(opt.id)}
+              className={cn(
+                "min-w-36 rounded-lg px-4 py-2.5 text-sm font-bold transition-colors",
+                mode === opt.id
+                  ? "bg-orange-600 text-white shadow-md ring-1 ring-orange-500 dark:bg-orange-500 dark:text-white"
+                  : "text-zinc-700 hover:bg-white hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white",
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {mode === "me_and_others" ? (
+          <>
+            <Button
+              type="button"
+              variant={addPickerOpen ? "default" : "outline"}
+              size="sm"
+              disabled={disabled || meta.personnel.length >= 20}
+              aria-expanded={addPickerOpen}
+              onClick={() => {
+                setAddPickerOpen((open) => !open);
+                setTeamPickerOpen(false);
+              }}
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              Add from roster
+            </Button>
+            <Button
+              type="button"
+              variant={teamPickerOpen ? "default" : "outline"}
+              size="sm"
+              disabled={disabled}
+              aria-expanded={teamPickerOpen}
+              onClick={() => {
+                setTeamPickerOpen((open) => !open);
+                setAddPickerOpen(false);
+              }}
+            >
+              <UserPlus className="mr-1 h-3.5 w-3.5" />
+              Add team
+            </Button>
+          </>
+        ) : null}
+        {mode === "me_and_others" ? (
           <button
-            key={opt.id}
             type="button"
-            role="radio"
-            aria-checked={mode === opt.id}
+            role="switch"
+            aria-checked={meta.driverPresent}
+            aria-label="Driver present"
             disabled={disabled}
-            onClick={() => setMode(opt.id)}
-            className={cn(
-              "rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-              mode === opt.id
-                ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
-            )}
+            onClick={() => setDriverPresent(!meta.driverPresent)}
+            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-800 transition hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
           >
-            {opt.label}
+            Driver present
+            <span
+              aria-hidden="true"
+              className={cn(
+                "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                meta.driverPresent
+                  ? "bg-orange-600 dark:bg-orange-500"
+                  : "bg-zinc-400 dark:bg-zinc-600",
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block size-4 rounded-full bg-white shadow transition-transform",
+                  meta.driverPresent ? "translate-x-4" : "translate-x-0.5",
+                )}
+              />
+            </span>
           </button>
-        ))}
+        ) : null}
       </div>
 
       {picRow ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200/70 bg-orange-50/50 px-3 py-2 dark:border-orange-500/25 dark:bg-orange-950/20">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-orange-300/80 bg-orange-50 px-3 py-2 dark:border-orange-500/35 dark:bg-orange-950/25">
           <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-orange-800/80 dark:text-orange-200/80">
-              Person-in-Charge (from General)
-            </p>
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <span className="mr-2 text-[10px] font-bold uppercase tracking-wide text-orange-800/80 dark:text-orange-200/80">
+                PIC
+              </span>
               {picRow.name || "—"}
-            </p>
-            <p className="truncate text-xs text-zinc-500">
-              {[picRow.positionDepartment, picRow.responsibilityRole]
-                .filter(Boolean)
-                .join(" · ")}
+              {picRow.positionDepartment ? (
+                <span className="ml-2 text-xs font-normal text-zinc-600 dark:text-zinc-400">
+                  {picRow.positionDepartment}
+                </span>
+              ) : null}
             </p>
           </div>
           {!picAlreadyListed && mode === "me_and_others" ? (
@@ -334,48 +425,6 @@ export function WorkPlanPeopleSection({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
-            <input
-              type="checkbox"
-              checked={meta.driverPresent}
-              disabled={disabled}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                onChange({
-                  ...meta,
-                  driverPresent: checked,
-                  personnel: checked
-                    ? meta.personnel
-                    : meta.personnel.map((p) => ({ ...p, isDriver: false })),
-                  travel: meta.travel
-                    ? { ...meta.travel, driverPresent: checked }
-                    : meta.includesTravel
-                      ? emptyWorkPlanTravelBlock({ driverPresent: checked })
-                      : meta.travel,
-                });
-              }}
-            />
-            Driver present
-          </label>
-        </div>
-        {mode === "me_and_others" ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={disabled || meta.personnel.length >= 20}
-              onClick={() => setAddPickerOpen((v) => !v)}
-            >
-              <Plus className="mr-1 h-3.5 w-3.5" />
-              Add from roster
-            </Button>
-          </div>
-        ) : null}
-      </div>
-
       {mode === "me_and_others" && addPickerOpen ? (
         <CompanyUserSearchField
           label="Add from roster"
@@ -388,11 +437,11 @@ export function WorkPlanPeopleSection({
         />
       ) : null}
 
-      {mode === "me_and_others" ? (
-        <div className="flex flex-wrap items-end gap-2 rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
+      {mode === "me_and_others" && teamPickerOpen ? (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900/40">
           <label className="min-w-[12rem] flex-1 space-y-1">
             <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
-              Add team
+              Add team members
             </span>
             <select
               className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
@@ -422,7 +471,7 @@ export function WorkPlanPeopleSection({
             ) : (
               <UserPlus className="mr-1 h-3.5 w-3.5" aria-hidden />
             )}
-            Add team
+            Add members
           </Button>
         </div>
       ) : null}
@@ -444,7 +493,7 @@ export function WorkPlanPeopleSection({
           return (
             <div
               key={`personnel-${row.agentId || row.name || index}-${index}`}
-              className="rounded-xl border border-zinc-200 px-3 py-2.5 dark:border-zinc-700"
+              className="rounded-xl border border-zinc-200 bg-white px-3 py-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/40 dark:shadow-none"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1 space-y-2">
@@ -504,8 +553,10 @@ export function WorkPlanPeopleSection({
                                 ? {
                                     ...p,
                                     isDriver: checked,
-                                    vehicle: checked ? p.vehicle ?? "" : "",
-                                    plateNumber: checked ? p.plateNumber ?? "" : "",
+                                    vehicle: checked ? (p.vehicle ?? "") : "",
+                                    plateNumber: checked
+                                      ? (p.plateNumber ?? "")
+                                      : "",
                                   }
                                 : p,
                             ),
@@ -588,7 +639,9 @@ export function WorkPlanPeopleSection({
                       className="rounded-md p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
                       title="Remove"
                       onClick={() =>
-                        patchPersonnel(meta.personnel.filter((_, i) => i !== index))
+                        patchPersonnel(
+                          meta.personnel.filter((_, i) => i !== index),
+                        )
                       }
                     >
                       <Trash2 className="h-4 w-4" />

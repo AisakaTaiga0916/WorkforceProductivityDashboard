@@ -3,6 +3,7 @@ import { requireRole } from "@/lib/access";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { resolveAgentDesignatedCompanyId } from "@/modules/platform/scope/staff-company-scope";
 import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
+import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
 
 /**
  * GET /api/travel-orders/work-plan-org-chart-path?agentId=
@@ -36,20 +37,26 @@ export async function GET(req: Request) {
             sectionName: null,
             hint: null,
           },
-          error: "Could not identify the requestor for org-chart recommendations.",
+          error:
+            "Could not identify the requestor for org-chart recommendations.",
         },
         { status: 200 },
       );
     }
 
-    if (!perms.canAssignWork && perms.operator?.id && agentId !== perms.operator.id) {
+    if (
+      !perms.canAssignWork &&
+      perms.operator?.id &&
+      agentId !== perms.operator.id
+    ) {
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
     // Defaults only (entity / print) — resolver does not scope the graph by this id.
     const companyTeamId = await resolveAgentDesignatedCompanyId(agentId);
     // "Add COO" checkbox; omitted = default (on only for direct reports of the COO).
-    const includeCooRaw = searchParams.get("includeCoo")?.trim().toLowerCase() ?? "";
+    const includeCooRaw =
+      searchParams.get("includeCoo")?.trim().toLowerCase() ?? "";
     const includeCoo = ["1", "true", "yes"].includes(includeCooRaw)
       ? true
       : ["0", "false", "no"].includes(includeCooRaw)
@@ -61,11 +68,30 @@ export async function GET(req: Request) {
       .map((id) => id.trim())
       .filter(Boolean);
     const picAgentId = searchParams.get("pic")?.trim() || null;
+    const requestingPartySectionId =
+      searchParams.get("requestingParty")?.trim() || null;
+    if (!requestingPartySectionId) {
+      return NextResponse.json(
+        {
+          error: "Choose your Requesting Party team to load its approval path.",
+        },
+        { status: 400 },
+      );
+    }
+    if (
+      !(await isValidWorkPlanRequestingParty(agentId, requestingPartySectionId))
+    ) {
+      return NextResponse.json(
+        { error: "You do not belong in that Team" },
+        { status: 403 },
+      );
+    }
     const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
       companyTeamId,
       includeCoo,
       personnelAgentIds,
       picAgentId,
+      requestingPartySectionId,
     });
     return NextResponse.json(path);
   } catch (error) {

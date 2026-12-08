@@ -24,8 +24,10 @@ export type SectionApprovalTeamInput = {
 };
 
 export type WorkPlanOrgSequenceInput = {
-  /** Deepest team first, then parent teams (nested org). */
+  /** Selected Requesting Party team; legacy callers may provide parent teams. */
   teamChain: SectionApprovalTeamInput[];
+  /** Lead of the team containing the Party lead's direct manager. */
+  leadReportsToTeamLead?: SectionApprovalPerson | null;
   /** Team `reportsToUserId` person (may have no org-chart node). */
   reportsTo: SectionApprovalPerson | null;
   /**
@@ -67,8 +69,9 @@ export function buildTeamApprovalSeatsBeforeParents(
 }
 
 /**
- * Full Work Plan sequence:
- * OICs/Leads → reports-to → leader-chain after reports-to → terminal.
+ * Party-rooted sequence:
+ * OICs → Party lead → parent-team lead → parent/Party Reports-to person → HR.
+ * Legacy sequence keeps its configured reports-to and terminal seats.
  */
 export function buildWorkPlanOrgSequenceSeats(
   input: WorkPlanOrgSequenceInput,
@@ -93,6 +96,7 @@ export function buildWorkPlanOrgSequenceSeats(
       push(seat);
     }
   }
+  push(input.leadReportsToTeamLead);
   push(input.reportsTo);
   for (const person of input.afterReportsTo ?? []) push(person);
   push(input.terminal);
@@ -103,6 +107,8 @@ export function isAuditTeamName(name: string | null | undefined): boolean {
   return /^audit\s*team$/i.test((name ?? "").trim());
 }
 
-export function isHumanResourceTeamName(name: string | null | undefined): boolean {
+export function isHumanResourceTeamName(
+  name: string | null | undefined,
+): boolean {
   return isHrSectionName(name);
 }

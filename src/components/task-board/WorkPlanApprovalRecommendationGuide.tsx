@@ -2,14 +2,27 @@
 
 import { Lightbulb, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  CompanyUserSearchField,
+  type CompanyUserOption,
+} from "@/components/tickets/CompanyUserSearchField";
 import { cn } from "@/lib/cn";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
-import type { TravelOrderOrgChartPathSeat } from "@/modules/work-plans/travel-order";
+import type {
+  TravelOrderApprovalLevelDraft,
+  TravelOrderOrgChartPathSeat,
+} from "@/modules/work-plans/travel-order";
 import type { TravelOrderRecommendedConfirmer } from "@/modules/work-plans/travel-order-org-chart-path";
 
 type Props = {
   seats: TravelOrderOrgChartPathSeat[];
+  approvalLevels: Pick<TravelOrderApprovalLevelDraft, "level" | "agentId">[];
+  users: CompanyUserOption[];
+  confirmationAgentId: string;
+  onApprovalChange: (level: number, agentId: string) => void;
+  onConfirmationChange: (agentId: string) => void;
   requestorOrgLayer?: number | null;
+  requestingPartyName?: string | null;
   confirmation?: TravelOrderRecommendedConfirmer | null;
   loading?: boolean;
   error?: string | null;
@@ -18,25 +31,32 @@ type Props = {
   onApply: () => void;
 };
 
-/** Work Plan Approvals: recommend org-chart chain from requestor up to Layer 2, then confirmer. */
+/** Work Plan approval cards combine org-chart recommendations with editable saved seats. */
 export function WorkPlanApprovalRecommendationGuide({
   seats,
+  approvalLevels,
+  users,
+  confirmationAgentId,
+  onApprovalChange,
+  onConfirmationChange,
   loading = false,
   error = null,
   disabled = false,
   usedFallback = false,
   confirmation = null,
+  requestingPartyName = null,
   onApply,
 }: Props) {
-  const filled = seats.filter((s) => s.agentId?.trim());
-  const confirmationFilled = Boolean(confirmation?.agentId?.trim());
-  const canApply = (filled.length > 0 || confirmationFilled) && !loading;
-  const confirmationName =
-    confirmation?.agentName?.trim() || (confirmation?.agentId ? "Assigned personnel" : null);
+  const hasRecommendations = seats.some((seat) => seat.agentId?.trim());
+  const canApply =
+    (hasRecommendations || confirmation?.agentId?.trim()) && !loading;
+  const recommendationByLevel = new Map(
+    seats.map((seat) => [seat.sequenceLevel, seat]),
+  );
 
   const helpText = usedFallback
-    ? "Suggested approvers, taken from the org chart as a starting point. Only the people saved on this work plan can approve. Fill any missing seat below."
-    : "Suggested approvers, taken from the org chart as a starting point. Only the people saved on this work plan can approve. You can change any seat.";
+    ? "Suggested approvers from the org chart. Choose or change each saved seat in its card."
+    : "Review the suggested approval path and edit any approver or confirmer directly in its card.";
 
   return (
     <div className="rounded-xl border border-orange-200/80 bg-orange-50/40 p-3 dark:border-orange-500/25 dark:bg-orange-950/15 sm:p-4">
@@ -49,7 +69,9 @@ export function WorkPlanApprovalRecommendationGuide({
             />
             Approval recommendations
           </p>
-          <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{helpText}</p>
+          <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+            {helpText}
+          </p>
         </div>
         <Button
           type="button"
@@ -68,124 +90,97 @@ export function WorkPlanApprovalRecommendationGuide({
         </Button>
       </div>
 
+      {requestingPartyName ? (
+        <p className="mt-3 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+          Path based on Requesting Party: {requestingPartyName}
+        </p>
+      ) : null}
       {loading ? (
         <p className="mt-3 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
           <Loader2 className="size-3.5 animate-spin" aria-hidden />
-          Loading suggested approvers…
+          Loading suggested approvers...
         </p>
       ) : error ? (
-        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{error}</p>
-      ) : seats.length > 0 || confirmation != null ? (
-        <div className="mt-3 space-y-3">
-          {seats.length > 0 ? (
-            <div className="-mx-1 overflow-x-auto px-1 pb-1">
-              <div className="flex w-max min-w-full items-stretch gap-3">
-                {seats.map((seat, index) => {
-                  const name =
-                    seat.agentName?.trim() || (seat.agentId ? "Assigned personnel" : null);
-                  const department = collapseDuplicateDesignation(seat.hint);
-                  return (
-                    <div
-                      key={`wp-rec-${seat.sequenceLevel}-${seat.orgChartLayer}`}
-                      className="flex w-[13.5rem] shrink-0 flex-col sm:w-[14.5rem]"
-                    >
-                      {index > 0 ? (
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                          then →
-                        </p>
-                      ) : (
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-transparent select-none">
-                          start
-                        </p>
-                      )}
-                      <div
-                        className={cn(
-                          "isolate flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border px-3 py-2",
-                          seat.agentId
-                            ? "border-emerald-200/80 bg-white dark:border-emerald-500/25 dark:bg-zinc-950/50"
-                            : "border-zinc-200/80 bg-white/70 dark:border-zinc-700 dark:bg-zinc-950/30",
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
-                            Required
-                          </span>
-                        </div>
-                        <p
-                          className={cn(
-                            "mt-0.5 break-words text-sm font-medium",
-                            name
-                              ? "text-emerald-800 dark:text-emerald-300"
-                              : "text-zinc-400 dark:text-zinc-600",
-                          )}
-                        >
-                          {name ?? "No recommendation yet"}
-                        </p>
-                        {department ? (
-                          <p className="mt-0.5 break-words text-[11px] font-medium uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
-                            {department}
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-          <div className="flex w-full max-w-md flex-col">
-            {seats.length > 0 ? (
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                then →
-              </p>
-            ) : (
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-transparent select-none">
-                start
-              </p>
-            )}
-            <div
-              className={cn(
-                "isolate flex min-h-0 flex-col overflow-hidden rounded-lg border px-3 py-2",
-                confirmationFilled
-                  ? "border-emerald-200/80 bg-white dark:border-emerald-500/25 dark:bg-zinc-950/50"
-                  : "border-zinc-200/80 bg-white/70 dark:border-zinc-700 dark:bg-zinc-950/30",
-              )}
-            >
-              <div className="flex flex-wrap items-center gap-1.5">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-500">
-                  To be Confirmed by
-                </p>
-                <span className="rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
-                  Required
-                </span>
-              </div>
-              <p
+        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+          {error}
+        </p>
+      ) : null}
+
+      <div
+        aria-label="Approval sequence"
+        className="mt-3 overflow-x-auto overflow-y-hidden pb-2"
+      >
+        <div className="flex w-max min-w-full items-stretch gap-3">
+          {approvalLevels.map((level) => {
+            const seat = recommendationByLevel.get(level.level);
+            const recommendedId = seat?.agentId?.trim() ?? "";
+            const recommendedName = seat?.agentName?.trim() ?? "";
+            const excludedIds = approvalLevels
+              .filter(
+                (other) => other.level !== level.level && other.agentId.trim(),
+              )
+              .map((other) => other.agentId.trim());
+            const designation = collapseDuplicateDesignation(seat?.hint);
+
+            return (
+              <div
+                key={`wp-approval-card-${level.level}`}
                 className={cn(
-                  "mt-0.5 break-words text-sm font-medium",
-                  confirmationName
-                    ? "text-emerald-800 dark:text-emerald-300"
-                    : "text-zinc-400 dark:text-zinc-600",
+                  "w-72 shrink-0 rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
+                  level.agentId
+                    ? "border-emerald-200/80 dark:border-emerald-500/25"
+                    : "border-zinc-200 dark:border-zinc-700",
                 )}
               >
-                {confirmationName ?? "No recommendation yet"}
-              </p>
-              {confirmation?.hint ? (
-                <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {confirmation.hint}
-                </p>
-              ) : !confirmationName ? (
-                <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Team head — assign manually below if none is set.
-                </p>
-              ) : null}
-            </div>
-          </div>
+                <CompanyUserSearchField
+                  label={`Approved by (level ${level.level})`}
+                  users={users}
+                  value={level.agentId}
+                  disabled={disabled}
+                  required
+                  excludedIds={excludedIds}
+                  selectedFooter="subtitle"
+                  portalDropdown
+                  onChange={(agentId) => onApprovalChange(level.level, agentId)}
+                />
+                {recommendedName && recommendedId !== level.agentId ? (
+                  <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Suggested: {recommendedName}
+                    {designation ? ` · ${designation}` : ""}
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-          No suggestions yet. Pick each approver below.
-        </p>
-      )}
+      </div>
+
+      <div
+        className={cn(
+          "mt-3 w-full max-w-xl rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
+          confirmationAgentId
+            ? "border-emerald-200/80 dark:border-emerald-500/25"
+            : "border-zinc-200 dark:border-zinc-700",
+        )}
+      >
+        <CompanyUserSearchField
+          label="To be Confirmed by"
+          users={users}
+          value={confirmationAgentId}
+          disabled={disabled}
+          required
+          selectedFooter="subtitle"
+          portalDropdown
+          onChange={onConfirmationChange}
+        />
+        {confirmation?.agentName &&
+        confirmation.agentId !== confirmationAgentId ? (
+          <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            Suggested: {confirmation.agentName}
+            {confirmation.hint ? ` · ${confirmation.hint}` : ""}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

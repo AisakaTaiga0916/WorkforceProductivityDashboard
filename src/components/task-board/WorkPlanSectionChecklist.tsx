@@ -21,7 +21,7 @@ export function WorkPlanSectionChecklist({
   return (
     <nav
       aria-label="Travel Order steps"
-      className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5"
+      className="flex flex-wrap gap-1.5 border-t border-zinc-200 pt-2 dark:border-zinc-800"
     >
       {WORK_PLAN_WIZARD_STEPS.map((item, index) => {
         const done = completeById[item.id] === true;
@@ -32,7 +32,7 @@ export function WorkPlanSectionChecklist({
             type="button"
             onClick={() => onSelect(item.id)}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition",
+              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold transition",
               active
                 ? "bg-orange-600 text-white"
                 : done
