@@ -38,18 +38,32 @@ type WorkPlanOrderCardProps = {
   /** `full` = document + approvals; page-nav can show one pane at a time. */
   view?: "full" | "details" | "approvals";
   busyKey: string | null;
-  onApprove: (order: TravelOrderDto) => void;
+  onApprove: (order: TravelOrderDto, remarks?: string) => void;
   onConfirm: (order: TravelOrderDto) => void;
-  onDecline: (order: TravelOrderDto, reason: string, asConfirmer?: boolean) => void;
+  onDecline: (
+    order: TravelOrderDto,
+    reason: string,
+    asConfirmer?: boolean,
+  ) => void;
   onCancel: (order: TravelOrderDto) => void;
 };
 
-function Field({ label, value }: { label: string; value: string | null | undefined }) {
+function Field({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null | undefined;
+}) {
   const text = (value ?? "").trim() || "—";
   return (
     <div>
-      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">{label}</p>
-      <p className="mt-0.5 whitespace-pre-wrap text-sm text-zinc-900 dark:text-zinc-100">{text}</p>
+      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+        {label}
+      </p>
+      <p className="mt-0.5 whitespace-pre-wrap text-sm text-zinc-900 dark:text-zinc-100">
+        {text}
+      </p>
     </div>
   );
 }
@@ -90,25 +104,32 @@ export function WorkPlanOrderCard({
   const levels = order.approvalLevels ?? [];
   const hierarchical = hasHierarchicalApprovals(levels);
   const actionable = hierarchical
-    ? getOperatorActionableApprovalLevel(levels, operatorAgentId, { canAssignWork })
+    ? getOperatorActionableApprovalLevel(levels, operatorAgentId, {
+        canAssignWork,
+      })
     : null;
   const approvedCount = levels.filter((l) => Boolean(l.approvedAt)).length;
   const personnelCount = meta.personnel.filter((p) => p.name.trim()).length;
   const canApprove =
     !gatePassOnly &&
-    canApproveTravelOrderNow(operatorAgentId, { ...order, approvalLevels: levels }, { canAssignWork });
+    canApproveTravelOrderNow(
+      operatorAgentId,
+      { ...order, approvalLevels: levels },
+      { canAssignWork },
+    );
   const canConfirm =
-    !gatePassOnly && canConfirmTravelOrderNow(operatorAgentId, order, { canAssignWork });
+    !gatePassOnly &&
+    canConfirmTravelOrderNow(operatorAgentId, order, { canAssignWork });
   const isConfirmer =
     !gatePassOnly && isTravelOrderDesignatedConfirmer(operatorAgentId, order);
   const confirmBlockReason = travelOrderConfirmBlockReason(order);
   const confirmReady = confirmBlockReason === null;
-  const canCancel = !gatePassOnly && canCancelTravelOrderNow(operatorAgentId, order);
+  const canCancel =
+    !gatePassOnly && canCancelTravelOrderNow(operatorAgentId, order);
   const rejected = order.status === TRAVEL_ORDER_STATUS.REJECTED;
   const cancelled = order.status === TRAVEL_ORDER_STATUS.CANCELLED;
   const confirmed = order.status === TRAVEL_ORDER_STATUS.CONFIRMED;
-  const approved =
-    order.status === TRAVEL_ORDER_STATUS.APPROVED || confirmed;
+  const approved = order.status === TRAVEL_ORDER_STATUS.APPROVED || confirmed;
   const busy =
     busyKey === `approve-${order.id}` ||
     busyKey === `reject-${order.id}` ||
@@ -130,13 +151,17 @@ export function WorkPlanOrderCard({
             {order.kpiTitle ? ` · ${order.kpiTitle}` : ""}
           </p>
           <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span>{displayWorkPlanImplementationPeriod(meta) || "Period —"}</span>
+            <span>
+              {displayWorkPlanImplementationPeriod(meta) || "Period —"}
+            </span>
             <span>{personnelCount} personnel</span>
             <span>Budget ₱{meta.totalEstimatedBudget || "0.00"}</span>
             <span>
               Approvals {approvedCount} of {Math.max(levels.length, 1)}
             </span>
-            {meta.gatePassIncluded || meta.includesTravel ? <span>Gate pass</span> : null}
+            {meta.gatePassIncluded || meta.includesTravel ? (
+              <span>Gate pass</span>
+            ) : null}
           </p>
         </div>
         <WorkPlanPrintButton order={order} />
@@ -148,374 +173,463 @@ export function WorkPlanOrderCard({
           {order.rejectedByAgent?.name || order.rejectedByAgentId
             ? ` — ${order.rejectedByAgent?.name || order.rejectedByAgentId}`
             : ""}
-          {order.rejectedAtLevel != null ? ` at Level ${order.rejectedAtLevel}` : ""}
-          {order.rejectedAt ? ` on ${new Date(order.rejectedAt).toLocaleString()}` : ""}
+          {order.rejectedAtLevel != null
+            ? ` at Level ${order.rejectedAtLevel}`
+            : ""}
+          {order.rejectedAt
+            ? ` on ${new Date(order.rejectedAt).toLocaleString()}`
+            : ""}
         </p>
       ) : null}
 
       {showDetails ? (
         <>
-      <Section title="I. General Information">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Department / Business Unit" value={meta.departmentBusinessUnit} />
-          <Field label="Requesting Party" value={meta.requestingParty} />
-          <Field
-            label="Person-in-Charge"
-            value={meta.personInChargeName || meta.personInChargeAgentId}
-          />
-          <Field label="Date Prepared" value={meta.datePrepared} />
-          {meta.budgetRequiredBy?.trim() ? (
-            <Field label="Budget Required By" value={meta.budgetRequiredBy} />
-          ) : null}
-        </div>
-      </Section>
-
-      <Section title="II. Travel Order Details">
-        <Field label="Activity" value={meta.activityProposedWorkPlan} />
-        {meta.activityDetail?.trim() ? (
-          <Field label="Detail" value={meta.activityDetail} />
-        ) : null}
-        <Field label="Purpose / Objective" value={meta.purposeObjective} />
-        <Field
-          label="Implementation"
-          value={displayWorkPlanImplementationPeriod(meta)}
-        />
-        {(order.locations?.length ?? 0) === 0 ? (
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
-              Locations
-            </p>
-            <ul className="mt-1 space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
-              {(meta.venues?.length ? meta.venues : [])
-                .filter((v) => v.label.trim())
-                .map((v, i) => {
-                  const when = [v.startAt, v.endAt]
-                    .map((d) => d.trim())
-                    .filter(Boolean)
-                    .join(" – ");
-                  return (
-                    <li key={`loc-${i}`}>
-                      {v.label.trim()}
-                      {when ? ` · ${when}` : ""}
-                    </li>
-                  );
-                })}
-              {(meta.venues ?? []).filter((v) => v.label.trim()).length === 0 ? (
-                <li>{workPlanVenueLabels(meta).join(", ") || meta.venueLocation || "—"}</li>
+          <Section title="I. General Information">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label="Department / Business Unit"
+                value={meta.departmentBusinessUnit}
+              />
+              <Field label="Requesting Party" value={meta.requestingParty} />
+              <Field
+                label="Person-in-Charge"
+                value={meta.personInChargeName || meta.personInChargeAgentId}
+              />
+              <Field label="Date Prepared" value={meta.datePrepared} />
+              {meta.budgetRequiredBy?.trim() ? (
+                <Field
+                  label="Budget Required By"
+                  value={meta.budgetRequiredBy}
+                />
               ) : null}
-            </ul>
-          </div>
-        ) : null}
-        {meta.expectedOutcome?.trim() ? (
-          <Field label="Expected Outcome / Deliverable" value={meta.expectedOutcome} />
-        ) : null}
-      </Section>
+            </div>
+          </Section>
 
-      <Section title="III. Personnel Involved">
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs">
-            <thead>
-              <tr className="text-zinc-500">
-                <th className="py-1 pr-2">No.</th>
-                <th className="py-1 pr-2">Name</th>
-                <th className="py-1 pr-2">Position / Department</th>
-                <th className="py-1 pr-2">Responsibility / Role</th>
-                {meta.driverPresent ? <th className="py-1">Driver</th> : null}
-                {meta.driverPresent ? <th className="py-1">Vehicle</th> : null}
-                {meta.driverPresent ? <th className="py-1">Plate #</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {meta.personnel.map((row, i) => (
-                <tr key={`p-${i}`} className="border-t border-zinc-200 dark:border-zinc-700">
-                  <td className="py-1.5 pr-2">{i + 1}</td>
-                  <td className="py-1.5 pr-2">{row.name || "—"}</td>
-                  <td className="py-1.5 pr-2">{row.positionDepartment || "—"}</td>
-                  <td className="py-1.5 pr-2">{row.responsibilityRole || "—"}</td>
-                  {meta.driverPresent ? (
-                    <td className="py-1.5">{row.isDriver ? "Yes" : "—"}</td>
-                  ) : null}
-                  {meta.driverPresent ? (
-                    <td className="py-1.5">
-                      {row.isDriver
-                        ? travelOrderVehicleLabel(row.vehicle || meta.travel?.vehicle)
-                        : "—"}
-                    </td>
-                  ) : null}
-                  {meta.driverPresent ? (
-                    <td className="py-1.5">
-                      {row.isDriver
-                        ? (row.plateNumber || meta.travel?.plateNumber || "").trim() || "—"
-                        : "—"}
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-xs text-zinc-500">
-          Total Personnel: {meta.totalPersonnel}
-          {meta.driverPresent
-            ? ` · Driver${meta.personnel.filter((p) => p.isDriver).length === 1 ? "" : "s"}: ${
-                meta.personnel
-                  .filter((p) => p.isDriver)
-                  .map((p) => p.name.trim())
-                  .filter(Boolean)
-                  .join(", ") || "—"
-              }`
-            : ""}
-        </p>
-      </Section>
-
-      <Section title="IV. Budget">
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs">
-            <thead>
-              <tr className="text-zinc-500">
-                <th className="py-1 pr-2">Particulars / Expense</th>
-                <th className="py-1 pr-2">Basis / Quantity</th>
-                <th className="py-1">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {meta.budgetLines.map((line, i) => (
-                <tr key={`b-${i}`} className="border-t border-zinc-200 dark:border-zinc-700">
-                  <td className="py-1.5 pr-2">{line.particulars || "—"}</td>
-                  <td className="py-1.5 pr-2">{line.basisQuantity || "—"}</td>
-                  <td className="py-1.5">₱{line.amount || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-sm font-semibold">
-          TOTAL ESTIMATED BUDGET: ₱
-          {meta.totalEstimatedBudget || formatWorkPlanAmount(0) || "0.00"}
-        </p>
-      </Section>
-
-      <Section title="V. Justification">
-        <Field label="Justification" value={meta.justification} />
-      </Section>
-
-      <Section title="VI. Expected Results / Key Deliverables">
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs">
-            <thead>
-              <tr className="text-zinc-500">
-                <th className="py-1 pr-2">No.</th>
-                <th className="py-1 pr-2">Expected Result / Deliverable</th>
-                <th className="py-1">Target Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {meta.expectedResults.map((row, i) => (
-                <tr key={`r-${i}`} className="border-t border-zinc-200 dark:border-zinc-700">
-                  <td className="py-1.5 pr-2">{i + 1}</td>
-                  <td className="py-1.5 pr-2">{row.deliverable || "—"}</td>
-                  <td className="py-1.5">{row.targetDate || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      {meta.gatePassIncluded || meta.includesTravel ? (
-        <Section title="Travel details">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <Section title="II. Travel Order Details">
+            <Field label="Activity" value={meta.activityProposedWorkPlan} />
+            {meta.activityDetail?.trim() ? (
+              <Field label="Detail" value={meta.activityDetail} />
+            ) : null}
+            <Field label="Purpose / Objective" value={meta.purposeObjective} />
             <Field
-              label="Locations"
-              value={(meta.travel?.locations ?? [])
-                .map((l) => l.label)
-                .filter(Boolean)
-                .join("; ") || order.locations?.map((l) => l.label).join("; ")}
+              label="Implementation"
+              value={displayWorkPlanImplementationPeriod(meta)}
             />
-            <Field
-              label="Vehicle"
-              value={order.vehicle || meta.travel?.vehicle || "—"}
-            />
-            <Field
-              label="Plate #"
-              value={
-                meta.travel?.plateNumber?.trim() ||
-                meta.personnel.find((p) => p.isDriver)?.plateNumber?.trim() ||
-                "—"
-              }
-            />
-            {meta.travel?.driverPresent || order.driverPresent ? (
+            {(order.locations?.length ?? 0) === 0 ? (
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+                  Locations
+                </p>
+                <ul className="mt-1 space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
+                  {(meta.venues?.length ? meta.venues : [])
+                    .filter((v) => v.label.trim())
+                    .map((v, i) => {
+                      const when = [v.startAt, v.endAt]
+                        .map((d) => d.trim())
+                        .filter(Boolean)
+                        .join(" – ");
+                      return (
+                        <li key={`loc-${i}`}>
+                          {v.label.trim()}
+                          {when ? ` · ${when}` : ""}
+                        </li>
+                      );
+                    })}
+                  {(meta.venues ?? []).filter((v) => v.label.trim()).length ===
+                  0 ? (
+                    <li>
+                      {workPlanVenueLabels(meta).join(", ") ||
+                        meta.venueLocation ||
+                        "—"}
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            ) : null}
+            {meta.expectedOutcome?.trim() ? (
               <Field
-                label="Driver"
-                value={
-                  order.driverAgent?.name ||
-                  meta.travel?.driverAgentId ||
-                  "—"
-                }
+                label="Expected Outcome / Deliverable"
+                value={meta.expectedOutcome}
               />
             ) : null}
-            {meta.travel?.estDepartureAt || order.estDepartureAt ? (
-              <Field
-                label="Est. departure"
-                value={
-                  meta.travel?.estDepartureAt ||
-                  (order.estDepartureAt
-                    ? new Date(order.estDepartureAt).toLocaleString()
-                    : null)
-                }
-              />
-            ) : null}
-            {meta.travel?.estArrivalAt || order.estArrivalAt ? (
-              <Field
-                label="Est. arrival"
-                value={
-                  meta.travel?.estArrivalAt ||
-                  (order.estArrivalAt
-                    ? new Date(order.estArrivalAt).toLocaleString()
-                    : null)
-                }
-              />
-            ) : null}
-          </div>
-        </Section>
-      ) : null}
+          </Section>
+
+          <Section title="III. Personnel Involved">
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-xs">
+                <thead>
+                  <tr className="text-zinc-500">
+                    <th className="py-1 pr-2">No.</th>
+                    <th className="py-1 pr-2">Name</th>
+                    <th className="py-1 pr-2">Position / Department</th>
+                    <th className="py-1 pr-2">Responsibility / Role</th>
+                    {meta.driverPresent ? (
+                      <th className="py-1">Driver</th>
+                    ) : null}
+                    {meta.driverPresent ? (
+                      <th className="py-1">Vehicle</th>
+                    ) : null}
+                    {meta.driverPresent ? (
+                      <th className="py-1">Plate #</th>
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {meta.personnel.map((row, i) => (
+                    <tr
+                      key={`p-${i}`}
+                      className="border-t border-zinc-200 dark:border-zinc-700"
+                    >
+                      <td className="py-1.5 pr-2">{i + 1}</td>
+                      <td className="py-1.5 pr-2">{row.name || "—"}</td>
+                      <td className="py-1.5 pr-2">
+                        {row.positionDepartment || "—"}
+                      </td>
+                      <td className="py-1.5 pr-2">
+                        {row.responsibilityRole || "—"}
+                      </td>
+                      {meta.driverPresent ? (
+                        <td className="py-1.5">{row.isDriver ? "Yes" : "—"}</td>
+                      ) : null}
+                      {meta.driverPresent ? (
+                        <td className="py-1.5">
+                          {row.isDriver
+                            ? travelOrderVehicleLabel(
+                                row.vehicle || meta.travel?.vehicle,
+                              )
+                            : "—"}
+                        </td>
+                      ) : null}
+                      {meta.driverPresent ? (
+                        <td className="py-1.5">
+                          {row.isDriver
+                            ? (
+                                row.plateNumber ||
+                                meta.travel?.plateNumber ||
+                                ""
+                              ).trim() || "—"
+                            : "—"}
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-zinc-500">
+              Total Personnel: {meta.totalPersonnel}
+              {meta.driverPresent
+                ? ` · Driver${meta.personnel.filter((p) => p.isDriver).length === 1 ? "" : "s"}: ${
+                    meta.personnel
+                      .filter((p) => p.isDriver)
+                      .map((p) => p.name.trim())
+                      .filter(Boolean)
+                      .join(", ") || "—"
+                  }`
+                : ""}
+            </p>
+          </Section>
+
+          <Section title="IV. Budget">
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-xs">
+                <thead>
+                  <tr className="text-zinc-500">
+                    <th className="py-1 pr-2">Particulars / Expense</th>
+                    <th className="py-1 pr-2">Basis / Quantity</th>
+                    <th className="py-1">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {meta.budgetLines.map((line, i) => (
+                    <tr
+                      key={`b-${i}`}
+                      className="border-t border-zinc-200 dark:border-zinc-700"
+                    >
+                      <td className="py-1.5 pr-2">{line.particulars || "—"}</td>
+                      <td className="py-1.5 pr-2">
+                        {line.basisQuantity || "—"}
+                      </td>
+                      <td className="py-1.5">₱{line.amount || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-sm font-semibold">
+              TOTAL ESTIMATED BUDGET: ₱
+              {meta.totalEstimatedBudget || formatWorkPlanAmount(0) || "0.00"}
+            </p>
+          </Section>
+
+          <Section title="V. Justification">
+            <Field label="Justification" value={meta.justification} />
+          </Section>
+
+          <Section title="VI. Expected Results / Key Deliverables">
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-xs">
+                <thead>
+                  <tr className="text-zinc-500">
+                    <th className="py-1 pr-2">No.</th>
+                    <th className="py-1 pr-2">Expected Result / Deliverable</th>
+                    <th className="py-1">Target Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {meta.expectedResults.map((row, i) => (
+                    <tr
+                      key={`r-${i}`}
+                      className="border-t border-zinc-200 dark:border-zinc-700"
+                    >
+                      <td className="py-1.5 pr-2">{i + 1}</td>
+                      <td className="py-1.5 pr-2">{row.deliverable || "—"}</td>
+                      <td className="py-1.5">{row.targetDate || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          {meta.gatePassIncluded || meta.includesTravel ? (
+            <Section title="Travel details">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field
+                  label="Locations"
+                  value={
+                    (meta.travel?.locations ?? [])
+                      .map((l) => l.label)
+                      .filter(Boolean)
+                      .join("; ") ||
+                    order.locations?.map((l) => l.label).join("; ")
+                  }
+                />
+                <Field
+                  label="Vehicle"
+                  value={order.vehicle || meta.travel?.vehicle || "—"}
+                />
+                <Field
+                  label="Plate #"
+                  value={
+                    meta.travel?.plateNumber?.trim() ||
+                    meta.personnel
+                      .find((p) => p.isDriver)
+                      ?.plateNumber?.trim() ||
+                    "—"
+                  }
+                />
+                {meta.travel?.driverPresent || order.driverPresent ? (
+                  <Field
+                    label="Driver"
+                    value={
+                      order.driverAgent?.name ||
+                      meta.travel?.driverAgentId ||
+                      "—"
+                    }
+                  />
+                ) : null}
+                {meta.travel?.estDepartureAt || order.estDepartureAt ? (
+                  <Field
+                    label="Est. departure"
+                    value={
+                      meta.travel?.estDepartureAt ||
+                      (order.estDepartureAt
+                        ? new Date(order.estDepartureAt).toLocaleString()
+                        : null)
+                    }
+                  />
+                ) : null}
+                {meta.travel?.estArrivalAt || order.estArrivalAt ? (
+                  <Field
+                    label="Est. arrival"
+                    value={
+                      meta.travel?.estArrivalAt ||
+                      (order.estArrivalAt
+                        ? new Date(order.estArrivalAt).toLocaleString()
+                        : null)
+                    }
+                  />
+                ) : null}
+              </div>
+            </Section>
+          ) : null}
         </>
       ) : null}
 
       {showApprovals ? (
         <>
-      <Section title="VII. Management Approval">
-        <div
-          className={cn(
-            travelOrderApprovalGridClass(Math.max(levels.length, 1)),
-            "rounded-lg border border-zinc-200 bg-zinc-50/60 p-2.5 dark:border-zinc-700 dark:bg-zinc-900/30",
-          )}
-        >
-          {levels.map((lvl, index) => {
-            const done = Boolean(lvl.approvedAt);
-            const isCurrent = actionable?.level === lvl.level;
-            const isRejectedSeat = rejected && order.rejectedAtLevel === lvl.level;
-            return (
-              <div
-                key={`lvl-${lvl.level}`}
-                className="min-w-0 self-stretch rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950/50"
-              >
-                {index > 0 ? (
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 sm:hidden">
-                    then →
-                  </p>
-                ) : null}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    {lvl.agent?.name || lvl.agentId || "Unassigned"}
-                  </span>
-                  <span
-                    className={
-                      done
-                        ? "text-xs font-semibold text-emerald-700 dark:text-emerald-300"
-                        : isRejectedSeat
-                          ? "text-xs font-semibold text-rose-700 dark:text-rose-300"
-                          : isCurrent
-                            ? "text-xs font-semibold text-orange-700 dark:text-orange-300"
-                            : "text-xs text-zinc-500"
-                    }
+          <Section title="VII. Management Approval">
+            <div
+              className={cn(
+                travelOrderApprovalGridClass(Math.max(levels.length, 1)),
+                "rounded-lg border border-zinc-200 bg-zinc-50/60 p-2.5 dark:border-zinc-700 dark:bg-zinc-900/30",
+              )}
+            >
+              {levels.map((lvl, index) => {
+                const done = Boolean(lvl.approvedAt);
+                const isCurrent = actionable?.level === lvl.level;
+                const isRejectedSeat =
+                  rejected && order.rejectedAtLevel === lvl.level;
+                return (
+                  <div
+                    key={`lvl-${lvl.level}`}
+                    className="min-w-0 self-stretch rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950/50"
                   >
-                    {done ? "Approved" : isRejectedSeat ? "Declined" : isCurrent ? "Awaiting action" : "Pending"}
-                  </span>
-                </div>
-                {lvl.approvedAt ? (
-                  <p className="mt-0.5 text-xs text-zinc-500">
-                    {new Date(lvl.approvedAt).toLocaleString()}
-                  </p>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-        {approved && isApprovalHierarchySatisfied(levels) && !order.confirmationByAgentId ? (
-          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-            Fully approved.
-          </p>
-        ) : null}
-        {!gatePassOnly && !rejected && !cancelled && !confirmed && canApprove ? (
-          <ApprovalStepper
-            className="mt-1"
-            steps={travelOrderApprovalUiSteps({
-              levels,
-              actionableLevel: actionable?.level ?? null,
-            })}
-            canAct
-            busy={busy}
-            compact
-            approveLabel="Approve"
-            rejectLabel="Reject"
-            requireRemarksOnReject
-            onApprove={() => onApprove(order)}
-            onReject={(remarks) => onDecline(order, (remarks ?? "").trim(), false)}
-          />
-        ) : null}
-      </Section>
+                    {index > 0 ? (
+                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 sm:hidden">
+                        then →
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        {lvl.agent?.name || lvl.agentId || "Unassigned"}
+                      </span>
+                      <span
+                        className={
+                          done
+                            ? "text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                            : isRejectedSeat
+                              ? "text-xs font-semibold text-rose-700 dark:text-rose-300"
+                              : isCurrent
+                                ? "text-xs font-semibold text-orange-700 dark:text-orange-300"
+                                : "text-xs text-zinc-500"
+                        }
+                      >
+                        {done
+                          ? "Approved"
+                          : isRejectedSeat
+                            ? "Declined"
+                            : isCurrent
+                              ? "Awaiting action"
+                              : "Pending"}
+                      </span>
+                    </div>
+                    {lvl.approvedAt ? (
+                      <p className="mt-0.5 text-xs text-zinc-500">
+                        {new Date(lvl.approvedAt).toLocaleString()}
+                      </p>
+                    ) : null}
+                    {lvl.remarks?.trim() ? (
+                      <p className="mt-2 whitespace-pre-wrap rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+                        <span className="font-semibold">Remarks: </span>
+                        {lvl.remarks.trim()}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            {approved &&
+            isApprovalHierarchySatisfied(levels) &&
+            !order.confirmationByAgentId ? (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                Fully approved.
+              </p>
+            ) : null}
+            {!gatePassOnly &&
+            !rejected &&
+            !cancelled &&
+            !confirmed &&
+            canApprove ? (
+              <ApprovalStepper
+                className="mt-1"
+                steps={travelOrderApprovalUiSteps({
+                  levels,
+                  actionableLevel: actionable?.level ?? null,
+                })}
+                canAct
+                busy={busy}
+                compact
+                approveLabel="Approve"
+                rejectLabel="Reject"
+                requireRemarksOnReject
+                onApprove={(remarks) => onApprove(order, remarks)}
+                onReject={(remarks) =>
+                  onDecline(order, (remarks ?? "").trim(), false)
+                }
+              />
+            ) : null}
+          </Section>
 
-      <Section title="To be Confirmed by">
-        <div className="space-y-2 rounded-lg border border-orange-400/30 bg-orange-500/[0.05] px-2.5 py-2 dark:border-orange-500/25">
-          <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {order.confirmationByAgent?.name || order.confirmationByAgentId || "Unassigned"}
-          </p>
-          {confirmed ? (
-            <p className="mt-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              Confirmed
-            </p>
-          ) : rejected ? (
-            <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300">
-              Declined — confirmation closed
-            </p>
-          ) : cancelled ? (
-            <p className="mt-0.5 text-xs text-zinc-500">Cancelled — confirmation closed</p>
-          ) : approved && order.confirmationByAgentId ? (
-            <p className="mt-0.5 text-xs text-orange-700 dark:text-orange-300">
-              {isConfirmer
-                ? confirmReady
-                  ? "Awaiting your confirmation"
-                  : confirmBlockReason ?? "Waiting for confirmation"
-                : "Waiting for confirmation"}
-            </p>
-          ) : (
-            <p className="mt-0.5 text-xs text-zinc-500">
-              After approvals, locations, and Gate Pass (when travel is included)
-            </p>
-          )}
-          {!gatePassOnly && !rejected && !cancelled && !confirmed && isConfirmer ? (
-            <ApprovalDecisionControls
-              compact
-              busy={busy}
-              approveLabel="Confirm"
-              rejectLabel="Reject"
-              approveDisabled={!canConfirm || !confirmReady}
-              remarksPlaceholder="Optional for confirm — required if you reject"
-              onApprove={() => onConfirm(order)}
-              onReject={(remarks) => onDecline(order, remarks, true)}
-            />
-          ) : null}
-          {!gatePassOnly && isConfirmer && !confirmReady && !rejected && !cancelled && !confirmed ? (
-            <p className="text-[11px] text-zinc-500">
-              {confirmBlockReason ??
-                "Complete the Gate Pass (IN/OUT) and every location visit before confirming."}
-            </p>
-          ) : null}
-        </div>
-      </Section>
+          <Section title="To be Confirmed by">
+            <div className="space-y-2 rounded-lg border border-orange-400/30 bg-orange-500/[0.05] px-2.5 py-2 dark:border-orange-500/25">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {order.confirmationByAgent?.name ||
+                  order.confirmationByAgentId ||
+                  "Unassigned"}
+              </p>
+              {confirmed ? (
+                <p className="mt-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  Confirmed
+                </p>
+              ) : rejected ? (
+                <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300">
+                  Declined — confirmation closed
+                </p>
+              ) : cancelled ? (
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Cancelled — confirmation closed
+                </p>
+              ) : approved && order.confirmationByAgentId ? (
+                <p className="mt-0.5 text-xs text-orange-700 dark:text-orange-300">
+                  {isConfirmer
+                    ? confirmReady
+                      ? "Awaiting your confirmation"
+                      : (confirmBlockReason ?? "Waiting for confirmation")
+                    : "Waiting for confirmation"}
+                </p>
+              ) : (
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  After approvals, locations, and Gate Pass (when travel is
+                  included)
+                </p>
+              )}
+              {!gatePassOnly &&
+              !rejected &&
+              !cancelled &&
+              !confirmed &&
+              isConfirmer ? (
+                <ApprovalDecisionControls
+                  compact
+                  busy={busy}
+                  approveLabel="Confirm"
+                  rejectLabel="Reject"
+                  approveDisabled={!canConfirm || !confirmReady}
+                  remarksPlaceholder="Optional for confirm — required if you reject"
+                  onApprove={() => onConfirm(order)}
+                  onReject={(remarks) => onDecline(order, remarks, true)}
+                />
+              ) : null}
+              {!gatePassOnly &&
+              isConfirmer &&
+              !confirmReady &&
+              !rejected &&
+              !cancelled &&
+              !confirmed ? (
+                <p className="text-[11px] text-zinc-500">
+                  {confirmBlockReason ??
+                    "Complete the Gate Pass (IN/OUT) and every location visit before confirming."}
+                </p>
+              ) : null}
+            </div>
+          </Section>
 
-      {!gatePassOnly && !rejected && !cancelled && !confirmed && canCancel ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => onCancel(order)}
-        >
-          Cancel travel order
-        </Button>
-      ) : null}
+          {!gatePassOnly &&
+          !rejected &&
+          !cancelled &&
+          !confirmed &&
+          canCancel ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onCancel(order)}
+            >
+              Cancel travel order
+            </Button>
+          ) : null}
         </>
       ) : null}
     </article>

@@ -23,7 +23,10 @@ import {
   gatePassDraftHasAnyData,
   type TravelOrderGatePassDraft,
 } from "@/modules/work-plans/travel-order";
-import { isWorkPlanOrder, workPlanUsesGatePass } from "@/modules/work-plans/work-plan";
+import {
+  isWorkPlanOrder,
+  workPlanUsesGatePass,
+} from "@/modules/work-plans/work-plan";
 import {
   approveTravelOrderSequential,
   findTravelOrderById,
@@ -59,22 +62,28 @@ export async function PATCH(
   const { id, travelOrderId } = await ctx.params;
   // Kiosk accounts stay Start/End-only; permission unlocks capture for non-kiosk roles.
   const isKioskGuard = isPersonnelGuardPortalRole(session.user.role);
-  const canCaptureGatePass = isKioskGuard || (await sessionCanCaptureGatePass(session));
+  const canCaptureGatePass =
+    isKioskGuard || (await sessionCanCaptureGatePass(session));
 
   const kpi = await prisma.kpiMaintenance.findUnique({
     where: { id },
     select: { id: true, assignedAgentId: true },
   });
-  if (!kpi) return NextResponse.json({ error: "Task not found." }, { status: 404 });
+  if (!kpi)
+    return NextResponse.json({ error: "Task not found." }, { status: 404 });
 
   const order = await findTravelOrderById(travelOrderId);
   if (!order || order.kpiMaintenanceId !== id) {
-    return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Travel order not found." },
+      { status: 404 },
+    );
   }
 
   const body = (await req.json().catch(() => ({}))) as {
     status?: string;
     action?: string;
+    remarks?: string;
     rejectionReason?: string;
     gatePass?: Partial<TravelOrderGatePassDraft> & {
       visitAction?: "start" | "end";
@@ -83,8 +92,10 @@ export async function PATCH(
       capturedAt?: string;
     };
   };
-  const action = typeof body.action === "string" ? body.action.trim().toLowerCase() : "";
-  const statusRaw = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
+  const action =
+    typeof body.action === "string" ? body.action.trim().toLowerCase() : "";
+  const statusRaw =
+    typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
   const operatorId = perms.operator?.id ?? null;
   const canAssignWork = Boolean(perms.canAssignWork);
   const workPlan = isWorkPlanOrder(order);
@@ -97,7 +108,8 @@ export async function PATCH(
   ) {
     return NextResponse.json(
       {
-        error: "Gate Pass is only available on Travel Orders that include travel.",
+        error:
+          "Gate Pass is only available on Travel Orders that include travel.",
       },
       { status: 400 },
     );
@@ -115,7 +127,10 @@ export async function PATCH(
     if (action === "gate-pass-visit" && (isKioskGuard || canCaptureGatePass)) {
       if (!travelOrderHasGatePass(order) && !workPlanGatePass) {
         return NextResponse.json(
-          { error: "Gate Pass Start/End is only available on orders with a Gate Pass." },
+          {
+            error:
+              "Gate Pass Start/End is only available on orders with a Gate Pass.",
+          },
           { status: 403 },
         );
       }
@@ -144,15 +159,21 @@ export async function PATCH(
       }
       const visitAction = body.gatePass?.visitAction;
       if (visitAction !== "start" && visitAction !== "end") {
-        return NextResponse.json({ error: "Provide visitAction start or end." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Provide visitAction start or end." },
+          { status: 400 },
+        );
       }
-      const capturedAt = parseOptionalDateTimeInput(body.gatePass?.capturedAt) ?? new Date();
+      const capturedAt =
+        parseOptionalDateTimeInput(body.gatePass?.capturedAt) ?? new Date();
       const lat =
-        typeof body.gatePass?.latitude === "number" && Number.isFinite(body.gatePass.latitude)
+        typeof body.gatePass?.latitude === "number" &&
+        Number.isFinite(body.gatePass.latitude)
           ? body.gatePass.latitude
           : null;
       const lng =
-        typeof body.gatePass?.longitude === "number" && Number.isFinite(body.gatePass.longitude)
+        typeof body.gatePass?.longitude === "number" &&
+        Number.isFinite(body.gatePass.longitude)
           ? body.gatePass.longitude
           : null;
       if (!isValidLatLng(lat, lng)) {
@@ -178,21 +199,34 @@ export async function PATCH(
           kpiMaintenanceId: id,
           included: true,
           visitAction,
-          actualDepartureStartedAt: visitAction === "start" ? capturedAt : undefined,
-          actualDepartureStartedLatitude: visitAction === "start" ? lat : undefined,
-          actualDepartureStartedLongitude: visitAction === "start" ? lng : undefined,
-          gatePassStartGuardOnDuty: visitAction === "start" ? startGuardOnDuty : undefined,
-          actualDepartureEndedAt: visitAction === "end" ? capturedAt : undefined,
+          actualDepartureStartedAt:
+            visitAction === "start" ? capturedAt : undefined,
+          actualDepartureStartedLatitude:
+            visitAction === "start" ? lat : undefined,
+          actualDepartureStartedLongitude:
+            visitAction === "start" ? lng : undefined,
+          gatePassStartGuardOnDuty:
+            visitAction === "start" ? startGuardOnDuty : undefined,
+          actualDepartureEndedAt:
+            visitAction === "end" ? capturedAt : undefined,
           actualDepartureEndedLatitude: visitAction === "end" ? lat : undefined,
-          actualDepartureEndedLongitude: visitAction === "end" ? lng : undefined,
-          gatePassEndGuardOnDuty: visitAction === "end" ? endGuardOnDuty : undefined,
+          actualDepartureEndedLongitude:
+            visitAction === "end" ? lng : undefined,
+          gatePassEndGuardOnDuty:
+            visitAction === "end" ? endGuardOnDuty : undefined,
         });
         if (!updated) {
-          return NextResponse.json({ error: "Travel order could not be updated." }, { status: 500 });
+          return NextResponse.json(
+            { error: "Travel order could not be updated." },
+            { status: 500 },
+          );
         }
-        return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
+        return NextResponse.json({
+          travelOrder: serializeTravelOrder(updated),
+        });
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Could not update Gate Pass.";
+        const message =
+          err instanceof Error ? err.message : "Could not update Gate Pass.";
         return NextResponse.json({ error: message }, { status: 409 });
       }
     }
@@ -201,10 +235,14 @@ export async function PATCH(
     const draft: TravelOrderGatePassDraft = {
       ...emptyGatePassDraft(),
       included: raw.included !== false,
-      estDepartureAt: typeof raw.estDepartureAt === "string" ? raw.estDepartureAt : "",
-      estArrivalAt: typeof raw.estArrivalAt === "string" ? raw.estArrivalAt : "",
+      estDepartureAt:
+        typeof raw.estDepartureAt === "string" ? raw.estDepartureAt : "",
+      estArrivalAt:
+        typeof raw.estArrivalAt === "string" ? raw.estArrivalAt : "",
       actualDepartureStartedAt:
-        typeof raw.actualDepartureStartedAt === "string" ? raw.actualDepartureStartedAt : null,
+        typeof raw.actualDepartureStartedAt === "string"
+          ? raw.actualDepartureStartedAt
+          : null,
       actualDepartureStartedLatitude:
         typeof raw.actualDepartureStartedLatitude === "number"
           ? raw.actualDepartureStartedLatitude
@@ -214,7 +252,9 @@ export async function PATCH(
           ? raw.actualDepartureStartedLongitude
           : null,
       actualDepartureEndedAt:
-        typeof raw.actualDepartureEndedAt === "string" ? raw.actualDepartureEndedAt : null,
+        typeof raw.actualDepartureEndedAt === "string"
+          ? raw.actualDepartureEndedAt
+          : null,
       actualDepartureEndedLatitude:
         typeof raw.actualDepartureEndedLatitude === "number"
           ? raw.actualDepartureEndedLatitude
@@ -223,8 +263,10 @@ export async function PATCH(
         typeof raw.actualDepartureEndedLongitude === "number"
           ? raw.actualDepartureEndedLongitude
           : null,
-      startGuardOnDuty: typeof raw.startGuardOnDuty === "string" ? raw.startGuardOnDuty : "",
-      endGuardOnDuty: typeof raw.endGuardOnDuty === "string" ? raw.endGuardOnDuty : "",
+      startGuardOnDuty:
+        typeof raw.startGuardOnDuty === "string" ? raw.startGuardOnDuty : "",
+      endGuardOnDuty:
+        typeof raw.endGuardOnDuty === "string" ? raw.endGuardOnDuty : "",
     };
     if (!draft.included && !gatePassDraftHasAnyData(draft)) {
       draft.included = false;
@@ -247,25 +289,42 @@ export async function PATCH(
         gatePassEndGuardOnDuty: draft.endGuardOnDuty,
       });
       if (!updated) {
-        return NextResponse.json({ error: "Travel order could not be updated." }, { status: 500 });
+        return NextResponse.json(
+          { error: "Travel order could not be updated." },
+          { status: 500 },
+        );
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
       console.error("[travel-orders] gate-pass update failed:", err);
-      return NextResponse.json({ error: "Could not update Gate Pass." }, { status: 500 });
+      return NextResponse.json(
+        { error: "Could not update Gate Pass." },
+        { status: 500 },
+      );
     }
   }
 
   // Sequential / flat approve via action or APPROVED status.
-  if (action === "approve-level" || statusRaw === TRAVEL_ORDER_STATUS.APPROVED) {
+  if (
+    action === "approve-level" ||
+    statusRaw === TRAVEL_ORDER_STATUS.APPROVED
+  ) {
     const denied = await permissionDenied(session, "work_plans.approve");
     if (denied) return denied;
+    const remarks = typeof body.remarks === "string" ? body.remarks.trim() : "";
+    if (remarks.length > 2000) {
+      return NextResponse.json(
+        { error: "Remarks must be 2000 characters or fewer." },
+        { status: 400 },
+      );
+    }
     try {
       const updated = await approveTravelOrderSequential({
         travelOrderId,
         kpiMaintenanceId: id,
         operatorAgentId: operatorId,
         canAssignWork,
+        remarks,
       });
       // Classic Travel Orders may still release a held linked RFP. Work Plans (Phase 1A)
       // no longer create or release RFPs — releaseRfpAfterTravelOrderApproved no-ops for them.
@@ -282,9 +341,12 @@ export async function PATCH(
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not approve travel order.";
+      const message =
+        err instanceof Error ? err.message : "Could not approve travel order.";
       const status =
-        message.includes("Only") || message.includes("designated") || message.includes("approver")
+        message.includes("Only") ||
+        message.includes("designated") ||
+        message.includes("approver")
           ? 403
           : message.includes("not found")
             ? 404
@@ -294,7 +356,9 @@ export async function PATCH(
   }
 
   if (action === "reject" || statusRaw === TRAVEL_ORDER_STATUS.REJECTED) {
-    const canRejectAsApprover = canApproveTravelOrderNow(operatorId, order, { canAssignWork });
+    const canRejectAsApprover = canApproveTravelOrderNow(operatorId, order, {
+      canAssignWork,
+    });
     // Declining is an eligibility action — gate/location readiness only blocks Confirm,
     // not a confirmer's ability to decline a stuck order.
     const canRejectAsConfirmer =
@@ -315,7 +379,9 @@ export async function PATCH(
       if (denied) return denied;
     }
     const rejectionReason =
-      typeof body.rejectionReason === "string" ? body.rejectionReason.trim() : "";
+      typeof body.rejectionReason === "string"
+        ? body.rejectionReason.trim()
+        : "";
     if (!rejectionReason) {
       return NextResponse.json(
         { error: "Please provide a reason for declining this travel order." },
@@ -331,9 +397,13 @@ export async function PATCH(
     try {
       const rejectedAtLevel = canRejectAsApprover
         ? hasHierarchicalApprovals(order.approvalLevels ?? [])
-          ? (getOperatorActionableApprovalLevel(order.approvalLevels ?? [], operatorId, {
-              canAssignWork,
-            })?.level ?? null)
+          ? (getOperatorActionableApprovalLevel(
+              order.approvalLevels ?? [],
+              operatorId,
+              {
+                canAssignWork,
+              },
+            )?.level ?? null)
           : null
         : null;
       const updated = await updateTravelOrderStatus({
@@ -345,12 +415,18 @@ export async function PATCH(
         rejectedAtLevel,
       });
       if (!updated) {
-        return NextResponse.json({ error: "Travel order could not be updated." }, { status: 500 });
+        return NextResponse.json(
+          { error: "Travel order could not be updated." },
+          { status: 500 },
+        );
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
       console.error("[travel-orders] reject failed:", err);
-      return NextResponse.json({ error: "Could not decline travel order." }, { status: 500 });
+      return NextResponse.json(
+        { error: "Could not decline travel order." },
+        { status: 500 },
+      );
     }
   }
 
@@ -371,12 +447,18 @@ export async function PATCH(
         status: TRAVEL_ORDER_STATUS.CANCELLED,
       });
       if (!updated) {
-        return NextResponse.json({ error: "Travel order could not be updated." }, { status: 500 });
+        return NextResponse.json(
+          { error: "Travel order could not be updated." },
+          { status: 500 },
+        );
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
       console.error("[travel-orders] cancel failed:", err);
-      return NextResponse.json({ error: "Could not cancel travel order." }, { status: 500 });
+      return NextResponse.json(
+        { error: "Could not cancel travel order." },
+        { status: 500 },
+      );
     }
   }
 
@@ -388,7 +470,10 @@ export async function PATCH(
     statusRaw !== TRAVEL_ORDER_STATUS.CONFIRMED &&
     statusRaw !== TRAVEL_ORDER_STATUS.SUBMITTED
   ) {
-    return NextResponse.json({ error: "Invalid travel order status." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid travel order status." },
+      { status: 400 },
+    );
   }
 
   try {
@@ -407,7 +492,10 @@ export async function PATCH(
       }
       if (!isTravelOrderDesignatedConfirmer(operatorId, order)) {
         return NextResponse.json(
-          { error: "Only the designated confirmer can confirm this travel order." },
+          {
+            error:
+              "Only the designated confirmer can confirm this travel order.",
+          },
           { status: 403 },
         );
       }
@@ -423,7 +511,10 @@ export async function PATCH(
       status: statusRaw,
     });
     if (!updated) {
-      return NextResponse.json({ error: "Travel order could not be updated." }, { status: 500 });
+      return NextResponse.json(
+        { error: "Travel order could not be updated." },
+        { status: 500 },
+      );
     }
     if (statusRaw === TRAVEL_ORDER_STATUS.CONFIRMED) {
       triggerTravelOrderConfirmedSideEffects(updated);
@@ -431,6 +522,9 @@ export async function PATCH(
     return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
   } catch (err) {
     console.error("[travel-orders] update failed:", err);
-    return NextResponse.json({ error: "Could not update travel order." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Could not update travel order." },
+      { status: 500 },
+    );
   }
 }

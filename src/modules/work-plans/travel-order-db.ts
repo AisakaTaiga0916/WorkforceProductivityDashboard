@@ -32,7 +32,9 @@ function isMissingTravelOrderSchemaError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
     /travel_order/i.test(message) &&
-    (/does not exist|undefined_table|undefined_column|42P01|42703/i.test(message) ||
+    (/does not exist|undefined_table|undefined_column|42P01|42703/i.test(
+      message,
+    ) ||
       /Raw query failed/i.test(message))
   );
 }
@@ -46,7 +48,10 @@ async function withTravelOrderFallback<T>(
     return await run();
   } catch (error) {
     if (isMissingTravelOrderSchemaError(error)) {
-      console.warn(`[travel-order-db] ${label}: travel order schema unavailable; returning empty.`, error);
+      console.warn(
+        `[travel-order-db] ${label}: travel order schema unavailable; returning empty.`,
+        error,
+      );
       return fallback;
     }
     throw error;
@@ -215,7 +220,8 @@ type RawLocation = {
 
 function asDate(value: Date | string | null | undefined): Date | null {
   if (value == null) return null;
-  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
+  if (value instanceof Date)
+    return Number.isFinite(value.getTime()) ? value : null;
   const d = new Date(value);
   return Number.isFinite(d.getTime()) ? d : null;
 }
@@ -257,7 +263,10 @@ function mapOrderBase(
   );
   const storedLevels = parseApprovalLevels(order.approval_levels);
   const createdByAgentId = order.created_by_agent_id;
-  const travelerAgentIds = parseTravelerAgentIds(order.traveler_agent_ids, createdByAgentId);
+  const travelerAgentIds = parseTravelerAgentIds(
+    order.traveler_agent_ids,
+    createdByAgentId,
+  );
   const primary = mapAgent(order.agent_id, order.agent_name, order.agent_email);
   const creator = mapAgent(
     order.creator_agent_id,
@@ -271,7 +280,8 @@ function mapOrderBase(
     workPlanMeta: parseWorkPlanMeta(order.work_plan_meta),
     attachments: parseTravelOrderFileAttachments(order.attachments),
     status: order.status,
-    approvedByAgentId: order.approved_by_agent_id ?? approvedByAgentIds[0] ?? null,
+    approvedByAgentId:
+      order.approved_by_agent_id ?? approvedByAgentIds[0] ?? null,
     approvedByAgentIds,
     approvalLevels: storedLevels.map((lvl) => ({
       level: lvl.level,
@@ -279,10 +289,13 @@ function mapOrderBase(
       agent: null,
       approvedAt: lvl.approvedAt,
       approvedByAgentId: lvl.approvedByAgentId,
+      ...(lvl.remarks ? { remarks: lvl.remarks } : {}),
       approvedByAgent: null,
       // Legacy optional flags are ignored at runtime / UI (all seats required).
       optional: false,
-      ...(lvl.alternateAgentIds?.length ? { alternateAgentIds: lvl.alternateAgentIds } : {}),
+      ...(lvl.alternateAgentIds?.length
+        ? { alternateAgentIds: lvl.alternateAgentIds }
+        : {}),
       ...(lvl.roleCode ? { roleCode: lvl.roleCode } : {}),
       ...(lvl.label ? { label: lvl.label } : {}),
     })),
@@ -290,43 +303,57 @@ function mapOrderBase(
     createdByAgentId,
     companyTeamId: order.company_team_id,
     travelerAgentIds,
-    vehicle: typeof order.vehicle === "string" && order.vehicle.trim() ? order.vehicle.trim() : null,
+    vehicle:
+      typeof order.vehicle === "string" && order.vehicle.trim()
+        ? order.vehicle.trim()
+        : null,
     driverPresent: order.driver_present === true,
     driverAgentId:
       typeof order.driver_agent_id === "string" && order.driver_agent_id.trim()
         ? order.driver_agent_id.trim()
         : null,
     driverLicenseNo:
-      typeof order.driver_license_no === "string" && order.driver_license_no.trim()
+      typeof order.driver_license_no === "string" &&
+      order.driver_license_no.trim()
         ? order.driver_license_no.trim()
         : null,
     gatePassIncluded: order.gate_pass_included === true,
     estDepartureAt: asDate(order.est_departure_at),
     estArrivalAt: asDate(order.est_arrival_at),
     actualDepartureStartedAt: asDate(order.actual_departure_started_at),
-    actualDepartureStartedLatitude: asCoord(order.actual_departure_started_latitude),
-    actualDepartureStartedLongitude: asCoord(order.actual_departure_started_longitude),
+    actualDepartureStartedLatitude: asCoord(
+      order.actual_departure_started_latitude,
+    ),
+    actualDepartureStartedLongitude: asCoord(
+      order.actual_departure_started_longitude,
+    ),
     gatePassStartGuardOnDuty:
       typeof order.gate_pass_start_guard_on_duty === "string" &&
       order.gate_pass_start_guard_on_duty.trim()
         ? order.gate_pass_start_guard_on_duty.trim()
         : null,
     actualDepartureEndedAt: asDate(order.actual_departure_ended_at),
-    actualDepartureEndedLatitude: asCoord(order.actual_departure_ended_latitude),
-    actualDepartureEndedLongitude: asCoord(order.actual_departure_ended_longitude),
+    actualDepartureEndedLatitude: asCoord(
+      order.actual_departure_ended_latitude,
+    ),
+    actualDepartureEndedLongitude: asCoord(
+      order.actual_departure_ended_longitude,
+    ),
     gatePassEndGuardOnDuty:
       typeof order.gate_pass_end_guard_on_duty === "string" &&
       order.gate_pass_end_guard_on_duty.trim()
         ? order.gate_pass_end_guard_on_duty.trim()
         : null,
     rejectionReason:
-      typeof order.rejection_reason === "string" && order.rejection_reason.trim()
+      typeof order.rejection_reason === "string" &&
+      order.rejection_reason.trim()
         ? order.rejection_reason.trim()
         : null,
     rejectedByAgentId: order.rejected_by_agent_id,
     rejectedAt: asDate(order.rejected_at),
     rejectedAtLevel:
-      typeof order.rejected_at_level === "number" && Number.isFinite(order.rejected_at_level)
+      typeof order.rejected_at_level === "number" &&
+      Number.isFinite(order.rejected_at_level)
         ? order.rejected_at_level
         : null,
     rejectedByAgent: mapAgent(
@@ -335,7 +362,8 @@ function mapOrderBase(
       order.reject_agent_email,
     ),
     kpiPercent:
-      typeof order.kpi_percent === "number" && Number.isFinite(order.kpi_percent)
+      typeof order.kpi_percent === "number" &&
+      Number.isFinite(order.kpi_percent)
         ? order.kpi_percent
         : null,
     kpiSubmittedAt: asDate(order.kpi_submitted_at),
@@ -366,8 +394,10 @@ function mapOrderBase(
         const endedAt = asDate(loc.ended_at ?? null) ?? asDate(loc.checked_at);
         const startedLatitude = asCoord(loc.started_latitude);
         const startedLongitude = asCoord(loc.started_longitude);
-        const endedLatitude = asCoord(loc.ended_latitude) ?? asCoord(loc.latitude);
-        const endedLongitude = asCoord(loc.ended_longitude) ?? asCoord(loc.longitude);
+        const endedLatitude =
+          asCoord(loc.ended_latitude) ?? asCoord(loc.latitude);
+        const endedLongitude =
+          asCoord(loc.ended_longitude) ?? asCoord(loc.longitude);
         return {
           id: loc.id,
           travelOrderId: loc.travel_order_id,
@@ -391,24 +421,31 @@ function mapOrderBase(
   };
 }
 
-async function hydrateApprovedByAgents(orders: TravelOrderRow[]): Promise<TravelOrderRow[]> {
+async function hydrateApprovedByAgents(
+  orders: TravelOrderRow[],
+): Promise<TravelOrderRow[]> {
   const flatIds = orders.flatMap((o) => o.approvedByAgentIds);
   const levelIds = orders.flatMap((o) =>
-    o.approvalLevels.flatMap((l) =>
-      [
-        l.agentId,
-        l.approvedByAgentId,
-        ...(Array.isArray(l.alternateAgentIds) ? l.alternateAgentIds : []),
-      ].filter(Boolean) as string[],
+    o.approvalLevels.flatMap(
+      (l) =>
+        [
+          l.agentId,
+          l.approvedByAgentId,
+          ...(Array.isArray(l.alternateAgentIds) ? l.alternateAgentIds : []),
+        ].filter(Boolean) as string[],
     ),
   );
   const travelerIds = orders.flatMap((o) => o.travelerAgentIds);
   const creatorIds = orders
     .map((o) => o.createdByAgentId)
     .filter((id): id is string => Boolean(id));
-  const allIds = [...new Set([...flatIds, ...levelIds, ...travelerIds, ...creatorIds])];
+  const allIds = [
+    ...new Set([...flatIds, ...levelIds, ...travelerIds, ...creatorIds]),
+  ];
   if (allIds.length === 0) return orders;
-  const agents = await prisma.$queryRaw<Array<{ id: string; name: string; email: string }>>`
+  const agents = await prisma.$queryRaw<
+    Array<{ id: string; name: string; email: string }>
+  >`
     SELECT id, name, email FROM agents WHERE id IN (${Prisma.join(allIds)})
   `;
   const byId = new Map(agents.map((a) => [a.id, a] as const));
@@ -416,22 +453,23 @@ async function hydrateApprovedByAgents(orders: TravelOrderRow[]): Promise<Travel
     const approvedByAgents = order.approvedByAgentIds
       .map((id) => byId.get(id))
       .filter(Boolean) as TravelOrderAgentRef[];
-    const approvalLevels: TravelOrderApprovalLevelDto[] = order.approvalLevels.map((lvl) => {
-      const alternateAgentIds = Array.isArray(lvl.alternateAgentIds)
-        ? lvl.alternateAgentIds.filter(Boolean)
-        : [];
-      return {
-        ...lvl,
-        alternateAgentIds,
-        alternateAgents: alternateAgentIds
-          .map((id) => byId.get(id))
-          .filter(Boolean) as TravelOrderAgentRef[],
-        agent: lvl.agentId ? (byId.get(lvl.agentId) ?? null) : null,
-        approvedByAgent: lvl.approvedByAgentId
-          ? (byId.get(lvl.approvedByAgentId) ?? null)
-          : null,
-      };
-    });
+    const approvalLevels: TravelOrderApprovalLevelDto[] =
+      order.approvalLevels.map((lvl) => {
+        const alternateAgentIds = Array.isArray(lvl.alternateAgentIds)
+          ? lvl.alternateAgentIds.filter(Boolean)
+          : [];
+        return {
+          ...lvl,
+          alternateAgentIds,
+          alternateAgents: alternateAgentIds
+            .map((id) => byId.get(id))
+            .filter(Boolean) as TravelOrderAgentRef[],
+          agent: lvl.agentId ? (byId.get(lvl.agentId) ?? null) : null,
+          approvedByAgent: lvl.approvedByAgentId
+            ? (byId.get(lvl.approvedByAgentId) ?? null)
+            : null,
+        };
+      });
     const travelers = order.travelerAgentIds
       .map((id) => byId.get(id))
       .filter(Boolean) as TravelOrderAgentRef[];
@@ -442,7 +480,8 @@ async function hydrateApprovedByAgents(orders: TravelOrderRow[]): Promise<Travel
       ...order,
       approvedByAgents,
       approvedByAgent: approvedByAgents[0] ?? order.approvedByAgent,
-      approvedByAgentId: order.approvedByAgentId ?? approvedByAgents[0]?.id ?? null,
+      approvedByAgentId:
+        order.approvedByAgentId ?? approvedByAgents[0]?.id ?? null,
       approvalLevels,
       travelers,
       createdByAgent: createdByAgent ?? null,
@@ -499,9 +538,9 @@ export async function createTravelOrderWithLocations(input: {
     ? normalizeWorkPlanMetaForStore(input.workPlanMeta)
     : null;
   const isWorkPlan = workPlanMeta != null;
-  const approvalLevels = normalizeApprovalLevelsForStore(input.approvalLevels ?? []).map(
-    (level) => (isWorkPlan ? { ...level, optional: false } : level),
-  );
+  const approvalLevels = normalizeApprovalLevelsForStore(
+    input.approvalLevels ?? [],
+  ).map((level) => (isWorkPlan ? { ...level, optional: false } : level));
   const fromLevels = agentIdsFromApprovalLevels(approvalLevels);
   const approvedByAgentIds = [
     ...new Set([
@@ -536,13 +575,19 @@ export async function createTravelOrderWithLocations(input: {
       : null;
   const personnelDriverAgentId =
     primaryPersonnelDriver &&
-    typeof (primaryPersonnelDriver as { agentId?: unknown }).agentId === "string"
-      ? String((primaryPersonnelDriver as { agentId: string }).agentId).trim() || null
+    typeof (primaryPersonnelDriver as { agentId?: unknown }).agentId ===
+      "string"
+      ? String(
+          (primaryPersonnelDriver as { agentId: string }).agentId,
+        ).trim() || null
       : null;
   const personnelDriverVehicle =
     primaryPersonnelDriver &&
-    typeof (primaryPersonnelDriver as { vehicle?: unknown }).vehicle === "string"
-      ? String((primaryPersonnelDriver as { vehicle: string }).vehicle).trim() || null
+    typeof (primaryPersonnelDriver as { vehicle?: unknown }).vehicle ===
+      "string"
+      ? String(
+          (primaryPersonnelDriver as { vehicle: string }).vehicle,
+        ).trim() || null
       : null;
   const travelerAgentIds = isWorkPlan
     ? parseTravelerAgentIds(
@@ -557,7 +602,9 @@ export async function createTravelOrderWithLocations(input: {
     : parseTravelerAgentIds(input.travelerAgentIds ?? [], createdByAgentId);
   const vehicleFromMeta =
     personnelDriverVehicle ||
-    (workPlanMeta?.travel?.vehicle?.trim() ? workPlanMeta.travel.vehicle.trim() : null);
+    (workPlanMeta?.travel?.vehicle?.trim()
+      ? workPlanMeta.travel.vehicle.trim()
+      : null);
   const vehicle =
     includesTravel || workPlanMeta?.driverPresent === true || !isWorkPlan
       ? vehicleFromMeta ||
@@ -627,7 +674,9 @@ export async function createTravelOrderWithLocations(input: {
   const actualDepartureStartedLongitude = gatePassIncluded
     ? (gp?.actualDepartureStartedLongitude ?? null)
     : null;
-  const actualDepartureEndedAt = gatePassIncluded ? (gp?.actualDepartureEndedAt ?? null) : null;
+  const actualDepartureEndedAt = gatePassIncluded
+    ? (gp?.actualDepartureEndedAt ?? null)
+    : null;
   const actualDepartureEndedLatitude = gatePassIncluded
     ? (gp?.actualDepartureEndedLatitude ?? null)
     : null;
@@ -635,12 +684,14 @@ export async function createTravelOrderWithLocations(input: {
     ? (gp?.actualDepartureEndedLongitude ?? null)
     : null;
   const gatePassStartGuardOnDuty = gatePassIncluded
-    ? typeof gp?.gatePassStartGuardOnDuty === "string" && gp.gatePassStartGuardOnDuty.trim()
+    ? typeof gp?.gatePassStartGuardOnDuty === "string" &&
+      gp.gatePassStartGuardOnDuty.trim()
       ? gp.gatePassStartGuardOnDuty.trim()
       : null
     : null;
   const gatePassEndGuardOnDuty = gatePassIncluded
-    ? typeof gp?.gatePassEndGuardOnDuty === "string" && gp.gatePassEndGuardOnDuty.trim()
+    ? typeof gp?.gatePassEndGuardOnDuty === "string" &&
+      gp.gatePassEndGuardOnDuty.trim()
       ? gp.gatePassEndGuardOnDuty.trim()
       : null
     : null;
@@ -733,7 +784,7 @@ export async function createTravelOrderWithLocations(input: {
 }
 
 export async function findTravelOrdersByKpiId(
-  kpiMaintenanceId: string
+  kpiMaintenanceId: string,
 ): Promise<TravelOrderRow[]> {
   const orders = await prisma.$queryRaw<RawTravelOrder[]>`
     SELECT
@@ -815,7 +866,7 @@ export async function findTravelOrdersByKpiId(
 }
 
 export async function findTravelOrderById(
-  travelOrderId: string
+  travelOrderId: string,
 ): Promise<TravelOrderRow | null> {
   const orders = await prisma.$queryRaw<RawTravelOrder[]>`
     SELECT
@@ -889,7 +940,9 @@ export async function findTravelOrderById(
     ORDER BY sort_order ASC
   `;
 
-  const [hydrated] = await hydrateApprovedByAgents([mapOrderBase(order, locations)]);
+  const [hydrated] = await hydrateApprovedByAgents([
+    mapOrderBase(order, locations),
+  ]);
   return hydrated ?? null;
 }
 
@@ -947,8 +1000,11 @@ export async function findTravelOrdersVisibleToAgent(input: {
     return [];
   }
 
-  return withTravelOrderFallback("findTravelOrdersVisibleToAgent", [], async () => {
-  const selectSql = Prisma.sql`
+  return withTravelOrderFallback(
+    "findTravelOrdersVisibleToAgent",
+    [],
+    async () => {
+      const selectSql = Prisma.sql`
     SELECT
       t.id,
       t.kpi_maintenance_id,
@@ -1013,24 +1069,24 @@ export async function findTravelOrdersVisibleToAgent(input: {
     LEFT JOIN kpi_maintenance k ON k.id = t.kpi_maintenance_id
   `;
 
-  let whereSql: Prisma.Sql;
-  if (input.gatePassOnly) {
-    // Employee Guard list: pending approvals + approved (Gate Pass still only
-    // acts on running / gate-pass-eligible rows in the UI).
-    whereSql = Prisma.sql`(
+      let whereSql: Prisma.Sql;
+      if (input.gatePassOnly) {
+        // Employee Guard list: pending approvals + approved (Gate Pass still only
+        // acts on running / gate-pass-eligible rows in the UI).
+        whereSql = Prisma.sql`(
       t.status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
       OR t.status = ${TRAVEL_ORDER_STATUS.APPROVED}
     )`;
-  } else if (input.allVisible) {
-    // Platform-wide view (SuperAdmin / elevated admin without company scope).
-    whereSql = Prisma.sql`TRUE`;
-  } else if (agentId || managerAgentIds.length > 0) {
-    // Stakeholder scope only — not every order in the company. Managers also
-    // include plans where a downline report is involved as traveler/approver.
-    const visibleAgentIds = [
-      ...new Set([...(agentId ? [agentId] : []), ...managerAgentIds]),
-    ];
-    whereSql = Prisma.sql`(
+      } else if (input.allVisible) {
+        // Platform-wide view (SuperAdmin / elevated admin without company scope).
+        whereSql = Prisma.sql`TRUE`;
+      } else if (agentId || managerAgentIds.length > 0) {
+        // Stakeholder scope only — not every order in the company. Managers also
+        // include plans where a downline report is involved as traveler/approver.
+        const visibleAgentIds = [
+          ...new Set([...(agentId ? [agentId] : []), ...managerAgentIds]),
+        ];
+        whereSql = Prisma.sql`(
       t.created_by_agent_id IN (${Prisma.join(visibleAgentIds)})
       OR t.approved_by_agent_id IN (${Prisma.join(visibleAgentIds)})
       OR t.confirmation_by_agent_id IN (${Prisma.join(visibleAgentIds)})
@@ -1051,30 +1107,33 @@ export async function findTravelOrdersVisibleToAgent(input: {
         WHERE COALESCE(lvl->>'agentId', '') = ANY(${visibleAgentIds}::text[])
       )
     )`;
-  } else if (companyTeamId) {
-    // Legacy company-only helper (`findTravelOrdersByCompanyTeamId`).
-    whereSql = Prisma.sql`t.company_team_id = ${companyTeamId}`;
-  } else {
-    whereSql = Prisma.sql`FALSE`;
-  }
+      } else if (companyTeamId) {
+        // Legacy company-only helper (`findTravelOrdersByCompanyTeamId`).
+        whereSql = Prisma.sql`t.company_team_id = ${companyTeamId}`;
+      } else {
+        whereSql = Prisma.sql`FALSE`;
+      }
 
-  const orders = await prisma.$queryRaw<RawTravelOrder[]>`
+      const orders = await prisma.$queryRaw<RawTravelOrder[]>`
     ${selectSql}
     WHERE ${whereSql}
     ORDER BY t.created_at DESC
   `;
 
-  if (orders.length === 0) return [];
+      if (orders.length === 0) return [];
 
-  const ids = orders.map((o) => o.id);
-  const locations = await prisma.$queryRaw<RawLocation[]>`
+      const ids = orders.map((o) => o.id);
+      const locations = await prisma.$queryRaw<RawLocation[]>`
     SELECT * FROM travel_order_locations
     WHERE travel_order_id IN (${Prisma.join(ids)})
     ORDER BY sort_order ASC
   `;
 
-  return hydrateApprovedByAgents(orders.map((o) => mapOrderBase(o, locations)));
-  });
+      return hydrateApprovedByAgents(
+        orders.map((o) => mapOrderBase(o, locations)),
+      );
+    },
+  );
 }
 
 /**
@@ -1087,8 +1146,11 @@ export async function listPendingTravelApprovalsForAgent(
   const id = typeof agentId === "string" ? agentId.trim() : "";
   if (!id) return [];
 
-  return withTravelOrderFallback("listPendingTravelApprovalsForAgent", [], async () => {
-  const orders = await prisma.$queryRaw<RawTravelOrder[]>`
+  return withTravelOrderFallback(
+    "listPendingTravelApprovalsForAgent",
+    [],
+    async () => {
+      const orders = await prisma.$queryRaw<RawTravelOrder[]>`
     SELECT
       t.id,
       t.kpi_maintenance_id,
@@ -1161,23 +1223,28 @@ export async function listPendingTravelApprovalsForAgent(
     LIMIT 100
   `;
 
-  if (orders.length === 0) return [];
+      if (orders.length === 0) return [];
 
-  const ids = orders.map((o) => o.id);
-  const locations = await prisma.$queryRaw<RawLocation[]>`
+      const ids = orders.map((o) => o.id);
+      const locations = await prisma.$queryRaw<RawLocation[]>`
     SELECT * FROM travel_order_locations
     WHERE travel_order_id IN (${Prisma.join(ids)})
     ORDER BY sort_order ASC
   `;
 
-  const hydrated = await hydrateApprovedByAgents(orders.map((o) => mapOrderBase(o, locations)));
-  return hydrated.filter((order) =>
-    canApproveTravelOrderNow(id, order, { canAssignWork: false }),
+      const hydrated = await hydrateApprovedByAgents(
+        orders.map((o) => mapOrderBase(o, locations)),
+      );
+      return hydrated.filter((order) =>
+        canApproveTravelOrderNow(id, order, { canAssignWork: false }),
+      );
+    },
   );
-  });
 }
 
-export async function countPendingTravelApprovalsForAgent(agentId: string): Promise<number> {
+export async function countPendingTravelApprovalsForAgent(
+  agentId: string,
+): Promise<number> {
   const rows = await listPendingTravelApprovalsForAgent(agentId);
   return rows.length;
 }
@@ -1192,8 +1259,11 @@ export async function listPendingTravelConfirmationsForAgent(
   const id = typeof agentId === "string" ? agentId.trim() : "";
   if (!id) return [];
 
-  return withTravelOrderFallback("listPendingTravelConfirmationsForAgent", [], async () => {
-    const orders = await prisma.$queryRaw<RawTravelOrder[]>`
+  return withTravelOrderFallback(
+    "listPendingTravelConfirmationsForAgent",
+    [],
+    async () => {
+      const orders = await prisma.$queryRaw<RawTravelOrder[]>`
       SELECT
         t.id,
         t.kpi_maintenance_id,
@@ -1262,28 +1332,33 @@ export async function listPendingTravelConfirmationsForAgent(
       LIMIT 100
     `;
 
-    if (orders.length === 0) return [];
+      if (orders.length === 0) return [];
 
-    const ids = orders.map((o) => o.id);
-    const locations = await prisma.$queryRaw<RawLocation[]>`
+      const ids = orders.map((o) => o.id);
+      const locations = await prisma.$queryRaw<RawLocation[]>`
       SELECT * FROM travel_order_locations
       WHERE travel_order_id IN (${Prisma.join(ids)})
       ORDER BY sort_order ASC
     `;
 
-    const hydrated = await hydrateApprovedByAgents(orders.map((o) => mapOrderBase(o, locations)));
-    return hydrated.filter((order) => canConfirmTravelOrderNow(id, order));
-  });
+      const hydrated = await hydrateApprovedByAgents(
+        orders.map((o) => mapOrderBase(o, locations)),
+      );
+      return hydrated.filter((order) => canConfirmTravelOrderNow(id, order));
+    },
+  );
 }
 
-export async function countPendingTravelConfirmationsForAgent(agentId: string): Promise<number> {
+export async function countPendingTravelConfirmationsForAgent(
+  agentId: string,
+): Promise<number> {
   const rows = await listPendingTravelConfirmationsForAgent(agentId);
   return rows.length;
 }
 
 export async function travelOrderExistsForKpi(
   travelOrderId: string,
-  kpiMaintenanceId: string
+  kpiMaintenanceId: string,
 ): Promise<boolean> {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM travel_orders
@@ -1295,7 +1370,7 @@ export async function travelOrderExistsForKpi(
 
 export async function updateTravelOrderLocationAttachments(
   locationId: string,
-  attachments: TravelOrderAttachment[]
+  attachments: TravelOrderAttachment[],
 ): Promise<void> {
   const now = new Date();
   await prisma.$executeRaw`
@@ -1373,7 +1448,9 @@ export async function updateTravelOrderGatePass(input: {
         AND actual_departure_started_at IS NULL
     `;
     if (updatedRows === 0) {
-      throw new Error("Actual departure Start was already captured or the order is no longer eligible.");
+      throw new Error(
+        "Actual departure Start was already captured or the order is no longer eligible.",
+      );
     }
     return findTravelOrderById(input.travelOrderId);
   }
@@ -1412,7 +1489,9 @@ export async function updateTravelOrderGatePass(input: {
         AND actual_departure_ended_at IS NULL
     `;
     if (updatedRows === 0) {
-      throw new Error("Actual departure End was already captured or the order is no longer eligible.");
+      throw new Error(
+        "Actual departure End was already captured or the order is no longer eligible.",
+      );
     }
     return findTravelOrderById(input.travelOrderId);
   }
@@ -1507,7 +1586,8 @@ export async function updateTravelOrderStatus(input: {
       : null;
   const rejectedByAgentId = input.rejectedByAgentId?.trim() || null;
   const rejectedAtLevel =
-    typeof input.rejectedAtLevel === "number" && Number.isFinite(input.rejectedAtLevel)
+    typeof input.rejectedAtLevel === "number" &&
+    Number.isFinite(input.rejectedAtLevel)
       ? Math.floor(input.rejectedAtLevel)
       : null;
   if (input.status === TRAVEL_ORDER_STATUS.REJECTED) {
@@ -1542,6 +1622,7 @@ export async function approveTravelOrderSequential(input: {
   kpiMaintenanceId: string;
   operatorAgentId: string | null;
   canAssignWork: boolean;
+  remarks?: string | null;
 }): Promise<TravelOrderRow> {
   const order = await findTravelOrderById(input.travelOrderId);
   if (!order || order.kpiMaintenanceId !== input.kpiMaintenanceId) {
@@ -1553,21 +1634,31 @@ export async function approveTravelOrderSequential(input: {
 
   // Approve against the **saved snapshot** only — never re-resolve org chart.
   // All seats required (legacy optional=true ignored).
-  const stored: TravelOrderApprovalLevelStored[] = order.approvalLevels.map((l) => ({
-    level: l.level,
-    agentId: l.agentId,
-    approvedAt: l.approvedAt,
-    approvedByAgentId: l.approvedByAgentId,
-    optional: false,
-    ...(l.alternateAgentIds?.length ? { alternateAgentIds: l.alternateAgentIds } : {}),
-    ...(l.roleCode ? { roleCode: l.roleCode } : {}),
-    ...(l.label ? { label: l.label } : {}),
-  }));
+  const stored: TravelOrderApprovalLevelStored[] = order.approvalLevels.map(
+    (l) => ({
+      level: l.level,
+      agentId: l.agentId,
+      approvedAt: l.approvedAt,
+      approvedByAgentId: l.approvedByAgentId,
+      ...(l.remarks ? { remarks: l.remarks } : {}),
+      optional: false,
+      ...(l.alternateAgentIds?.length
+        ? { alternateAgentIds: l.alternateAgentIds }
+        : {}),
+      ...(l.roleCode ? { roleCode: l.roleCode } : {}),
+      ...(l.label ? { label: l.label } : {}),
+    }),
+  );
 
   if (!hasHierarchicalApprovals(stored)) {
-    const ids = parseApprovedByAgentIds(order.approvedByAgentIds, order.approvedByAgentId);
+    const ids = parseApprovedByAgentIds(
+      order.approvedByAgentIds,
+      order.approvedByAgentId,
+    );
     if (!input.operatorAgentId || !ids.includes(input.operatorAgentId)) {
-      throw new Error("Only a designated approver can approve this travel order.");
+      throw new Error(
+        "Only a designated approver can approve this travel order.",
+      );
     }
     const updated = await updateTravelOrderStatus({
       travelOrderId: input.travelOrderId,
@@ -1578,7 +1669,10 @@ export async function approveTravelOrderSequential(input: {
     return updated;
   }
 
-  const target = getOperatorActionableApprovalLevel(stored, input.operatorAgentId);
+  const target = getOperatorActionableApprovalLevel(
+    stored,
+    input.operatorAgentId,
+  );
   if (!target) {
     if (isApprovalHierarchySatisfied(stored)) {
       const updated = await updateTravelOrderStatus({
@@ -1595,7 +1689,9 @@ export async function approveTravelOrderSequential(input: {
   }
 
   if (!input.operatorAgentId || input.operatorAgentId !== target.agentId) {
-    throw new Error("Only the designated approver for this Approved By seat can approve.");
+    throw new Error(
+      "Only the designated approver for this Approved By seat can approve.",
+    );
   }
 
   const nowIso = new Date().toISOString();
@@ -1606,6 +1702,7 @@ export async function approveTravelOrderSequential(input: {
           approvedAt: nowIso,
           // Always record the designated seat holder as the approving actor.
           approvedByAgentId: target.agentId,
+          remarks: input.remarks?.trim() || null,
         }
       : lvl,
   );
@@ -1657,7 +1754,9 @@ export function fieldAssignmentKpiPercent(
   percent: number;
 } {
   const total = locations.length;
-  const checked = locations.filter((l) => l.endedAt != null || l.checkedAt != null).length;
+  const checked = locations.filter(
+    (l) => l.endedAt != null || l.checkedAt != null,
+  ).length;
   const percent = total > 0 ? Math.round((checked / total) * 100) : 0;
   return { checked, total, percent };
 }
@@ -1774,7 +1873,10 @@ export async function addTravelOrderLocation(input: {
   if (!order) {
     throw new Error("Travel order not found.");
   }
-  const maxSort = order.locations.reduce((m, loc) => Math.max(m, loc.sortOrder), -1);
+  const maxSort = order.locations.reduce(
+    (m, loc) => Math.max(m, loc.sortOrder),
+    -1,
+  );
   const locId = newId();
   const now = new Date();
   await prisma.$executeRaw`
@@ -1801,22 +1903,32 @@ export async function addTravelOrderLocation(input: {
   `;
   const fresh = await findTravelOrderById(input.travelOrderId);
   if (!fresh) {
-    throw new Error("Location was added but the travel order could not be reloaded.");
+    throw new Error(
+      "Location was added but the travel order could not be reloaded.",
+    );
   }
   return fresh;
 }
 
 /** KPI ids that have at least one travel order (Field Assignment cards). */
-export async function kpiIdsWithTravelOrders(kpiIds: string[]): Promise<Set<string>> {
+export async function kpiIdsWithTravelOrders(
+  kpiIds: string[],
+): Promise<Set<string>> {
   if (kpiIds.length === 0) return new Set();
-  return withTravelOrderFallback("kpiIdsWithTravelOrders", new Set<string>(), async () => {
-    const rows = await prisma.$queryRaw<Array<{ kpi_maintenance_id: string }>>`
+  return withTravelOrderFallback(
+    "kpiIdsWithTravelOrders",
+    new Set<string>(),
+    async () => {
+      const rows = await prisma.$queryRaw<
+        Array<{ kpi_maintenance_id: string }>
+      >`
       SELECT DISTINCT kpi_maintenance_id
       FROM travel_orders
       WHERE kpi_maintenance_id IN (${Prisma.join(kpiIds)})
     `;
-    return new Set(rows.map((r) => r.kpi_maintenance_id));
-  });
+      return new Set(rows.map((r) => r.kpi_maintenance_id));
+    },
+  );
 }
 
 /**
@@ -1832,7 +1944,9 @@ export async function kpiIdsWhereAgentIsTravelOrderTraveler(
     "kpiIdsWhereAgentIsTravelOrderTraveler",
     new Set<string>(),
     async () => {
-      const rows = await prisma.$queryRaw<Array<{ kpi_maintenance_id: string }>>`
+      const rows = await prisma.$queryRaw<
+        Array<{ kpi_maintenance_id: string }>
+      >`
         SELECT DISTINCT kpi_maintenance_id
         FROM travel_orders
         WHERE created_by_agent_id = ${id}
@@ -1853,7 +1967,9 @@ export async function kpiIdsWhereAgentIsTravelOrderInvolved(
     "kpiIdsWhereAgentIsTravelOrderInvolved",
     new Set<string>(),
     async () => {
-      const rows = await prisma.$queryRaw<Array<{ kpi_maintenance_id: string }>>`
+      const rows = await prisma.$queryRaw<
+        Array<{ kpi_maintenance_id: string }>
+      >`
         SELECT DISTINCT kpi_maintenance_id
         FROM travel_orders t
         WHERE t.created_by_agent_id = ${id}
@@ -1890,17 +2006,20 @@ export async function travelOrderBoardSummariesByKpiIds(
   const out = new Map<string, TravelOrderBoardSummary>();
   if (kpiIds.length === 0) return out;
 
-  return withTravelOrderFallback("travelOrderBoardSummariesByKpiIds", out, async () => {
-  const rows = await prisma.$queryRaw<
-    Array<{
-      kpi_maintenance_id: string;
-      order_request: string;
-      work_plan_meta: unknown;
-      traveler_agent_ids: unknown;
-      created_by_agent_id: string | null;
-      creator_name: string | null;
-    }>
-  >`
+  return withTravelOrderFallback(
+    "travelOrderBoardSummariesByKpiIds",
+    out,
+    async () => {
+      const rows = await prisma.$queryRaw<
+        Array<{
+          kpi_maintenance_id: string;
+          order_request: string;
+          work_plan_meta: unknown;
+          traveler_agent_ids: unknown;
+          created_by_agent_id: string | null;
+          creator_name: string | null;
+        }>
+      >`
     SELECT DISTINCT ON (t.kpi_maintenance_id)
       t.kpi_maintenance_id,
       t.order_request,
@@ -1914,44 +2033,51 @@ export async function travelOrderBoardSummariesByKpiIds(
     ORDER BY t.kpi_maintenance_id, t.created_at DESC
   `;
 
-  const travelerIdSet = new Set<string>();
-  const parsed = rows.map((r) => {
-    const ids = parseTravelerAgentIds(r.traveler_agent_ids, r.created_by_agent_id);
-    for (const id of ids) travelerIdSet.add(id);
-    return { ...r, travelerIds: ids };
-  });
+      const travelerIdSet = new Set<string>();
+      const parsed = rows.map((r) => {
+        const ids = parseTravelerAgentIds(
+          r.traveler_agent_ids,
+          r.created_by_agent_id,
+        );
+        for (const id of ids) travelerIdSet.add(id);
+        return { ...r, travelerIds: ids };
+      });
 
-  const travelerIds = [...travelerIdSet];
-  const agentById = new Map<string, string>();
-  if (travelerIds.length > 0) {
-    const agents = await prisma.$queryRaw<Array<{ id: string; name: string }>>`
+      const travelerIds = [...travelerIdSet];
+      const agentById = new Map<string, string>();
+      if (travelerIds.length > 0) {
+        const agents = await prisma.$queryRaw<
+          Array<{ id: string; name: string }>
+        >`
       SELECT id, name FROM agents WHERE id IN (${Prisma.join(travelerIds)})
     `;
-    for (const a of agents) agentById.set(a.id, a.name);
-  }
+        for (const a of agents) agentById.set(a.id, a.name);
+      }
 
-  for (const row of parsed) {
-    const names = row.travelerIds
-      .map((id) => agentById.get(id))
-      .filter((n): n is string => Boolean(n));
-    if (names.length === 0 && row.creator_name?.trim()) {
-      names.push(row.creator_name.trim());
-    }
-    const meta = parseWorkPlanMeta(row.work_plan_meta);
-    const personInCharge =
-      meta?.personInChargeName?.trim() ||
-      meta?.requestingParty?.trim() ||
-      row.creator_name?.trim() ||
-      null;
-    out.set(row.kpi_maintenance_id, {
-      orderRequest: typeof row.order_request === "string" ? row.order_request : "",
-      travelers: names,
-      personInCharge,
-      isWorkPlan: meta != null,
-    });
-  }
-  return out;
-  });
+      for (const row of parsed) {
+        const names = row.travelerIds
+          .map((id) => agentById.get(id))
+          .filter((n): n is string => Boolean(n));
+        if (names.length === 0 && row.creator_name?.trim()) {
+          names.push(row.creator_name.trim());
+        }
+        const meta = parseWorkPlanMeta(row.work_plan_meta);
+        const personInCharge =
+          meta?.personInChargeName?.trim() ||
+          meta?.requestingParty?.trim() ||
+          row.creator_name?.trim() ||
+          null;
+        out.set(row.kpi_maintenance_id, {
+          orderRequest:
+            typeof row.order_request === "string" ? row.order_request : "",
+          travelers: names,
+          personInCharge,
+          isWorkPlan: meta != null,
+        });
+      }
+      return out;
+    },
+  );
 }
 
 export function serializeTravelOrder(row: TravelOrderRow) {
@@ -1980,7 +2106,9 @@ export function serializeTravelOrder(row: TravelOrderRow) {
     driverAgent: row.driverAgent,
     driverLicenseNo: row.driverLicenseNo,
     gatePassIncluded: row.gatePassIncluded,
-    estDepartureAt: row.estDepartureAt ? row.estDepartureAt.toISOString() : null,
+    estDepartureAt: row.estDepartureAt
+      ? row.estDepartureAt.toISOString()
+      : null,
     estArrivalAt: row.estArrivalAt ? row.estArrivalAt.toISOString() : null,
     actualDepartureStartedAt: row.actualDepartureStartedAt
       ? row.actualDepartureStartedAt.toISOString()
@@ -2000,7 +2128,9 @@ export function serializeTravelOrder(row: TravelOrderRow) {
     rejectedAt: row.rejectedAt ? row.rejectedAt.toISOString() : null,
     rejectedAtLevel: row.rejectedAtLevel ?? null,
     kpiPercent: row.kpiPercent,
-    kpiSubmittedAt: row.kpiSubmittedAt ? row.kpiSubmittedAt.toISOString() : null,
+    kpiSubmittedAt: row.kpiSubmittedAt
+      ? row.kpiSubmittedAt.toISOString()
+      : null,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

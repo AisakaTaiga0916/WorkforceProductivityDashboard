@@ -20,7 +20,10 @@ import { WorkPlanOrderCard } from "@/components/task-board/WorkPlanOrderCard";
 import { TravelOrderLocationVisitList } from "@/components/task-board/TravelOrderLocationVisitList";
 import { ApprovalDecisionControls } from "@/components/ui/approval-stepper";
 import { cn } from "@/lib/cn";
-import { isWorkPlanOrder, workPlanUsesGatePass } from "@/modules/work-plans/work-plan";
+import {
+  isWorkPlanOrder,
+  workPlanUsesGatePass,
+} from "@/modules/work-plans/work-plan";
 import {
   canApproveTravelOrderNow,
   canCancelTravelOrderNow,
@@ -49,7 +52,10 @@ import {
   type TravelOrderLocationDto,
 } from "@/modules/work-plans/travel-order";
 import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
-import { permissionAllows, usePermissions } from "@/modules/platform/rbac/permissions-client";
+import {
+  permissionAllows,
+  usePermissions,
+} from "@/modules/platform/rbac/permissions-client";
 import { TravelOrderOfflineBanner } from "@/components/offline/TravelOrderOfflineBanner";
 import {
   applyLocalTravelOrderOverlay,
@@ -101,7 +107,9 @@ const MAX_LOCATION_IMAGES = 5;
 
 function formatCheckedAt(iso: string | null): string {
   if (!iso) return "";
-  const dt = DateTime.fromISO(iso, { zone: "utc" }).setZone(TRAVEL_ORDER_TIME_ZONE);
+  const dt = DateTime.fromISO(iso, { zone: "utc" }).setZone(
+    TRAVEL_ORDER_TIME_ZONE,
+  );
   if (!dt.isValid) return iso;
   return `${dt.toFormat("MMM d, yyyy, h:mm:ss a")} GMT+8 Taiwan`;
 }
@@ -114,7 +122,8 @@ function readDeviceGps(): Promise<{ latitude: number; longitude: number }> {
     }
 
     let settled = false;
-    let best: { latitude: number; longitude: number; accuracy: number } | null = null;
+    let best: { latitude: number; longitude: number; accuracy: number } | null =
+      null;
     const finish = (result: { latitude: number; longitude: number }) => {
       if (settled) return;
       settled = true;
@@ -144,7 +153,8 @@ function readDeviceGps(): Promise<{ latitude: number; longitude: number }> {
         const latitude = pos.coords.latitude;
         const longitude = pos.coords.longitude;
         const accuracy =
-          typeof pos.coords.accuracy === "number" && Number.isFinite(pos.coords.accuracy)
+          typeof pos.coords.accuracy === "number" &&
+          Number.isFinite(pos.coords.accuracy)
             ? pos.coords.accuracy
             : Number.POSITIVE_INFINITY;
         if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
@@ -200,7 +210,10 @@ export function TravelOrderSummaryPanel({
   const { data: session } = useSession();
   const clientPermissions = usePermissions();
   /** Hide Approve controls the API would reject (work_plans.approve). */
-  const approveAllowed = permissionAllows(clientPermissions, "work_plans.approve");
+  const approveAllowed = permissionAllows(
+    clientPermissions,
+    "work_plans.approve",
+  );
   const personnelGuard =
     personnelGuardProp || isPersonnelGuardPortalRole(session?.user?.role);
   const gatePassOnly = interactionMode === "gatePassOnly";
@@ -216,18 +229,30 @@ export function TravelOrderSummaryPanel({
     longitude: number;
     capturedAt: string | null;
   } | null>(null);
-  const [orderPages, setOrderPages] = useState<Record<string, TravelOrderFormPage>>({});
-  const [gatePassEdits, setGatePassEdits] = useState<Record<string, TravelOrderGatePassDraft>>({});
-  const [newLocationDrafts, setNewLocationDrafts] = useState<Record<string, string>>({});
-  const remarksTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const gatePassTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const [orderPages, setOrderPages] = useState<
+    Record<string, TravelOrderFormPage>
+  >({});
+  const [gatePassEdits, setGatePassEdits] = useState<
+    Record<string, TravelOrderGatePassDraft>
+  >({});
+  const [newLocationDrafts, setNewLocationDrafts] = useState<
+    Record<string, string>
+  >({});
+  const remarksTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
+  const gatePassTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
 
   function setOrderPage(orderId: string, page: TravelOrderFormPage) {
     setOrderPages((prev) => ({ ...prev, [orderId]: page }));
   }
 
   function resolveTaskId(orderId: string): string {
-    const fromOrder = orders.find((o) => o.id === orderId)?.kpiMaintenanceId?.trim();
+    const fromOrder = orders
+      .find((o) => o.id === orderId)
+      ?.kpiMaintenanceId?.trim();
     if (fromOrder) return fromOrder;
     return (taskId ?? "").trim();
   }
@@ -240,16 +265,21 @@ export function TravelOrderSummaryPanel({
     return {
       ...base,
       ...edits,
-      actualDepartureStartedAt: base.actualDepartureStartedAt ?? edits.actualDepartureStartedAt,
+      actualDepartureStartedAt:
+        base.actualDepartureStartedAt ?? edits.actualDepartureStartedAt,
       actualDepartureStartedLatitude:
-        base.actualDepartureStartedLatitude ?? edits.actualDepartureStartedLatitude,
+        base.actualDepartureStartedLatitude ??
+        edits.actualDepartureStartedLatitude,
       actualDepartureStartedLongitude:
-        base.actualDepartureStartedLongitude ?? edits.actualDepartureStartedLongitude,
-      actualDepartureEndedAt: base.actualDepartureEndedAt ?? edits.actualDepartureEndedAt,
+        base.actualDepartureStartedLongitude ??
+        edits.actualDepartureStartedLongitude,
+      actualDepartureEndedAt:
+        base.actualDepartureEndedAt ?? edits.actualDepartureEndedAt,
       actualDepartureEndedLatitude:
         base.actualDepartureEndedLatitude ?? edits.actualDepartureEndedLatitude,
       actualDepartureEndedLongitude:
-        base.actualDepartureEndedLongitude ?? edits.actualDepartureEndedLongitude,
+        base.actualDepartureEndedLongitude ??
+        edits.actualDepartureEndedLongitude,
     };
   }
 
@@ -262,13 +292,17 @@ export function TravelOrderSummaryPanel({
           const cached = await listAllCachedTravelOrders();
           setOrders(cached);
           if (cached.length === 0) {
-            setError("You are offline and no cached travel orders are available.");
+            setError(
+              "You are offline and no cached travel orders are available.",
+            );
           }
           return;
         }
         const res = await fetch("/api/travel-orders", { cache: "no-store" });
         if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          const body = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
           throw new Error(body.error ?? "Could not load travel orders.");
         }
         const body = (await res.json()) as { travelOrders?: TravelOrderDto[] };
@@ -288,7 +322,9 @@ export function TravelOrderSummaryPanel({
         const cached = await getCachedTravelOrdersForTask(scopedTaskId);
         setOrders(cached);
         if (cached.length === 0) {
-          setError("You are offline and no cached travel orders are available for this task.");
+          setError(
+            "You are offline and no cached travel orders are available for this task.",
+          );
         }
         return;
       }
@@ -306,7 +342,9 @@ export function TravelOrderSummaryPanel({
       setOrders(rows);
       await cacheTravelOrders(rows);
     } catch (err: unknown) {
-      const cached = await getCachedTravelOrdersForTask((taskId ?? "").trim()).catch(() => []);
+      const cached = await getCachedTravelOrdersForTask(
+        (taskId ?? "").trim(),
+      ).catch(() => []);
       const offline = !isBrowserOnline();
       if (cached.length > 0) {
         setOrders(cached);
@@ -358,7 +396,9 @@ export function TravelOrderSummaryPanel({
     if (body.action === "gate-pass-visit") {
       const visitAction = gp.visitAction === "end" ? "end" : "start";
       const capturedAt =
-        typeof gp.capturedAt === "string" ? gp.capturedAt : new Date().toISOString();
+        typeof gp.capturedAt === "string"
+          ? gp.capturedAt
+          : new Date().toISOString();
       const lat = typeof gp.latitude === "number" ? gp.latitude : null;
       const lng = typeof gp.longitude === "number" ? gp.longitude : null;
       overlay =
@@ -379,9 +419,13 @@ export function TravelOrderSummaryPanel({
       overlay = {
         gatePassIncluded: true,
         estDepartureAt:
-          typeof gp.estDepartureAt === "string" ? gp.estDepartureAt : order.estDepartureAt ?? null,
+          typeof gp.estDepartureAt === "string"
+            ? gp.estDepartureAt
+            : (order.estDepartureAt ?? null),
         estArrivalAt:
-          typeof gp.estArrivalAt === "string" ? gp.estArrivalAt : order.estArrivalAt ?? null,
+          typeof gp.estArrivalAt === "string"
+            ? gp.estArrivalAt
+            : (order.estArrivalAt ?? null),
       };
     }
     const merged = { ...order, ...overlay } as TravelOrderDto;
@@ -434,7 +478,10 @@ export function TravelOrderSummaryPanel({
     }
   }
 
-  async function captureGatePassActual(order: TravelOrderDto, visitAction: "start" | "end") {
+  async function captureGatePassActual(
+    order: TravelOrderDto,
+    visitAction: "start" | "end",
+  ) {
     const key = `gp-${visitAction}-${order.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -442,7 +489,9 @@ export function TravelOrderSummaryPanel({
     // Personnel-Guard Start/End stamps the signed-in guard into Guard on Duty.
     const signedInGuard = (session?.user?.name ?? "").trim();
     const startGuardOnDuty =
-      visitAction === "start" && (personnelGuard || gatePassOnly) && signedInGuard
+      visitAction === "start" &&
+      (personnelGuard || gatePassOnly) &&
+      signedInGuard
         ? signedInGuard
         : draft.startGuardOnDuty;
     const endGuardOnDuty =
@@ -450,7 +499,8 @@ export function TravelOrderSummaryPanel({
         ? signedInGuard
         : draft.endGuardOnDuty;
     if (
-      (visitAction === "start" && startGuardOnDuty !== draft.startGuardOnDuty) ||
+      (visitAction === "start" &&
+        startGuardOnDuty !== draft.startGuardOnDuty) ||
       (visitAction === "end" && endGuardOnDuty !== draft.endGuardOnDuty)
     ) {
       setGatePassEdits((prev) => ({
@@ -495,7 +545,10 @@ export function TravelOrderSummaryPanel({
     }
   }
 
-  function scheduleGatePassEstimateSave(orderId: string, draft: TravelOrderGatePassDraft) {
+  function scheduleGatePassEstimateSave(
+    orderId: string,
+    draft: TravelOrderGatePassDraft,
+  ) {
     const existing = gatePassTimers.current.get(orderId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
@@ -514,7 +567,9 @@ export function TravelOrderSummaryPanel({
             },
           });
         } catch (err: unknown) {
-          setActionError(err instanceof Error ? err.message : "Could not save Gate Pass.");
+          setActionError(
+            err instanceof Error ? err.message : "Could not save Gate Pass.",
+          );
         } finally {
           setBusyKey((prev) => (prev === `gp-est-${orderId}` ? null : prev));
         }
@@ -532,7 +587,7 @@ export function TravelOrderSummaryPanel({
     });
   }
 
-  async function approveOrder(order: TravelOrderDto) {
+  async function approveOrder(order: TravelOrderDto, remarks?: string) {
     setBusyKey(`approve-${order.id}`);
     setActionError(null);
     try {
@@ -541,7 +596,7 @@ export function TravelOrderSummaryPanel({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "approve-level" }),
+          body: JSON.stringify({ action: "approve-level", remarks }),
         },
       );
       const body = (await res.json().catch(() => ({}))) as {
@@ -553,7 +608,11 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(body.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not approve the travel order.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not approve the travel order.",
+      );
     } finally {
       setBusyKey(null);
     }
@@ -580,13 +639,21 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(body.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not confirm the travel order.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not confirm the travel order.",
+      );
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function rejectOrder(order: TravelOrderDto, asConfirmer: boolean, reason: string) {
+  async function rejectOrder(
+    order: TravelOrderDto,
+    asConfirmer: boolean,
+    reason: string,
+  ) {
     const trimmed = reason.trim();
     if (!trimmed) {
       setActionError("Please explain why you are declining this travel order.");
@@ -612,7 +679,11 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(body.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not decline the travel order.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not decline the travel order.",
+      );
     } finally {
       setBusyKey(null);
     }
@@ -643,7 +714,11 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(body.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not cancel the travel order.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not cancel the travel order.",
+      );
     } finally {
       setBusyKey(null);
     }
@@ -668,7 +743,11 @@ export function TravelOrderSummaryPanel({
       replaceOrder(body.travelOrder);
       onKpiSubmitted?.();
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not submit travel order as done.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not submit travel order as done.",
+      );
     } finally {
       setBusyKey(null);
     }
@@ -681,9 +760,16 @@ export function TravelOrderSummaryPanel({
   ): Promise<TravelOrderDto | null> {
     const order = orders.find((o) => o.id === orderId);
     if (!order) throw new Error("Travel order not found offline.");
-    const visitAction = body.visitAction === "end" ? "end" : body.visitAction === "start" ? "start" : null;
+    const visitAction =
+      body.visitAction === "end"
+        ? "end"
+        : body.visitAction === "start"
+          ? "start"
+          : null;
     const capturedAt =
-      typeof body.capturedAt === "string" ? body.capturedAt : new Date().toISOString();
+      typeof body.capturedAt === "string"
+        ? body.capturedAt
+        : new Date().toISOString();
     const lat = typeof body.latitude === "number" ? body.latitude : null;
     const lng = typeof body.longitude === "number" ? body.longitude : null;
     const locations = order.locations.map((loc) => {
@@ -714,7 +800,8 @@ export function TravelOrderSummaryPanel({
     });
     const overlay: Partial<TravelOrderDto> = { locations };
     const merged = { ...order, locations };
-    const next = (await applyLocalTravelOrderOverlay(orderId, overlay)) ?? merged;
+    const next =
+      (await applyLocalTravelOrderOverlay(orderId, overlay)) ?? merged;
     await upsertCachedTravelOrder(next);
     replaceOrder(next);
     await queueLocationPatch({
@@ -767,7 +854,9 @@ export function TravelOrderSummaryPanel({
     visitAction: "start" | "end",
   ) {
     if (loc.id.startsWith("local_loc_")) {
-      setActionError("This location is still syncing. Wait for sync, then use Start/End.");
+      setActionError(
+        "This location is still syncing. Wait for sync, then use Start/End.",
+      );
       return;
     }
     const key = `${visitAction}-${loc.id}`;
@@ -814,7 +903,8 @@ export function TravelOrderSummaryPanel({
     };
     const locations = [...order.locations, nextLoc];
     const merged = { ...order, locations };
-    const next = (await applyLocalTravelOrderOverlay(order.id, { locations })) ?? merged;
+    const next =
+      (await applyLocalTravelOrderOverlay(order.id, { locations })) ?? merged;
     await upsertCachedTravelOrder(next);
     replaceOrder(next);
     await queueAddLocation({
@@ -833,7 +923,9 @@ export function TravelOrderSummaryPanel({
       return;
     }
     if (order.locations.length >= 30) {
-      setActionError("This travel order already has the maximum number of locations.");
+      setActionError(
+        "This travel order already has the maximum number of locations.",
+      );
       return;
     }
     const key = `add-loc-${order.id}`;
@@ -872,13 +964,19 @@ export function TravelOrderSummaryPanel({
         throw err;
       }
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not add location.");
+      setActionError(
+        err instanceof Error ? err.message : "Could not add location.",
+      );
     } finally {
       setBusyKey(null);
     }
   }
 
-  function scheduleRemarksSave(orderId: string, locationId: string, remarks: string) {
+  function scheduleRemarksSave(
+    orderId: string,
+    locationId: string,
+    remarks: string,
+  ) {
     const key = locationId;
     const existing = remarksTimers.current.get(key);
     if (existing) clearTimeout(existing);
@@ -889,24 +987,39 @@ export function TravelOrderSummaryPanel({
         try {
           await patchLocation(orderId, locationId, { remarks });
         } catch (err: unknown) {
-          setActionError(err instanceof Error ? err.message : "Could not save remarks.");
+          setActionError(
+            err instanceof Error ? err.message : "Could not save remarks.",
+          );
         } finally {
-          setBusyKey((prev) => (prev === `remarks-${locationId}` ? null : prev));
+          setBusyKey((prev) =>
+            prev === `remarks-${locationId}` ? null : prev,
+          );
         }
       })();
     }, 500);
     remarksTimers.current.set(key, timer);
   }
 
-  async function uploadOrderAttachments(order: TravelOrderDto, fileList: FileList | File[] | null) {
-    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)) return;
+  async function uploadOrderAttachments(
+    order: TravelOrderDto,
+    fileList: FileList | File[] | null,
+  ) {
+    if (
+      !fileList ||
+      (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)
+    )
+      return;
     const existing = order.attachments ?? [];
     const remaining = MAX_TRAVEL_ORDER_ATTACHMENTS - existing.length;
     if (remaining <= 0) {
-      setActionError(`You can attach at most ${MAX_TRAVEL_ORDER_ATTACHMENTS} files.`);
+      setActionError(
+        `You can attach at most ${MAX_TRAVEL_ORDER_ATTACHMENTS} files.`,
+      );
       return;
     }
-    const files = (Array.isArray(fileList) ? fileList : Array.from(fileList)).slice(0, remaining);
+    const files = (
+      Array.isArray(fileList) ? fileList : Array.from(fileList)
+    ).slice(0, remaining);
     const key = `order-att-${order.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -926,13 +1039,18 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(payload.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not upload attachments.");
+      setActionError(
+        err instanceof Error ? err.message : "Could not upload attachments.",
+      );
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function removeOrderAttachment(order: TravelOrderDto, storedFileName: string) {
+  async function removeOrderAttachment(
+    order: TravelOrderDto,
+    storedFileName: string,
+  ) {
     const key = `rm-order-${order.id}-${storedFileName}`;
     setBusyKey(key);
     setActionError(null);
@@ -954,7 +1072,9 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(payload.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not remove attachment.");
+      setActionError(
+        err instanceof Error ? err.message : "Could not remove attachment.",
+      );
     } finally {
       setBusyKey(null);
     }
@@ -965,13 +1085,19 @@ export function TravelOrderSummaryPanel({
     loc: TravelOrderLocationDto,
     fileList: FileList | File[] | null,
   ) {
-    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)) return;
+    if (
+      !fileList ||
+      (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)
+    )
+      return;
     const remaining = MAX_LOCATION_IMAGES - loc.attachments.length;
     if (remaining <= 0) {
       setActionError(`At most ${MAX_LOCATION_IMAGES} images per location.`);
       return;
     }
-    const files = (Array.isArray(fileList) ? fileList : Array.from(fileList)).slice(0, remaining);
+    const files = (
+      Array.isArray(fileList) ? fileList : Array.from(fileList)
+    ).slice(0, remaining);
     const key = `img-${loc.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -991,29 +1117,36 @@ export function TravelOrderSummaryPanel({
       }
       replaceOrder(payload.travelOrder);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not upload images.");
+      setActionError(
+        err instanceof Error ? err.message : "Could not upload images.",
+      );
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function removeLocationImage(order: TravelOrderDto, loc: TravelOrderLocationDto, storedFileName: string) {
+  async function removeLocationImage(
+    order: TravelOrderDto,
+    loc: TravelOrderLocationDto,
+    storedFileName: string,
+  ) {
     const key = `rm-${loc.id}-${storedFileName}`;
     setBusyKey(key);
     setActionError(null);
     try {
-      await patchLocation(order.id, loc.id, { removeAttachment: storedFileName });
+      await patchLocation(order.id, loc.id, {
+        removeAttachment: storedFileName,
+      });
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Could not remove image.");
+      setActionError(
+        err instanceof Error ? err.message : "Could not remove image.",
+      );
     } finally {
       setBusyKey(null);
     }
   }
 
-  function openGpsPin(
-    loc: TravelOrderLocationDto,
-    kind: "start" | "end",
-  ) {
+  function openGpsPin(loc: TravelOrderLocationDto, kind: "start" | "end") {
     if (kind === "start") {
       if (loc.startedLatitude == null || loc.startedLongitude == null) return;
       setMapLoc({
@@ -1040,7 +1173,10 @@ export function TravelOrderSummaryPanel({
   function openGatePassGpsPin(order: TravelOrderDto, kind: "start" | "end") {
     const gp = gatePassValue(order);
     if (kind === "start") {
-      if (gp.actualDepartureStartedLatitude == null || gp.actualDepartureStartedLongitude == null) {
+      if (
+        gp.actualDepartureStartedLatitude == null ||
+        gp.actualDepartureStartedLongitude == null
+      ) {
         return;
       }
       setMapLoc({
@@ -1052,7 +1188,10 @@ export function TravelOrderSummaryPanel({
       });
       return;
     }
-    if (gp.actualDepartureEndedLatitude == null || gp.actualDepartureEndedLongitude == null) {
+    if (
+      gp.actualDepartureEndedLatitude == null ||
+      gp.actualDepartureEndedLongitude == null
+    ) {
       return;
     }
     setMapLoc({
@@ -1101,7 +1240,9 @@ export function TravelOrderSummaryPanel({
   const focusId = focusTravelOrderId?.trim() || null;
   // Employee Guard sees pending (SUBMITTED) and APPROVED Work Plans in the list.
   // Gate Pass Start/End remains limited to running / gate-pass-eligible rows below.
-  const visibleOrders = (focusId ? orders.filter((o) => o.id === focusId) : orders).filter(
+  const visibleOrders = (
+    focusId ? orders.filter((o) => o.id === focusId) : orders
+  ).filter(
     (o) =>
       !personnelGuard ||
       o.status === TRAVEL_ORDER_STATUS.SUBMITTED ||
@@ -1152,10 +1293,14 @@ export function TravelOrderSummaryPanel({
             const rejected = order.status === TRAVEL_ORDER_STATUS.REJECTED;
             const cancelled = order.status === TRAVEL_ORDER_STATUS.CANCELLED;
             const usesGatePass = workPlanUsesGatePass(order);
-            const showGatePassPage = usesGatePass && (!running || personnelGuard);
+            const showGatePassPage =
+              usesGatePass && (!running || personnelGuard);
             const allowGatePassActualCapture =
               personnelGuard && running && !rejected && !cancelled;
-            const isAssignedTraveler = isTravelOrderTraveler(operatorAgentId, order);
+            const isAssignedTraveler = isTravelOrderTraveler(
+              operatorAgentId,
+              order,
+            );
             const showLocationsTab = true;
             const gatePassPage: TravelOrderFormPage = showLocationsTab ? 4 : 3;
             const approvalsPage: TravelOrderFormPage = showLocationsTab ? 3 : 2;
@@ -1169,7 +1314,9 @@ export function TravelOrderSummaryPanel({
                   : 1;
             const rawFormPage = orderPages[order.id] ?? defaultPage;
             const formPage: TravelOrderFormPage =
-              !showGatePassPage && rawFormPage === gatePassPage ? 1 : rawFormPage;
+              !showGatePassPage && rawFormPage === gatePassPage
+                ? 1
+                : rawFormPage;
             return (
               <div
                 key={order.id}
@@ -1196,11 +1343,16 @@ export function TravelOrderSummaryPanel({
                     endBusy={busyKey === `gp-end-${order.id}`}
                     formatCapturedAt={formatCheckedAt}
                     onChange={(next) => {
-                      setGatePassEdits((prev) => ({ ...prev, [order.id]: next }));
+                      setGatePassEdits((prev) => ({
+                        ...prev,
+                        [order.id]: next,
+                      }));
                       if (gatePassOnly || personnelGuard) return;
                       scheduleGatePassEstimateSave(order.id, next);
                     }}
-                    onCaptureActual={(action) => void captureGatePassActual(order, action)}
+                    onCaptureActual={(action) =>
+                      void captureGatePassActual(order, action)
+                    }
                     onOpenGps={(kind) => openGatePassGpsPin(order, kind)}
                   />
                 ) : formPage === locationsPage ? (
@@ -1212,17 +1364,23 @@ export function TravelOrderSummaryPanel({
                       hasGatePass={usesGatePass}
                       locationsUnlocked={travelOrderLocationsUnlocked(order)}
                       gatePassOnly={gatePassOnly}
-                      allowCheckIn={!gatePassOnly && (canCheckIn || isAssignedTraveler)}
+                      allowCheckIn={
+                        !gatePassOnly && (canCheckIn || isAssignedTraveler)
+                      }
                       personnelGuard={Boolean(personnelGuard)}
                       busyKey={busyKey}
                       formatCheckedAt={formatCheckedAt}
                       resolveTaskId={resolveTaskId}
-                      onCaptureVisit={(loc, action) => void captureVisit(order, loc, action)}
+                      onCaptureVisit={(loc, action) =>
+                        void captureVisit(order, loc, action)
+                      }
                       onOpenGps={(loc, kind) => openGpsPin(loc, kind)}
                       onRemarksChange={(locationId, value) =>
                         scheduleRemarksSave(order.id, locationId, value)
                       }
-                      onUploadImages={(loc, files) => void uploadLocationImages(order, loc, files)}
+                      onUploadImages={(loc, files) =>
+                        void uploadLocationImages(order, loc, files)
+                      }
                       onRemoveImage={(loc, storedFileName) =>
                         void removeLocationImage(order, loc, storedFileName)
                       }
@@ -1240,7 +1398,7 @@ export function TravelOrderSummaryPanel({
                     canAssignWork={canAssignWork}
                     gatePassOnly={gatePassOnly}
                     busyKey={busyKey}
-                    onApprove={(o) => void approveOrder(o)}
+                    onApprove={(o, remarks) => void approveOrder(o, remarks)}
                     onConfirm={(o) => void confirmOrder(o)}
                     onDecline={(o, reason, asConfirmer) =>
                       void rejectOrder(o, asConfirmer === true, reason)
@@ -1254,13 +1412,20 @@ export function TravelOrderSummaryPanel({
           const approved = isTravelOrderApproved(order.status);
           const running = isTravelOrderRunning(order.status);
           const confirmed = order.status === TRAVEL_ORDER_STATUS.CONFIRMED;
-          const hierarchical = hasHierarchicalApprovals(order.approvalLevels ?? []);
+          const hierarchical = hasHierarchicalApprovals(
+            order.approvalLevels ?? [],
+          );
           const levels = order.approvalLevels ?? [];
           const actionableLevel = hierarchical
-            ? getOperatorActionableApprovalLevel(levels, operatorAgentId, { canAssignWork })
+            ? getOperatorActionableApprovalLevel(levels, operatorAgentId, {
+                canAssignWork,
+              })
             : null;
-          const unlockedLevels = hierarchical ? getUnlockedIncompleteLevels(levels) : [];
-          const hierarchyDone = hierarchical && isApprovalHierarchySatisfied(levels);
+          const unlockedLevels = hierarchical
+            ? getUnlockedIncompleteLevels(levels)
+            : [];
+          const hierarchyDone =
+            hierarchical && isApprovalHierarchySatisfied(levels);
           const canApproveThis =
             approveAllowed &&
             !gatePassOnly &&
@@ -1271,13 +1436,10 @@ export function TravelOrderSummaryPanel({
             );
           const canConfirmThis =
             !gatePassOnly &&
-            canConfirmTravelOrderNow(
-              operatorAgentId,
-              order,
-              { canAssignWork },
-            );
+            canConfirmTravelOrderNow(operatorAgentId, order, { canAssignWork });
           const isConfirmerThis =
-            !gatePassOnly && isTravelOrderDesignatedConfirmer(operatorAgentId, order);
+            !gatePassOnly &&
+            isTravelOrderDesignatedConfirmer(operatorAgentId, order);
           const confirmBlockReason = travelOrderConfirmBlockReason(order);
           const confirmReady = confirmBlockReason === null;
           const locationsUnlocked = travelOrderLocationsUnlocked(order);
@@ -1286,14 +1448,21 @@ export function TravelOrderSummaryPanel({
           const cancelled = order.status === TRAVEL_ORDER_STATUS.CANCELLED;
           const canCancelThis =
             !gatePassOnly && canCancelTravelOrderNow(operatorAgentId, order);
-          const checkedCount = order.locations.filter((l) => l.endedAt || l.checkedAt).length;
+          const checkedCount = order.locations.filter(
+            (l) => l.endedAt || l.checkedAt,
+          ).length;
           const totalCount = order.locations.length;
           const liveKpiPercent =
             totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
           const kpiAlreadySubmitted = order.kpiSubmittedAt != null;
-          const isAssignedTraveler = isTravelOrderTraveler(operatorAgentId, order);
-          const allowCheckIn = !gatePassOnly && (canCheckIn || isAssignedTraveler);
-          const canSubmitDone = !gatePassOnly && running && allowCheckIn && !kpiAlreadySubmitted;
+          const isAssignedTraveler = isTravelOrderTraveler(
+            operatorAgentId,
+            order,
+          );
+          const allowCheckIn =
+            !gatePassOnly && (canCheckIn || isAssignedTraveler);
+          const canSubmitDone =
+            !gatePassOnly && running && allowCheckIn && !kpiAlreadySubmitted;
           const canAddLocationWhileRunning =
             !gatePassOnly &&
             approved &&
@@ -1308,10 +1477,7 @@ export function TravelOrderSummaryPanel({
           const showGatePassPage = !running || personnelGuard;
           /** Only Personnel-Guard captures Gate Pass Start/End / Guard on Duty (APPROVED). */
           const allowGatePassActualCapture =
-            personnelGuard &&
-            running &&
-            !rejected &&
-            !cancelled;
+            personnelGuard && running && !rejected && !cancelled;
 
           const defaultPage: TravelOrderFormPage =
             personnelGuard && running && showGatePassPage
@@ -1324,12 +1490,11 @@ export function TravelOrderSummaryPanel({
           const rawFormPage = orderPages[order.id] ?? defaultPage;
           const formPage: TravelOrderFormPage =
             !showGatePassPage && rawFormPage === 3 ? 1 : rawFormPage;
-          const flatApprovers =
-            order.approvedByAgents?.length
-              ? order.approvedByAgents
-              : order.approvedByAgent
-                ? [order.approvedByAgent]
-                : [];
+          const flatApprovers = order.approvedByAgents?.length
+            ? order.approvedByAgents
+            : order.approvedByAgent
+              ? [order.approvedByAgent]
+              : [];
 
           return (
             <div
@@ -1351,19 +1516,23 @@ export function TravelOrderSummaryPanel({
                 <div className="space-y-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 dark:text-rose-200">
                   <p className="text-xs font-semibold text-rose-700 dark:text-rose-200">
                     This travel order was declined
-                    {order.rejectedByAgent?.name ? ` by ${order.rejectedByAgent.name}` : ""}
+                    {order.rejectedByAgent?.name
+                      ? ` by ${order.rejectedByAgent.name}`
+                      : ""}
                     {order.rejectedAtLevel != null
                       ? ` at ${travelOrderApprovedByLabel(
                           isApprovalLevelOptional(
-                            levels.find((l) => l.level === order.rejectedAtLevel),
+                            levels.find(
+                              (l) => l.level === order.rejectedAtLevel,
+                            ),
                           ),
                           order.rejectedAtLevel,
                           levels.length,
                         )}`
                       : order.rejectedByAgent
                         ? " at confirmation"
-                        : ""}
-                    {" "}and cannot proceed.
+                        : ""}{" "}
+                    and cannot proceed.
                   </p>
                   {order.rejectionReason ? (
                     <div className="space-y-0.5">
@@ -1398,7 +1567,10 @@ export function TravelOrderSummaryPanel({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-400/60 bg-zinc-500/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200"
                       >
                         {busyKey === `cancel-${order.id}` ? (
-                          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                          <Loader2
+                            className="size-3.5 animate-spin"
+                            aria-hidden
+                          />
                         ) : null}
                         Cancel T.O.
                       </button>
@@ -1421,10 +1593,16 @@ export function TravelOrderSummaryPanel({
                   {(() => {
                     const attachments = order.attachments ?? [];
                     const canManageAttachments =
-                      !gatePassOnly && approved && allowCheckIn && !rejected && !cancelled;
-                    const remainingSlots = MAX_TRAVEL_ORDER_ATTACHMENTS - attachments.length;
+                      !gatePassOnly &&
+                      approved &&
+                      allowCheckIn &&
+                      !rejected &&
+                      !cancelled;
+                    const remainingSlots =
+                      MAX_TRAVEL_ORDER_ATTACHMENTS - attachments.length;
                     const uploadBusy = busyKey === `order-att-${order.id}`;
-                    if (!canManageAttachments && attachments.length === 0) return null;
+                    if (!canManageAttachments && attachments.length === 0)
+                      return null;
                     return (
                       <div className="space-y-2">
                         <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-600 dark:text-zinc-400">
@@ -1435,9 +1613,14 @@ export function TravelOrderSummaryPanel({
                             {attachments.map((att) => {
                               const href = `/api/kpi-maintenance/${encodeURIComponent(resolveTaskId(order.id))}/travel-orders/${encodeURIComponent(order.id)}/files/${encodeURIComponent(att.storedFileName)}`;
                               const isImage = isTravelOrderFileImage(att);
-                              const removing = busyKey === `rm-order-${order.id}-${att.storedFileName}`;
+                              const removing =
+                                busyKey ===
+                                `rm-order-${order.id}-${att.storedFileName}`;
                               return (
-                                <li key={att.storedFileName} className="relative">
+                                <li
+                                  key={att.storedFileName}
+                                  className="relative"
+                                >
                                   {isImage ? (
                                     <a
                                       href={href}
@@ -1461,8 +1644,13 @@ export function TravelOrderSummaryPanel({
                                       className="inline-flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                                       title={att.originalName}
                                     >
-                                      <FileText className="size-3.5 shrink-0" aria-hidden />
-                                      <span className="truncate">{att.originalName}</span>
+                                      <FileText
+                                        className="size-3.5 shrink-0"
+                                        aria-hidden
+                                      />
+                                      <span className="truncate">
+                                        {att.originalName}
+                                      </span>
                                     </a>
                                   )}
                                   {canManageAttachments ? (
@@ -1470,13 +1658,19 @@ export function TravelOrderSummaryPanel({
                                       type="button"
                                       disabled={removing || uploadBusy}
                                       onClick={() =>
-                                        void removeOrderAttachment(order, att.storedFileName)
+                                        void removeOrderAttachment(
+                                          order,
+                                          att.storedFileName,
+                                        )
                                       }
                                       className="absolute -right-1.5 -top-1.5 rounded-full border border-zinc-300 bg-white p-0.5 text-zinc-600 shadow-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300"
                                       title="Remove attachment"
                                     >
                                       {removing ? (
-                                        <Loader2 className="size-3 animate-spin" aria-hidden />
+                                        <Loader2
+                                          className="size-3 animate-spin"
+                                          aria-hidden
+                                        />
                                       ) : (
                                         <X className="size-3" aria-hidden />
                                       )}
@@ -1496,11 +1690,14 @@ export function TravelOrderSummaryPanel({
                             busy={uploadBusy}
                             browseLabel={uploadBusy ? "Uploading…" : "Browse"}
                             hint={`Paste (Ctrl+V), drop, or browse · ${attachments.length}/${MAX_TRAVEL_ORDER_ATTACHMENTS} · PDF, Word, Excel, images`}
-                            onFiles={(files) => void uploadOrderAttachments(order, files)}
+                            onFiles={(files) =>
+                              void uploadOrderAttachments(order, files)
+                            }
                           />
                         ) : canManageAttachments ? (
                           <span className="text-[10px] text-zinc-500">
-                            {attachments.length}/{MAX_TRAVEL_ORDER_ATTACHMENTS} · attachment limit reached
+                            {attachments.length}/{MAX_TRAVEL_ORDER_ATTACHMENTS}{" "}
+                            · attachment limit reached
                           </span>
                         ) : null}
                       </div>
@@ -1567,7 +1764,9 @@ export function TravelOrderSummaryPanel({
                       Vehicle
                     </p>
                     <p className="text-sm text-zinc-700 dark:text-zinc-300">
-                      {order.vehicle ? travelOrderVehicleLabel(order.vehicle) : "—"}
+                      {order.vehicle
+                        ? travelOrderVehicleLabel(order.vehicle)
+                        : "—"}
                     </p>
                   </div>
 
@@ -1582,12 +1781,16 @@ export function TravelOrderSummaryPanel({
                     busyKey={busyKey}
                     formatCheckedAt={formatCheckedAt}
                     resolveTaskId={resolveTaskId}
-                    onCaptureVisit={(loc, action) => void captureVisit(order, loc, action)}
+                    onCaptureVisit={(loc, action) =>
+                      void captureVisit(order, loc, action)
+                    }
                     onOpenGps={(loc, kind) => openGpsPin(loc, kind)}
                     onRemarksChange={(locationId, value) =>
                       scheduleRemarksSave(order.id, locationId, value)
                     }
-                    onUploadImages={(loc, files) => void uploadLocationImages(order, loc, files)}
+                    onUploadImages={(loc, files) =>
+                      void uploadLocationImages(order, loc, files)
+                    }
                     onRemoveImage={(loc, storedFileName) =>
                       void removeLocationImage(order, loc, storedFileName)
                     }
@@ -1595,7 +1798,10 @@ export function TravelOrderSummaryPanel({
                     newLocationDraft={newLocationDrafts[order.id] ?? ""}
                     addLocationBusy={busyKey === `add-loc-${order.id}`}
                     onNewLocationDraftChange={(value) =>
-                      setNewLocationDrafts((prev) => ({ ...prev, [order.id]: value }))
+                      setNewLocationDrafts((prev) => ({
+                        ...prev,
+                        [order.id]: value,
+                      }))
                     }
                     onAddLocation={() => void addLocationWhileRunning(order)}
                   />
@@ -1604,8 +1810,8 @@ export function TravelOrderSummaryPanel({
                     {canSubmitDone ? (
                       <div className="space-y-1.5">
                         <p className="text-[11px] text-zinc-500">
-                          KPI preview: {checkedCount}/{totalCount} completed · {liveKpiPercent}%
-                          {" "}(formula: completed ÷ total × 100)
+                          KPI preview: {checkedCount}/{totalCount} completed ·{" "}
+                          {liveKpiPercent}% (formula: completed ÷ total × 100)
                         </p>
                         <button
                           type="button"
@@ -1614,22 +1820,24 @@ export function TravelOrderSummaryPanel({
                           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {busyKey === `done-${order.id}` ? (
-                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                            <Loader2
+                              className="size-3.5 animate-spin"
+                              aria-hidden
+                            />
                           ) : null}
                           Submit as Done
                         </button>
                       </div>
                     ) : kpiAlreadySubmitted ? (
                       <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        KPI recorded: {order.kpiPercent ?? liveKpiPercent}% ({checkedCount}/
-                        {totalCount} completed)
+                        KPI recorded: {order.kpiPercent ?? liveKpiPercent}% (
+                        {checkedCount}/{totalCount} completed)
                         {order.kpiSubmittedAt
                           ? ` · ${formatCheckedAt(order.kpiSubmittedAt)}`
                           : ""}
                       </p>
                     ) : null}
                   </div>
-
                 </>
               ) : formPage === 2 ? (
                 <>
@@ -1651,13 +1859,16 @@ export function TravelOrderSummaryPanel({
                         : null}
                       {hierarchical &&
                       hierarchyDone &&
-                      (approved || order.status === TRAVEL_ORDER_STATUS.SUBMITTED)
+                      (approved ||
+                        order.status === TRAVEL_ORDER_STATUS.SUBMITTED)
                         ? " · all required approvals done"
                         : null}
                       {hierarchical && rejected && order.rejectedAtLevel != null
                         ? ` · declined at ${travelOrderApprovedByLabel(
                             isApprovalLevelOptional(
-                              levels.find((l) => l.level === order.rejectedAtLevel),
+                              levels.find(
+                                (l) => l.level === order.rejectedAtLevel,
+                              ),
                             ),
                             order.rejectedAtLevel,
                             levels.length,
@@ -1678,145 +1889,166 @@ export function TravelOrderSummaryPanel({
                             "flex w-max min-w-full items-stretch gap-3 rounded-lg border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-700 dark:bg-zinc-900/40",
                           )}
                         >
-                        {sortTravelOrderLevelsByDisplayLayer(levels).map((lvl, index) => {
-                          const totalLevels = levels.length;
-                          const done = Boolean(lvl.approvedAt);
-                          const optional = isApprovalLevelOptional(lvl);
-                          const declinedHere =
-                            rejected &&
-                            order.rejectedAtLevel != null &&
-                            order.rejectedAtLevel === lvl.level;
-                          const closedAfterDecline =
-                            rejected &&
-                            order.rejectedAtLevel != null &&
-                            lvl.level > order.rejectedAtLevel;
-                          const unlocked =
-                            !rejected &&
-                            order.status === TRAVEL_ORDER_STATUS.SUBMITTED &&
-                            !done &&
-                            isApprovalLevelUnlocked(levels, lvl.level);
-                          const skipped =
-                            !done &&
-                            !declinedHere &&
-                            !closedAfterDecline &&
-                            (approved || hierarchyDone) &&
-                            !unlocked;
-                          const nameClass = declinedHere
-                            ? "text-rose-700 dark:text-rose-300"
-                            : done
-                              ? "text-emerald-800 dark:text-emerald-300"
-                              : unlocked
-                                ? "text-orange-800 dark:text-orange-300"
-                                : skipped
-                                  ? "text-sky-700 dark:text-sky-300"
-                                  : "text-zinc-400 dark:text-zinc-600";
-                          return (
-                            <div
-                              key={`${order.id}-lvl-${lvl.level}`}
-                              className="flex w-[13.5rem] shrink-0 flex-col self-stretch sm:w-[14.5rem]"
-                            >
-                              {index > 0 ? (
-                                <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                                  then →
-                                </p>
-                              ) : (
-                                <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-transparent select-none">
-                                  start
-                                </p>
-                              )}
-                              <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-lg border border-zinc-200 bg-white/80 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-950/50">
-                              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-500">
-                                <span
-                                  className={
-                                    optional
+                          {sortTravelOrderLevelsByDisplayLayer(levels).map(
+                            (lvl, index) => {
+                              const totalLevels = levels.length;
+                              const done = Boolean(lvl.approvedAt);
+                              const optional = isApprovalLevelOptional(lvl);
+                              const declinedHere =
+                                rejected &&
+                                order.rejectedAtLevel != null &&
+                                order.rejectedAtLevel === lvl.level;
+                              const closedAfterDecline =
+                                rejected &&
+                                order.rejectedAtLevel != null &&
+                                lvl.level > order.rejectedAtLevel;
+                              const unlocked =
+                                !rejected &&
+                                order.status ===
+                                  TRAVEL_ORDER_STATUS.SUBMITTED &&
+                                !done &&
+                                isApprovalLevelUnlocked(levels, lvl.level);
+                              const skipped =
+                                !done &&
+                                !declinedHere &&
+                                !closedAfterDecline &&
+                                (approved || hierarchyDone) &&
+                                !unlocked;
+                              const nameClass = declinedHere
+                                ? "text-rose-700 dark:text-rose-300"
+                                : done
+                                  ? "text-emerald-800 dark:text-emerald-300"
+                                  : unlocked
+                                    ? "text-orange-800 dark:text-orange-300"
+                                    : skipped
                                       ? "text-sky-700 dark:text-sky-300"
-                                      : "text-zinc-500 dark:text-zinc-500"
-                                  }
+                                      : "text-zinc-400 dark:text-zinc-600";
+                              return (
+                                <div
+                                  key={`${order.id}-lvl-${lvl.level}`}
+                                  className="flex w-[13.5rem] shrink-0 flex-col self-stretch sm:w-[14.5rem]"
                                 >
-                                  {travelOrderApprovedByLabel(optional, lvl.level, totalLevels)}
-                                </span>
-                              </p>
-                              <p
-                                className={`mt-1 break-words text-sm font-medium leading-snug ${nameClass}`}
-                              >
-                                {lvl.agent?.name ?? "—"}
-                              </p>
-                              {declinedHere ? (
-                                <p className="mt-0.5 text-[11px] text-rose-700 dark:text-rose-300">
-                                  Declined
-                                  {order.rejectedByAgent?.name
-                                    ? ` by ${order.rejectedByAgent.name}`
-                                    : lvl.agent?.name
-                                      ? ` by ${lvl.agent.name}`
-                                      : ""}
-                                  {order.rejectedAt
-                                    ? ` · ${formatCheckedAt(order.rejectedAt)}`
-                                    : ""}
-                                </p>
-                              ) : done ? (
-                                <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-                                  Approved
-                                  {lvl.approvedAt
-                                    ? ` · ${formatCheckedAt(lvl.approvedAt)}`
-                                    : ""}
-                                  {optional ? " · optional" : ""}
-                                </p>
-                              ) : unlocked ? (
-                                <p className="mt-0.5 text-[11px] text-orange-700 dark:text-orange-300">
-                                  Pending — actionable now
-                                  {optional
-                                    ? " · optional; not in the required chain"
-                                    : ""}
-                                </p>
-                              ) : skipped ? (
-                                <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
-                                  {optional
-                                    ? "Skipped — optional; all required approvals are done"
-                                    : "Skipped — not required after hierarchy completed"}
-                                </p>
-                              ) : closedAfterDecline ? (
-                                <p className="mt-0.5 text-[11px] text-zinc-500">
-                                  Closed — declined at{" "}
-                                  {travelOrderApprovedByLabel(
-                                    isApprovalLevelOptional(
-                                      levels.find((l) => l.level === order.rejectedAtLevel),
-                                    ),
-                                    order.rejectedAtLevel ?? undefined,
-                                    totalLevels,
+                                  {index > 0 ? (
+                                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                                      then →
+                                    </p>
+                                  ) : (
+                                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-transparent select-none">
+                                      start
+                                    </p>
                                   )}
-                                </p>
-                              ) : (
-                                <p className="mt-0.5 text-[11px] text-zinc-500">
-                                  Waiting for lower layer(s)
-                                </p>
-                              )}
-                              {canApproveThis &&
-                              actionableLevel &&
-                              actionableLevel.level === lvl.level ? (
-                                <ApprovalDecisionControls
-                                  className="mt-2"
-                                  compact
-                                  busy={
-                                    busyKey === `approve-${order.id}` ||
-                                    busyKey === `reject-${order.id}`
-                                  }
-                                  approveLabel="Approve"
-                                  rejectLabel="Reject"
-                                  remarksPlaceholder="Optional for approve — required if you reject"
-                                  onApprove={() => void approveOrder(order)}
-                                  onReject={(remarks) => void rejectOrder(order, false, remarks)}
-                                />
-                              ) : null}
-                              </div>
-                            </div>
-                          );
-                        })}
+                                  <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-lg border border-zinc-200 bg-white/80 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-950/50">
+                                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-500">
+                                      <span
+                                        className={
+                                          optional
+                                            ? "text-sky-700 dark:text-sky-300"
+                                            : "text-zinc-500 dark:text-zinc-500"
+                                        }
+                                      >
+                                        {travelOrderApprovedByLabel(
+                                          optional,
+                                          lvl.level,
+                                          totalLevels,
+                                        )}
+                                      </span>
+                                    </p>
+                                    <p
+                                      className={`mt-1 break-words text-sm font-medium leading-snug ${nameClass}`}
+                                    >
+                                      {lvl.agent?.name ?? "—"}
+                                    </p>
+                                    {declinedHere ? (
+                                      <p className="mt-0.5 text-[11px] text-rose-700 dark:text-rose-300">
+                                        Declined
+                                        {order.rejectedByAgent?.name
+                                          ? ` by ${order.rejectedByAgent.name}`
+                                          : lvl.agent?.name
+                                            ? ` by ${lvl.agent.name}`
+                                            : ""}
+                                        {order.rejectedAt
+                                          ? ` · ${formatCheckedAt(order.rejectedAt)}`
+                                          : ""}
+                                      </p>
+                                    ) : done ? (
+                                      <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                                        Approved
+                                        {lvl.approvedAt
+                                          ? ` · ${formatCheckedAt(lvl.approvedAt)}`
+                                          : ""}
+                                        {optional ? " · optional" : ""}
+                                      </p>
+                                    ) : unlocked ? (
+                                      <p className="mt-0.5 text-[11px] text-orange-700 dark:text-orange-300">
+                                        Pending — actionable now
+                                        {optional
+                                          ? " · optional; not in the required chain"
+                                          : ""}
+                                      </p>
+                                    ) : skipped ? (
+                                      <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+                                        {optional
+                                          ? "Skipped — optional; all required approvals are done"
+                                          : "Skipped — not required after hierarchy completed"}
+                                      </p>
+                                    ) : closedAfterDecline ? (
+                                      <p className="mt-0.5 text-[11px] text-zinc-500">
+                                        Closed — declined at{" "}
+                                        {travelOrderApprovedByLabel(
+                                          isApprovalLevelOptional(
+                                            levels.find(
+                                              (l) =>
+                                                l.level ===
+                                                order.rejectedAtLevel,
+                                            ),
+                                          ),
+                                          order.rejectedAtLevel ?? undefined,
+                                          totalLevels,
+                                        )}
+                                      </p>
+                                    ) : (
+                                      <p className="mt-0.5 text-[11px] text-zinc-500">
+                                        Waiting for lower layer(s)
+                                      </p>
+                                    )}
+                                    {canApproveThis &&
+                                    actionableLevel &&
+                                    actionableLevel.level === lvl.level ? (
+                                      <ApprovalDecisionControls
+                                        className="mt-2"
+                                        compact
+                                        busy={
+                                          busyKey === `approve-${order.id}` ||
+                                          busyKey === `reject-${order.id}`
+                                        }
+                                        approveLabel="Approve"
+                                        rejectLabel="Reject"
+                                        remarksPlaceholder="Optional for approve — required if you reject"
+                                        onApprove={(remarks) =>
+                                          void approveOrder(order, remarks)
+                                        }
+                                        onReject={(remarks) =>
+                                          void rejectOrder(
+                                            order,
+                                            false,
+                                            remarks,
+                                          )
+                                        }
+                                      />
+                                    ) : null}
+                                  </div>
+                                </div>
+                              );
+                            },
+                          )}
                         </div>
                       </div>
                     ) : (
                       <div
                         className={cn(
-                          travelOrderApprovalGridClass(Math.max(flatApprovers.length, 1)),
+                          travelOrderApprovalGridClass(
+                            Math.max(flatApprovers.length, 1),
+                          ),
                           "rounded-lg border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-700 dark:bg-zinc-900/40",
                         )}
                       >
@@ -1827,38 +2059,47 @@ export function TravelOrderSummaryPanel({
                               (agent.id === operatorAgentId ||
                                 (!operatorAgentId && index === 0) ||
                                 (operatorAgentId != null &&
-                                  !flatApprovers.some((a) => a.id === operatorAgentId) &&
+                                  !flatApprovers.some(
+                                    (a) => a.id === operatorAgentId,
+                                  ) &&
                                   index === 0));
                             return (
-                            <div key={`${order.id}-approver-${agent.id}`} className="min-w-0 self-start">
-                              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
-                                Approver
-                              </p>
-                              <p
-                                className={`mt-1 break-words text-sm font-medium leading-snug ${
-                                  approved
-                                    ? "text-emerald-800 dark:text-emerald-300"
-                                    : "text-zinc-700 dark:text-zinc-300"
-                                }`}
+                              <div
+                                key={`${order.id}-approver-${agent.id}`}
+                                className="min-w-0 self-start"
                               >
-                                {agent.name}
-                              </p>
-                              {showApproveUnderName ? (
-                                <ApprovalDecisionControls
-                                  className="mt-2"
-                                  compact
-                                  busy={
-                                    busyKey === `approve-${order.id}` ||
-                                    busyKey === `reject-${order.id}`
-                                  }
-                                  approveLabel="Approve"
-                                  rejectLabel="Reject"
-                                  remarksPlaceholder="Optional for approve — required if you reject"
-                                  onApprove={() => void approveOrder(order)}
-                                  onReject={(remarks) => void rejectOrder(order, false, remarks)}
-                                />
-                              ) : null}
-                            </div>
+                                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+                                  Approver
+                                </p>
+                                <p
+                                  className={`mt-1 break-words text-sm font-medium leading-snug ${
+                                    approved
+                                      ? "text-emerald-800 dark:text-emerald-300"
+                                      : "text-zinc-700 dark:text-zinc-300"
+                                  }`}
+                                >
+                                  {agent.name}
+                                </p>
+                                {showApproveUnderName ? (
+                                  <ApprovalDecisionControls
+                                    className="mt-2"
+                                    compact
+                                    busy={
+                                      busyKey === `approve-${order.id}` ||
+                                      busyKey === `reject-${order.id}`
+                                    }
+                                    approveLabel="Approve"
+                                    rejectLabel="Reject"
+                                    remarksPlaceholder="Optional for approve — required if you reject"
+                                    onApprove={(remarks) =>
+                                      void approveOrder(order, remarks)
+                                    }
+                                    onReject={(remarks) =>
+                                      void rejectOrder(order, false, remarks)
+                                    }
+                                  />
+                                ) : null}
+                              </div>
                             );
                           })
                         ) : (
@@ -1880,8 +2121,12 @@ export function TravelOrderSummaryPanel({
                                 approveLabel="Approve"
                                 rejectLabel="Reject"
                                 remarksPlaceholder="Optional for approve — required if you reject"
-                                onApprove={() => void approveOrder(order)}
-                                onReject={(remarks) => void rejectOrder(order, false, remarks)}
+                                onApprove={(remarks) =>
+                                  void approveOrder(order, remarks)
+                                }
+                                onReject={(remarks) =>
+                                  void rejectOrder(order, false, remarks)
+                                }
                               />
                             ) : null}
                           </div>
@@ -1895,7 +2140,9 @@ export function TravelOrderSummaryPanel({
                     order.rejectedByAgent ? (
                       <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
                         Declined at confirmation by {order.rejectedByAgent.name}
-                        {order.rejectedAt ? ` · ${formatCheckedAt(order.rejectedAt)}` : ""}
+                        {order.rejectedAt
+                          ? ` · ${formatCheckedAt(order.rejectedAt)}`
+                          : ""}
                       </p>
                     ) : null}
                   </div>
@@ -1944,7 +2191,9 @@ export function TravelOrderSummaryPanel({
                             approveDisabled={!canConfirmThis || !confirmReady}
                             remarksPlaceholder="Optional for confirm — required if you reject"
                             onApprove={() => void confirmOrder(order)}
-                            onReject={(remarks) => void rejectOrder(order, true, remarks)}
+                            onReject={(remarks) =>
+                              void rejectOrder(order, true, remarks)
+                            }
                           />
                           {!confirmReady ? (
                             <p className="text-[11px] text-zinc-500">
@@ -1954,7 +2203,9 @@ export function TravelOrderSummaryPanel({
                           ) : null}
                         </div>
                       ) : order.confirmationByAgentId && approved ? (
-                        <p className="mt-1 text-[11px] text-zinc-500">Waiting for confirmation</p>
+                        <p className="mt-1 text-[11px] text-zinc-500">
+                          Waiting for confirmation
+                        </p>
                       ) : null}
                     </div>
                   </div>
@@ -1966,7 +2217,8 @@ export function TravelOrderSummaryPanel({
                   !gatePassValue(order).estArrivalAt &&
                   !gatePassValue(order).actualDepartureStartedAt ? (
                     <p className="rounded-lg border border-dashed border-zinc-300 px-2.5 py-2 text-[11px] text-zinc-500 dark:border-zinc-700">
-                      Gate Pass was skipped at creation. You can still fill it in below.
+                      Gate Pass was skipped at creation. You can still fill it
+                      in below.
                     </p>
                   ) : null}
                   <TravelOrderGatePassFields
@@ -1983,12 +2235,17 @@ export function TravelOrderSummaryPanel({
                     endBusy={busyKey === `gp-end-${order.id}`}
                     formatCapturedAt={formatCheckedAt}
                     onChange={(next) => {
-                      setGatePassEdits((prev) => ({ ...prev, [order.id]: next }));
+                      setGatePassEdits((prev) => ({
+                        ...prev,
+                        [order.id]: next,
+                      }));
                       // gatePassOnly / Guard: local Guard-on-Duty only; do not persist estimates.
                       if (gatePassOnly || personnelGuard) return;
                       scheduleGatePassEstimateSave(order.id, next);
                     }}
-                    onCaptureActual={(action) => void captureGatePassActual(order, action)}
+                    onCaptureActual={(action) =>
+                      void captureGatePassActual(order, action)
+                    }
                     onOpenGps={(kind) => openGatePassGpsPin(order, kind)}
                   />
                 </div>

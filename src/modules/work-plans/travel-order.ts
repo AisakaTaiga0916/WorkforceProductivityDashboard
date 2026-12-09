@@ -111,11 +111,14 @@ export function emptyGatePassDraft(
     estDepartureAt: partial?.estDepartureAt ?? "",
     estArrivalAt: partial?.estArrivalAt ?? "",
     actualDepartureStartedAt: partial?.actualDepartureStartedAt ?? null,
-    actualDepartureStartedLatitude: partial?.actualDepartureStartedLatitude ?? null,
-    actualDepartureStartedLongitude: partial?.actualDepartureStartedLongitude ?? null,
+    actualDepartureStartedLatitude:
+      partial?.actualDepartureStartedLatitude ?? null,
+    actualDepartureStartedLongitude:
+      partial?.actualDepartureStartedLongitude ?? null,
     actualDepartureEndedAt: partial?.actualDepartureEndedAt ?? null,
     actualDepartureEndedLatitude: partial?.actualDepartureEndedLatitude ?? null,
-    actualDepartureEndedLongitude: partial?.actualDepartureEndedLongitude ?? null,
+    actualDepartureEndedLongitude:
+      partial?.actualDepartureEndedLongitude ?? null,
     startGuardOnDuty: partial?.startGuardOnDuty ?? "",
     endGuardOnDuty: partial?.endGuardOnDuty ?? "",
   };
@@ -124,14 +127,16 @@ export function emptyGatePassDraft(
 export function gatePassDraftHasAnyData(gp: TravelOrderGatePassDraft): boolean {
   return Boolean(
     gp.estDepartureAt.trim() ||
-      gp.estArrivalAt.trim() ||
-      gp.actualDepartureStartedAt ||
-      gp.actualDepartureEndedAt,
+    gp.estArrivalAt.trim() ||
+    gp.actualDepartureStartedAt ||
+    gp.actualDepartureEndedAt,
   );
 }
 
 /** Validate Gate Pass only when the user opted in or entered any field. */
-export function validateTravelOrderGatePass(gp: TravelOrderGatePassDraft): string | null {
+export function validateTravelOrderGatePass(
+  gp: TravelOrderGatePassDraft,
+): string | null {
   if (!gp.included && !gatePassDraftHasAnyData(gp)) return null;
 
   const dep = gp.estDepartureAt.trim();
@@ -162,7 +167,9 @@ export function validateTravelOrderGatePass(gp: TravelOrderGatePassDraft): strin
 }
 
 /** Convert datetime-local / ISO string to Date, or null when empty/invalid. */
-export function parseOptionalDateTimeInput(raw: string | null | undefined): Date | null {
+export function parseOptionalDateTimeInput(
+  raw: string | null | undefined,
+): Date | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
   const ms = Date.parse(raw.trim());
   if (!Number.isFinite(ms)) return null;
@@ -190,15 +197,22 @@ export const TRAVEL_ORDER_VEHICLE_OPTIONS = [
   { value: "OTHER", label: "Other" },
 ] as const;
 
-export type TravelOrderVehicleValue = (typeof TRAVEL_ORDER_VEHICLE_OPTIONS)[number]["value"];
+export type TravelOrderVehicleValue =
+  (typeof TRAVEL_ORDER_VEHICLE_OPTIONS)[number]["value"];
 
-export function travelOrderVehicleLabel(value: string | null | undefined): string {
+export function travelOrderVehicleLabel(
+  value: string | null | undefined,
+): string {
   if (!value?.trim()) return "—";
-  const found = TRAVEL_ORDER_VEHICLE_OPTIONS.find((o) => o.value === value.trim());
+  const found = TRAVEL_ORDER_VEHICLE_OPTIONS.find(
+    (o) => o.value === value.trim(),
+  );
   return found?.label ?? value.trim();
 }
 
-export function isValidTravelOrderVehicle(value: string): value is TravelOrderVehicleValue {
+export function isValidTravelOrderVehicle(
+  value: string,
+): value is TravelOrderVehicleValue {
   return TRAVEL_ORDER_VEHICLE_OPTIONS.some((o) => o.value === value);
 }
 
@@ -212,6 +226,8 @@ export type TravelOrderApprovalLevelDto = {
   approvedAt: string | null;
   approvedByAgentId: string | null;
   approvedByAgent: TravelOrderAgentRef | null;
+  /** Optional comment submitted with this approval decision. */
+  remarks?: string | null;
   /** Optional levels can early-complete the chain and do not block later required levels. */
   optional?: boolean;
   /** Alternate approvers stored on this seat who may also approve it. */
@@ -242,14 +258,17 @@ export type TravelOrderLocationDto = {
   sortOrder: number;
 };
 
-export type TravelOrderLocationVisitStatus = "pending" | "in_progress" | "completed";
+export type TravelOrderLocationVisitStatus =
+  "pending" | "in_progress" | "completed";
 
 export function travelOrderLocationVisitStatus(
-  loc: Pick<TravelOrderLocationDto, "startedAt" | "endedAt" | "checkedAt"> | {
-    startedAt?: string | Date | null;
-    endedAt?: string | Date | null;
-    checkedAt?: string | Date | null;
-  },
+  loc:
+    | Pick<TravelOrderLocationDto, "startedAt" | "endedAt" | "checkedAt">
+    | {
+        startedAt?: string | Date | null;
+        endedAt?: string | Date | null;
+        checkedAt?: string | Date | null;
+      },
 ): TravelOrderLocationVisitStatus {
   if (loc.endedAt || loc.checkedAt) return "completed";
   if (loc.startedAt) return "in_progress";
@@ -288,18 +307,18 @@ export function travelOrderLocationsUnlocked(order: {
   return true;
 }
 
-export function travelOrderAllLocationsCompleted(
-  order: {
-    locations?: Array<{
-      startedAt?: string | Date | null;
-      endedAt?: string | Date | null;
-      checkedAt?: string | Date | null;
-    }> | null;
-  },
-): boolean {
+export function travelOrderAllLocationsCompleted(order: {
+  locations?: Array<{
+    startedAt?: string | Date | null;
+    endedAt?: string | Date | null;
+    checkedAt?: string | Date | null;
+  }> | null;
+}): boolean {
   const locs = order.locations ?? [];
   if (locs.length === 0) return false;
-  return locs.every((loc) => travelOrderLocationVisitStatus(loc) === "completed");
+  return locs.every(
+    (loc) => travelOrderLocationVisitStatus(loc) === "completed",
+  );
 }
 
 /**
@@ -332,11 +351,15 @@ export function travelOrderGatePassOkForConfirm(order: {
   const gatePassInUse =
     travelOrderHasGatePass(order) ||
     workPlanUsesGatePass({
-      workPlanMeta: order.workPlanMeta as { includesTravel?: boolean; gatePassIncluded?: boolean } | null,
+      workPlanMeta: order.workPlanMeta as {
+        includesTravel?: boolean;
+        gatePassIncluded?: boolean;
+      } | null,
       gatePassIncluded: order.gatePassIncluded,
     });
   if (!gatePassInUse) return true;
-  if (!order.actualDepartureStartedAt || !order.actualDepartureEndedAt) return false;
+  if (!order.actualDepartureStartedAt || !order.actualDepartureEndedAt)
+    return false;
   const started = Date.parse(String(order.actualDepartureStartedAt));
   const ended = Date.parse(String(order.actualDepartureEndedAt));
   return Number.isFinite(started) && Number.isFinite(ended) && ended >= started;
@@ -384,8 +407,10 @@ export function travelOrderConfirmBlockReason(order: {
   if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) {
     return "Only a running (approved) travel order can be confirmed.";
   }
-  if (!travelOrderGatePassOkForConfirm(order)) return "Complete gate pass IN/OUT";
-  if (!travelOrderLocationsOkForConfirm(order)) return "Complete all location visits";
+  if (!travelOrderGatePassOkForConfirm(order))
+    return "Complete gate pass IN/OUT";
+  if (!travelOrderLocationsOkForConfirm(order))
+    return "Complete all location visits";
   return null;
 }
 
@@ -458,14 +483,19 @@ export const TRAVEL_ORDER_STATUS = {
 } as const;
 
 export function isTravelOrderApproved(status: string): boolean {
-  return status === TRAVEL_ORDER_STATUS.APPROVED || status === TRAVEL_ORDER_STATUS.CONFIRMED;
+  return (
+    status === TRAVEL_ORDER_STATUS.APPROVED ||
+    status === TRAVEL_ORDER_STATUS.CONFIRMED
+  );
 }
 
 export function isTravelOrderRunning(status: string): boolean {
   return status === TRAVEL_ORDER_STATUS.APPROVED;
 }
 
-export function emptyTravelLocation(partial?: Partial<TravelOrderLocationDraft>): TravelOrderLocationDraft {
+export function emptyTravelLocation(
+  partial?: Partial<TravelOrderLocationDraft>,
+): TravelOrderLocationDraft {
   return {
     clientKey: partial?.clientKey ?? crypto.randomUUID(),
     id: partial?.id,
@@ -496,22 +526,30 @@ export function emptyTravelOrderDraft(): TravelOrderDraft {
 }
 
 /** Fill missing fields so controlled inputs never see `undefined`. */
-export function normalizeTravelOrderDraft(raw: TravelOrderDraft | null | undefined): TravelOrderDraft {
+export function normalizeTravelOrderDraft(
+  raw: TravelOrderDraft | null | undefined,
+): TravelOrderDraft {
   const base = emptyTravelOrderDraft();
   if (!raw || typeof raw !== "object") return base;
-  const locations = Array.isArray(raw.locations) && raw.locations.length > 0
-    ? raw.locations.map((loc) => emptyTravelLocation(loc))
-    : base.locations;
+  const locations =
+    Array.isArray(raw.locations) && raw.locations.length > 0
+      ? raw.locations.map((loc) => emptyTravelLocation(loc))
+      : base.locations;
   return {
     orderRequest: raw.orderRequest ?? "",
-    approvedByAgentIds: Array.isArray(raw.approvedByAgentIds) ? raw.approvedByAgentIds : [],
+    approvedByAgentIds: Array.isArray(raw.approvedByAgentIds)
+      ? raw.approvedByAgentIds
+      : [],
     approvalLevels: Array.isArray(raw.approvalLevels)
       ? raw.approvalLevels.map((lvl) => ({
           level: lvl.level,
           agentId: lvl.agentId ?? "",
           optional: lvl.optional === true,
           alternateAgentIds: Array.isArray(lvl.alternateAgentIds)
-            ? lvl.alternateAgentIds.filter((id): id is string => typeof id === "string" && Boolean(id.trim()))
+            ? lvl.alternateAgentIds.filter(
+                (id): id is string =>
+                  typeof id === "string" && Boolean(id.trim()),
+              )
             : [],
         }))
       : [],
@@ -529,7 +567,9 @@ export function normalizeTravelOrderDraft(raw: TravelOrderDraft | null | undefin
   };
 }
 
-export function buildEmptyApprovalLevels(count: number): TravelOrderApprovalLevelDraft[] {
+export function buildEmptyApprovalLevels(
+  count: number,
+): TravelOrderApprovalLevelDraft[] {
   const n = Math.max(0, Math.min(20, Math.floor(count)));
   return Array.from({ length: n }, (_, i) => ({
     level: i + 1,
@@ -553,7 +593,10 @@ export function travelOrderApprovalSeatCountFromRequestorLayer(
   requestorOrgLayer: number | null | undefined,
   topOrgLayer: number = TRAVEL_ORDER_APPROVAL_TOP_ORG_LAYER,
 ): number {
-  if (typeof requestorOrgLayer !== "number" || !Number.isFinite(requestorOrgLayer)) {
+  if (
+    typeof requestorOrgLayer !== "number" ||
+    !Number.isFinite(requestorOrgLayer)
+  ) {
     return 0;
   }
   const top = Math.max(1, Math.floor(topOrgLayer));
@@ -652,7 +695,10 @@ export function buildTravelOrderRecommendedPath(opts: {
     return {
       sequenceLevel,
       orgChartLayer,
-      recommendedOptional: travelOrderRecommendedOptionalForSeat(sequenceLevel, total),
+      recommendedOptional: travelOrderRecommendedOptionalForSeat(
+        sequenceLevel,
+        total,
+      ),
       agentId: hit?.agentId ?? null,
       agentName: hit?.agentName ?? null,
       mergedSourceUserId: hit?.mergedSourceUserId ?? null,
@@ -674,9 +720,7 @@ export function mergeTravelOrderApprovalAncestors(opts: {
   const seen = new Set<string>();
   const push = (ancestor: TravelOrderOrgChartAncestor) => {
     const key =
-      ancestor.agentId?.trim() ||
-      ancestor.mergedSourceUserId?.trim() ||
-      "";
+      ancestor.agentId?.trim() || ancestor.mergedSourceUserId?.trim() || "";
     if (!key || seen.has(key)) return;
     seen.add(key);
     out.push(ancestor);
@@ -701,7 +745,10 @@ export function buildTravelOrderRecommendedPathFromChain(
     return {
       sequenceLevel,
       orgChartLayer: ancestor.orgChartLayer,
-      recommendedOptional: travelOrderRecommendedOptionalForSeat(sequenceLevel, total),
+      recommendedOptional: travelOrderRecommendedOptionalForSeat(
+        sequenceLevel,
+        total,
+      ),
       agentId: ancestor.agentId ?? null,
       agentName: ancestor.agentName ?? null,
       mergedSourceUserId: ancestor.mergedSourceUserId,
@@ -740,16 +787,21 @@ export function travelOrderApprovalLayerLabel(
   totalLevels?: number,
 ): string {
   const n =
-    typeof totalLevels === "number" && Number.isFinite(totalLevels) && totalLevels >= 1
+    typeof totalLevels === "number" &&
+    Number.isFinite(totalLevels) &&
+    totalLevels >= 1
       ? travelOrderApprovalDisplayLayer(sequenceLevel, totalLevels)
-      : Math.max(TRAVEL_ORDER_APPROVAL_TOP_ORG_LAYER, Math.floor(sequenceLevel));
+      : Math.max(
+          TRAVEL_ORDER_APPROVAL_TOP_ORG_LAYER,
+          Math.floor(sequenceLevel),
+        );
   return `Level ${n}`;
 }
 
 /** Level 2 (last / senior travel-order seat) first, then Level 3, … — org-chart order. */
-export function sortTravelOrderLevelsByDisplayLayer<T extends { level: number }>(
-  levels: readonly T[],
-): T[] {
+export function sortTravelOrderLevelsByDisplayLayer<
+  T extends { level: number },
+>(levels: readonly T[]): T[] {
   const total = levels.length;
   return [...levels].sort(
     (a, b) =>
@@ -769,7 +821,11 @@ export function travelOrderApprovedByLabel(
   if (levelMeta?.roleCode === "CEO") return "Chief Executive Officer (CEO)";
   if (levelMeta?.roleCode === "COO") return "Chief Operating Officer (COO)";
   const seat = optional ? "Approved By (Optional)" : "Approved By (Required)";
-  if (typeof sequenceLevel === "number" && Number.isFinite(sequenceLevel) && sequenceLevel >= 1) {
+  if (
+    typeof sequenceLevel === "number" &&
+    Number.isFinite(sequenceLevel) &&
+    sequenceLevel >= 1
+  ) {
     return `${travelOrderApprovalLayerLabel(sequenceLevel, totalLevels)} · ${seat}`;
   }
   return seat;
@@ -800,7 +856,9 @@ export function isValidLatLng(lat: unknown, lng: unknown): lat is number {
   }
 }
 
-export function validateTravelOrderDraft(draft: TravelOrderDraft): string | null {
+export function validateTravelOrderDraft(
+  draft: TravelOrderDraft,
+): string | null {
   if (!draft.orderRequest.trim()) {
     return "Order request details are required.";
   }
@@ -828,7 +886,10 @@ export function validateTravelOrderDraft(draft: TravelOrderDraft): string | null
   if (!draft.vehicle.trim()) {
     return "Select a vehicle for this travel order.";
   }
-  if (draft.exemptRequesterFromTravelers && draft.additionalTravelerAgentIds.length === 0) {
+  if (
+    draft.exemptRequesterFromTravelers &&
+    draft.additionalTravelerAgentIds.length === 0
+  ) {
     return "Add at least one traveler, or uncheck Exempt Me from Travelers.";
   }
   if (draft.driverPresent) {
@@ -841,7 +902,10 @@ export function validateTravelOrderDraft(draft: TravelOrderDraft): string | null
   return null;
 }
 
-export function parseApprovedByAgentIds(raw: unknown, fallbackId?: string | null): string[] {
+export function parseApprovedByAgentIds(
+  raw: unknown,
+  fallbackId?: string | null,
+): string[] {
   const out: string[] = [];
   if (Array.isArray(raw)) {
     for (const row of raw) {
@@ -896,6 +960,7 @@ export type TravelOrderApprovalLevelStored = {
   agentId: string | null;
   approvedAt: string | null;
   approvedByAgentId: string | null;
+  remarks?: string | null;
   optional?: boolean;
   alternateAgentIds?: string[];
   roleCode?: string | null;
@@ -922,11 +987,16 @@ export function isApprovalLevelOptional(
 }
 
 export function approvalLevelAssigneeIds(
-  level: { agentId?: string | null; alternateAgentIds?: string[] | null } | null | undefined,
+  level:
+    | { agentId?: string | null; alternateAgentIds?: string[] | null }
+    | null
+    | undefined,
 ): string[] {
   if (!level) return [];
   const primary =
-    typeof level.agentId === "string" && level.agentId.trim() ? level.agentId.trim() : "";
+    typeof level.agentId === "string" && level.agentId.trim()
+      ? level.agentId.trim()
+      : "";
   const alts = Array.isArray(level.alternateAgentIds)
     ? level.alternateAgentIds
         .map((id) => (typeof id === "string" ? id.trim() : ""))
@@ -936,30 +1006,45 @@ export function approvalLevelAssigneeIds(
 }
 
 export function isApprovalLevelAssignee(
-  level: { agentId?: string | null; alternateAgentIds?: string[] | null } | null | undefined,
+  level:
+    | { agentId?: string | null; alternateAgentIds?: string[] | null }
+    | null
+    | undefined,
   operatorAgentId: string | null | undefined,
 ): boolean {
   if (!operatorAgentId) return false;
   return approvalLevelAssigneeIds(level).includes(operatorAgentId);
 }
 
-export function parseApprovalLevels(raw: unknown): TravelOrderApprovalLevelStored[] {
+export function parseApprovalLevels(
+  raw: unknown,
+): TravelOrderApprovalLevelStored[] {
   if (!Array.isArray(raw)) return [];
   const out: TravelOrderApprovalLevelStored[] = [];
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
     const level =
-      typeof r.level === "number" && Number.isFinite(r.level) ? Math.floor(r.level) : NaN;
+      typeof r.level === "number" && Number.isFinite(r.level)
+        ? Math.floor(r.level)
+        : NaN;
     if (!Number.isFinite(level) || level < 1) continue;
     const agentId =
-      typeof r.agentId === "string" && r.agentId.trim() ? r.agentId.trim() : null;
+      typeof r.agentId === "string" && r.agentId.trim()
+        ? r.agentId.trim()
+        : null;
     const approvedByAgentId =
       typeof r.approvedByAgentId === "string" && r.approvedByAgentId.trim()
         ? r.approvedByAgentId.trim()
         : null;
     const approvedAt =
-      typeof r.approvedAt === "string" && r.approvedAt.trim() ? r.approvedAt.trim() : null;
+      typeof r.approvedAt === "string" && r.approvedAt.trim()
+        ? r.approvedAt.trim()
+        : null;
+    const remarks =
+      typeof r.remarks === "string" && r.remarks.trim()
+        ? r.remarks.trim()
+        : null;
     const optional = r.optional === true;
     const alternateAgentIds = Array.isArray(r.alternateAgentIds)
       ? [
@@ -972,13 +1057,17 @@ export function parseApprovalLevels(raw: unknown): TravelOrderApprovalLevelStore
         ]
       : [];
     const roleCode =
-      typeof r.roleCode === "string" && r.roleCode.trim() ? r.roleCode.trim() : null;
-    const label = typeof r.label === "string" && r.label.trim() ? r.label.trim() : null;
+      typeof r.roleCode === "string" && r.roleCode.trim()
+        ? r.roleCode.trim()
+        : null;
+    const label =
+      typeof r.label === "string" && r.label.trim() ? r.label.trim() : null;
     out.push({
       level,
       agentId,
       approvedAt,
       approvedByAgentId,
+      ...(remarks ? { remarks } : {}),
       optional,
       ...(alternateAgentIds.length > 0 ? { alternateAgentIds } : {}),
       ...(roleCode ? { roleCode } : {}),
@@ -1001,7 +1090,9 @@ export function normalizeApprovalLevelsForStore(
   const normalized = levels
     .map((row, index) => {
       const agentId =
-        typeof row.agentId === "string" && row.agentId.trim() ? row.agentId.trim() : null;
+        typeof row.agentId === "string" && row.agentId.trim()
+          ? row.agentId.trim()
+          : null;
       const alternateAgentIds = Array.isArray(row.alternateAgentIds)
         ? [
             ...new Set(
@@ -1013,8 +1104,13 @@ export function normalizeApprovalLevelsForStore(
           ]
         : [];
       const roleCode =
-        typeof row.roleCode === "string" && row.roleCode.trim() ? row.roleCode.trim() : null;
-      const label = typeof row.label === "string" && row.label.trim() ? row.label.trim() : null;
+        typeof row.roleCode === "string" && row.roleCode.trim()
+          ? row.roleCode.trim()
+          : null;
+      const label =
+        typeof row.label === "string" && row.label.trim()
+          ? row.label.trim()
+          : null;
       return {
         level:
           typeof row.level === "number" && Number.isFinite(row.level)
@@ -1039,11 +1135,12 @@ export function normalizeApprovalLevelsForStore(
 }
 
 export function agentIdsFromApprovalLevels(
-  levels: Array<{ agentId?: string | null; alternateAgentIds?: string[] | null }>,
+  levels: Array<{
+    agentId?: string | null;
+    alternateAgentIds?: string[] | null;
+  }>,
 ): string[] {
-  return [
-    ...new Set(levels.flatMap((l) => approvalLevelAssigneeIds(l))),
-  ];
+  return [...new Set(levels.flatMap((l) => approvalLevelAssigneeIds(l)))];
 }
 
 /** Rebuild the field-assignment POST fields from a saved offline draft (queue recovery). */
@@ -1074,7 +1171,8 @@ export function travelOrderDraftToFieldAssignmentPayload(input: {
         })),
       ),
     };
-    if (input.scopedCompanyTeamId) payload.scopedCompanyTeamId = input.scopedCompanyTeamId;
+    if (input.scopedCompanyTeamId)
+      payload.scopedCompanyTeamId = input.scopedCompanyTeamId;
     if (wp.confirmationByAgentId?.trim()) {
       payload.confirmationByAgentId = wp.confirmationByAgentId.trim();
     }
@@ -1096,7 +1194,9 @@ export function travelOrderDraftToFieldAssignmentPayload(input: {
     orderRequest: d.orderRequest.trim(),
     approvedByAgentIds: JSON.stringify(approvedByAgentIds),
     confirmationByAgentId: d.confirmationByAgentId.trim(),
-    additionalTravelerAgentIds: JSON.stringify(d.additionalTravelerAgentIds ?? []),
+    additionalTravelerAgentIds: JSON.stringify(
+      d.additionalTravelerAgentIds ?? [],
+    ),
     exemptRequesterFromTravelers: d.exemptRequesterFromTravelers ? "1" : "0",
     vehicle: d.vehicle.trim(),
     driverPresent: d.driverPresent ? "1" : "0",
@@ -1131,13 +1231,15 @@ export function travelOrderDraftToFieldAssignmentPayload(input: {
         level: lvl.level,
         agentId: lvl.agentId,
         optional: lvl.optional === true,
-        ...(Array.isArray(lvl.alternateAgentIds) && lvl.alternateAgentIds.length > 0
+        ...(Array.isArray(lvl.alternateAgentIds) &&
+        lvl.alternateAgentIds.length > 0
           ? { alternateAgentIds: lvl.alternateAgentIds }
           : {}),
       })),
     );
   }
-  if (input.scopedCompanyTeamId) payload.scopedCompanyTeamId = input.scopedCompanyTeamId;
+  if (input.scopedCompanyTeamId)
+    payload.scopedCompanyTeamId = input.scopedCompanyTeamId;
   return payload;
 }
 
@@ -1170,7 +1272,9 @@ export function isApprovalLevelUnlocked(
 }
 
 /** Incomplete levels the workflow is currently waiting on (may be more than one). */
-export function getUnlockedIncompleteLevels<T extends ApprovalLevelLike>(levels: T[]): T[] {
+export function getUnlockedIncompleteLevels<T extends ApprovalLevelLike>(
+  levels: T[],
+): T[] {
   if (!levels.length) return [];
   if (isApprovalHierarchySatisfied(levels)) return [];
   return sortApprovalLevels(levels).filter(
@@ -1193,7 +1297,9 @@ export function getCurrentApprovalLevel(
  * after the required set is done. If every level is optional, at least one
  * approval is required.
  */
-export function isApprovalHierarchySatisfied(levels: ApprovalLevelLike[]): boolean {
+export function isApprovalHierarchySatisfied(
+  levels: ApprovalLevelLike[],
+): boolean {
   if (levels.length === 0) return false;
   const sorted = sortApprovalLevels(levels);
   const required = sorted.filter((l) => !isApprovalLevelOptional(l));
@@ -1204,7 +1310,9 @@ export function isApprovalHierarchySatisfied(levels: ApprovalLevelLike[]): boole
 }
 
 /** @deprecated Prefer isApprovalHierarchySatisfied — kept for call sites. */
-export function allApprovalLevelsComplete(levels: ApprovalLevelLike[]): boolean {
+export function allApprovalLevelsComplete(
+  levels: ApprovalLevelLike[],
+): boolean {
   return isApprovalHierarchySatisfied(levels);
 }
 
@@ -1216,7 +1324,9 @@ export function getOperatorActionableApprovalLevel(
 ): TravelOrderApprovalLevelStored | TravelOrderApprovalLevelDto | null {
   const unlocked = getUnlockedIncompleteLevels(levels);
   if (!unlocked.length || !operatorAgentId) return null;
-  return unlocked.find((l) => isApprovalLevelAssignee(l, operatorAgentId)) ?? null;
+  return (
+    unlocked.find((l) => isApprovalLevelAssignee(l, operatorAgentId)) ?? null
+  );
 }
 
 export function isDesignatedApprover(
@@ -1232,9 +1342,14 @@ export function isDesignatedApprover(
 ): boolean {
   if (!operatorAgentId) return false;
   if (hasHierarchicalApprovals(order.approvalLevels)) {
-    return (order.approvalLevels ?? []).some((l) => isApprovalLevelAssignee(l, operatorAgentId));
+    return (order.approvalLevels ?? []).some((l) =>
+      isApprovalLevelAssignee(l, operatorAgentId),
+    );
   }
-  const ids = parseApprovedByAgentIds(order.approvedByAgentIds, order.approvedByAgentId);
+  const ids = parseApprovedByAgentIds(
+    order.approvedByAgentIds,
+    order.approvedByAgentId,
+  );
   return ids.includes(operatorAgentId);
 }
 
@@ -1245,7 +1360,8 @@ export function canApproveTravelOrderNow(
     status?: string;
     approvedByAgentId?: string | null;
     approvedByAgentIds?: string[] | null;
-    approvalLevels?: TravelOrderApprovalLevelStored[] | TravelOrderApprovalLevelDto[] | null;
+    approvalLevels?:
+      TravelOrderApprovalLevelStored[] | TravelOrderApprovalLevelDto[] | null;
   },
   _opts?: { canAssignWork?: boolean },
 ): boolean {
@@ -1266,7 +1382,8 @@ export function canRejectTravelOrderNow(
     status?: string;
     approvedByAgentId?: string | null;
     approvedByAgentIds?: string[] | null;
-    approvalLevels?: TravelOrderApprovalLevelStored[] | TravelOrderApprovalLevelDto[] | null;
+    approvalLevels?:
+      TravelOrderApprovalLevelStored[] | TravelOrderApprovalLevelDto[] | null;
   },
   opts?: { canAssignWork?: boolean },
 ): boolean {
@@ -1280,8 +1397,8 @@ export function isTravelOrderDesignatedConfirmer(
 ): boolean {
   return Boolean(
     operatorAgentId &&
-      order.confirmationByAgentId &&
-      operatorAgentId === order.confirmationByAgentId,
+    order.confirmationByAgentId &&
+    operatorAgentId === order.confirmationByAgentId,
   );
 }
 
@@ -1349,35 +1466,51 @@ export function isTravelOrderTraveler(
   return order.createdByAgentId === operatorAgentId;
 }
 
-export function parseTravelOrderAttachments(raw: unknown): TaskScreenshotMetaItem[] {
+export function parseTravelOrderAttachments(
+  raw: unknown,
+): TaskScreenshotMetaItem[] {
   if (!Array.isArray(raw)) return [];
   const out: TaskScreenshotMetaItem[] = [];
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
-    const storedFileName = typeof r.storedFileName === "string" ? r.storedFileName.trim() : "";
+    const storedFileName =
+      typeof r.storedFileName === "string" ? r.storedFileName.trim() : "";
     if (!storedFileName) continue;
     out.push({
       storedFileName,
-      originalName: typeof r.originalName === "string" ? r.originalName : storedFileName,
+      originalName:
+        typeof r.originalName === "string" ? r.originalName : storedFileName,
       mimeType:
-        r.mimeType === "image/png" || r.mimeType === "image/jpeg" ? r.mimeType : "image/jpeg",
+        r.mimeType === "image/png" || r.mimeType === "image/jpeg"
+          ? r.mimeType
+          : "image/jpeg",
       size: typeof r.size === "number" && Number.isFinite(r.size) ? r.size : 0,
-      uploadedAt: typeof r.uploadedAt === "string" ? r.uploadedAt : new Date().toISOString(),
+      uploadedAt:
+        typeof r.uploadedAt === "string"
+          ? r.uploadedAt
+          : new Date().toISOString(),
     });
   }
   return out;
 }
 
 /** Parse order-level supporting files (images + documents). */
-export function parseTravelOrderFileAttachments(raw: unknown): TravelOrderFileAttachment[] {
+export function parseTravelOrderFileAttachments(
+  raw: unknown,
+): TravelOrderFileAttachment[] {
   if (!Array.isArray(raw)) return [];
   const out: TravelOrderFileAttachment[] = [];
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
-    const storedFileName = typeof r.storedFileName === "string" ? r.storedFileName.trim() : "";
-    if (!storedFileName || storedFileName.includes("..") || /[/\\]/.test(storedFileName)) {
+    const storedFileName =
+      typeof r.storedFileName === "string" ? r.storedFileName.trim() : "";
+    if (
+      !storedFileName ||
+      storedFileName.includes("..") ||
+      /[/\\]/.test(storedFileName)
+    ) {
       continue;
     }
     out.push({
@@ -1391,7 +1524,10 @@ export function parseTravelOrderFileAttachments(raw: unknown): TravelOrderFileAt
           ? r.mimeType.trim()
           : "application/octet-stream",
       size: typeof r.size === "number" && Number.isFinite(r.size) ? r.size : 0,
-      uploadedAt: typeof r.uploadedAt === "string" ? r.uploadedAt : new Date().toISOString(),
+      uploadedAt:
+        typeof r.uploadedAt === "string"
+          ? r.uploadedAt
+          : new Date().toISOString(),
     });
   }
   return out;
