@@ -29,9 +29,9 @@ export type ItemRequisitionApprovalMeta = ItemRequisitionApprovalAssignees & {
 export const ITEM_REQUISITION_APPROVAL_STEP_LABELS: Record<ItemRequisitionApprovalStep, string> = {
   CANVASSED_BY: "CANVASSED BY",
   APPROVED_BY: "APPROVED BY",
-  REQUESTOR_LEAD: "REQUESTOR'S LEAD",
-  TEAM_LEAD: "SEND-TO TEAM LEAD",
-  CORTEZ_APPROVAL: "CORTEZ, ROCELYN",
+  REQUESTOR_LEAD: "APPROVED BY",
+  TEAM_LEAD: "APPROVED BY",
+  CORTEZ_APPROVAL: "APPROVED BY",
 };
 
 export const ITEM_REQUISITION_APPROVAL_FIELD_LABELS: Record<
