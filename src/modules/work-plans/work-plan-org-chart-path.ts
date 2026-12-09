@@ -853,11 +853,32 @@ async function resolveSectionHeadAncestors(opts: {
     }
   }
 
+  const reportsToPerson = reportsToMergedId
+    ? personFromMergedId(reportsToMergedId, resolveOpts)
+    : null;
+  const reportsToHasParent = Boolean(
+    reportsToMergedId && opts.reportingParentMergedId(reportsToMergedId),
+  );
+  const reportsToIsEligibleRootCoo = Boolean(
+    reportsToPerson &&
+      !opts.dropCoo &&
+      isWorkPlanCooApprover({
+        agentName: reportsToPerson.agentName,
+        mergedSourceUserId: reportsToPerson.mergedSourceUserId,
+      }),
+  );
+  // A selected team's Reports-to person can itself be the root of the people
+  // chart (for example, Manuel above Audit Team). Exclude that root just like
+  // other parent-chain roots; retain the COO only when the plan requires COO
+  // approval.
+  const eligibleReportsTo =
+    reportsToHasParent || reportsToIsEligibleRootCoo ? reportsToPerson : null;
+
   const sequenced = buildWorkPlanOrgSequenceSeats(
     {
       teamChain,
       leadReportsToTeamLead,
-      reportsTo: personFromMergedId(reportsToMergedId, resolveOpts),
+      reportsTo: eligibleReportsTo,
       afterReportsTo,
       terminal,
     },
