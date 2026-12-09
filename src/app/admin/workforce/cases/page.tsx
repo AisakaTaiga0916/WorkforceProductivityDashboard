@@ -4,7 +4,10 @@ import { requireSession } from "@/lib/access";
 import { permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
 import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { ModuleDisabledNotice } from "@/components/ModuleDisabledNotice";
-import { hasCasesPermission } from "@/modules/workforce/cases/cases-permissions";
+import {
+  hasCasesAccess,
+  hasCasesPermission,
+} from "@/modules/workforce/cases/cases-permissions";
 import { CasesQueueClient } from "./cases-queue-client";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +21,7 @@ export default async function WorkforceCasesPage() {
   }
 
   const subject = permissionSubjectFromSession(session);
-  const canRead = await hasCasesPermission(subject, "read");
-  if (!canRead) redirect("/?tab=needs_action");
+  if (!(await hasCasesAccess(subject))) redirect("/?tab=needs_action");
 
   const [canCreate, canManage, canReview] = await Promise.all([
     hasCasesPermission(subject, "create"),

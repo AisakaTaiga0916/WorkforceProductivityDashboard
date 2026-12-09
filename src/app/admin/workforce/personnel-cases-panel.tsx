@@ -18,11 +18,29 @@ type Props = {
   recipientName: string;
 };
 
+const CASES_ACCESS_KEYS = [
+  "cases.create",
+  "cases.read",
+  "cases.update",
+  "cases.delete",
+  "cases.respond",
+  "cases.submit",
+  "cases.review",
+  "cases.approve",
+  "cases.close",
+  "cases.manage",
+  "cases.assign",
+] as const;
+
+function clientCanAccessCases(state: ReturnType<typeof usePermissions>): boolean {
+  return CASES_ACCESS_KEYS.some((key) => permissionAllows(state, key));
+}
+
 export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) {
   const router = useRouter();
   const modules = useSystemModules();
   const permissions = usePermissions();
-  const [canRead, setCanRead] = useState(() => permissionAllows(permissions, "cases.read"));
+  const [canAccess, setCanAccess] = useState(() => clientCanAccessCases(permissions));
   const [canCreate, setCanCreate] = useState(() =>
     permissionAllows(permissions, "cases.create"),
   );
@@ -30,13 +48,13 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
   useEffect(() => {
     // Refresh permissions so newly seeded cases.* keys appear after IAM updates.
     void loadClientPermissions(true).then((next) => {
-      setCanRead(permissionAllows(next, "cases.read"));
+      setCanAccess(clientCanAccessCases(next));
       setCanCreate(permissionAllows(next, "cases.create"));
     });
   }, []);
 
   useEffect(() => {
-    setCanRead(permissionAllows(permissions, "cases.read"));
+    setCanAccess(clientCanAccessCases(permissions));
     setCanCreate(permissionAllows(permissions, "cases.create"));
   }, [permissions]);
 
@@ -47,7 +65,7 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!recipientAgentId || !canRead || !modules.cases) {
+    if (!recipientAgentId || !canAccess || !modules.cases) {
       setCases([]);
       setLoading(false);
       return;
@@ -87,7 +105,7 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
     } finally {
       setLoading(false);
     }
-  }, [recipientAgentId, canRead, modules.cases]);
+  }, [recipientAgentId, canAccess, modules.cases]);
 
   useEffect(() => {
     void load();
@@ -133,7 +151,7 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
     );
   }
 
-  if (!canRead) {
+  if (!canAccess) {
     return (
       <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
         You do not have permission to view Cases.

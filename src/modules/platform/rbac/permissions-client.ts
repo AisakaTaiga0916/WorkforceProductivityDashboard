@@ -18,7 +18,9 @@ const UNKNOWN_PERMISSIONS: ClientPermissionState = {
 };
 
 let cached: ClientPermissionState | null = null;
+let cachedAt = 0;
 let inflight: Promise<ClientPermissionState> | null = null;
+const PERMISSION_CACHE_TTL_MS = 15_000;
 
 function parsePermissionState(body: unknown): ClientPermissionState {
   const record = (body ?? {}) as {
@@ -43,6 +45,7 @@ async function fetchPermissions(): Promise<ClientPermissionState> {
     const res = await fetch("/api/me/permissions", { cache: "no-store" });
     if (!res.ok) return cached ?? UNKNOWN_PERMISSIONS;
     cached = parsePermissionState(await res.json());
+    cachedAt = Date.now();
     return cached;
   } catch {
     return cached ?? UNKNOWN_PERMISSIONS;
@@ -52,7 +55,9 @@ async function fetchPermissions(): Promise<ClientPermissionState> {
 }
 
 export function loadClientPermissions(force = false): Promise<ClientPermissionState> {
-  if (!force && cached) return Promise.resolve(cached);
+  if (!force && cached && Date.now() - cachedAt < PERMISSION_CACHE_TTL_MS) {
+    return Promise.resolve(cached);
+  }
   inflight ??= fetchPermissions();
   return inflight;
 }
@@ -66,8 +71,20 @@ export function usePermissions(): ClientPermissionState {
     void loadClientPermissions().then((next) => {
       if (active) setState(next);
     });
+    const refresh = () => {
+      void loadClientPermissions(true).then((next) => {
+        if (active) setState(next);
+      });
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       active = false;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, []);
 

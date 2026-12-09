@@ -21,6 +21,7 @@ import {
 import { assertIssuerMayTarget } from "@/modules/workforce/cases/case-scope";
 import {
   hasCasesPermission,
+  requireCasesAccess,
 } from "@/modules/workforce/cases/cases-permissions";
 import { isWorkforceCaseStatus, isWorkforceCaseType } from "@/modules/workforce/cases/types";
 
@@ -31,7 +32,7 @@ import { isWorkforceCaseStatus, isWorkforceCaseType } from "@/modules/workforce/
  * Layering: requirePermission → (create) team target scope → feature flags.
  */
 export async function GET(req: Request) {
-  const { session, unauthorized } = await requirePermission("cases.read");
+  const { session, unauthorized } = await requireCasesAccess();
   if (unauthorized || !session) return unauthorizedResponse(unauthorized);
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;

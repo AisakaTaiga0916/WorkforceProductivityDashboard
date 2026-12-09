@@ -8,8 +8,10 @@ import type { Session } from "next-auth";
 import type { NextResponse } from "next/server";
 import {
   hasPermission,
+  getEffectivePermissions,
   permissionDenied,
   permissionSubjectFromSession,
+  requirePermission,
   type PermissionSubject,
 } from "@/modules/platform/rbac/permissions";
 import type { PermissionKey } from "@/modules/platform/rbac/permission-catalog";
@@ -43,6 +45,22 @@ export async function hasCasesPermission(
     if (await hasPermission(subject, key)) return true;
   }
   return false;
+}
+
+/** Any granted Cases operation should let the user reach the Cases area. */
+export async function hasCasesAccess(subject: PermissionSubject): Promise<boolean> {
+  const granted = await getEffectivePermissions(subject);
+  return Object.values(OP_KEYS).flat().some((key) => granted.has(key));
+}
+
+/** Permission guard for Cases pages and reads; action handlers still check their operation. */
+export async function requireCasesAccess() {
+  const guard = await requirePermission("cases.read");
+  if (!guard.session || !guard.unauthorized) return guard;
+  if (await hasCasesAccess(permissionSubjectFromSession(guard.session))) {
+    return { ...guard, unauthorized: null };
+  }
+  return guard;
 }
 
 export async function casesPermissionDenied(

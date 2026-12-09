@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/access";
-import { hasPermission, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
+import { permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
 import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { ModuleDisabledNotice } from "@/components/ModuleDisabledNotice";
 import { CaseDetailClient } from "@/app/admin/workforce/cases/[id]/case-detail-client";
+import { hasCasesAccess } from "@/modules/workforce/cases/cases-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -23,12 +24,7 @@ export default async function StaffCaseDetailPage({
   }
 
   const subject = permissionSubjectFromSession(session);
-  const [canRead, canRespond, canSubmit] = await Promise.all([
-    hasPermission(subject, "cases.read"),
-    hasPermission(subject, "cases.respond"),
-    hasPermission(subject, "cases.submit"),
-  ]);
-  if (!canRead && !canRespond && !canSubmit) {
+  if (!(await hasCasesAccess(subject))) {
     redirect("/?tab=needs_action");
   }
 

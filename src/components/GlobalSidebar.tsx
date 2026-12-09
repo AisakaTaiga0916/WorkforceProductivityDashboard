@@ -9,6 +9,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import {
   Building2,
   CheckSquare,
+  ClipboardList,
   LayoutDashboard,
   LogOut,
   PanelLeftClose,
@@ -46,21 +47,29 @@ type NavEntry = {
 };
 type NavSection = { id: "operate" | "people" | "admin"; label: string; items: NavEntry[] };
 
-function sectionsForRole(role: string | undefined, showWorkforce: boolean): NavSection[] {
+function sectionsForRole(
+  role: string | undefined,
+  showWorkforce: boolean,
+  showCases: boolean,
+): NavSection[] {
   if (role === "Personnel-Guard") {
+    const items: NavEntry[] = [
+      { href: "/travel-orders", label: "Travel Orders", icon: Ticket },
+    ];
+    if (showCases) items.push({ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList });
     return [
       {
         id: "operate",
         label: "Operate",
-        items: [{ href: "/travel-orders", label: "Travel Orders", icon: Ticket }],
+        items,
       },
     ];
   }
   const isStaff = isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
   if (!isStaff) {
-    return [
-      { id: "operate", label: "Operate", items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
-    ];
+    const items: NavEntry[] = [{ href: "/", label: "Home", icon: LayoutDashboard }];
+    if (showCases) items.push({ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList });
+    return [{ id: "operate", label: "Operate", items }];
   }
   const sections: NavSection[] = [
     {
@@ -70,6 +79,9 @@ function sectionsForRole(role: string | undefined, showWorkforce: boolean): NavS
         { href: "/", label: "Dashboard", icon: LayoutDashboard, approvalsBadge: true },
         { href: "/agent", label: "Requests", icon: Ticket },
         { href: "/work", label: "Work", icon: CheckSquare },
+        ...(showCases
+          ? [{ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList }]
+          : []),
       ],
     },
   ];
@@ -411,7 +423,26 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
     (permissionState.loaded &&
       (permissionState.permissions.has("hierarchy.read") ||
         permissionState.permissions.has("hierarchy.manage")));
-  const sections = filterSectionsByModules(sectionsForRole(role, showWorkforce), modules).flatMap((section) => {
+  const casesAccessKeys = [
+    "cases.create",
+    "cases.read",
+    "cases.update",
+    "cases.delete",
+    "cases.respond",
+    "cases.submit",
+    "cases.review",
+    "cases.approve",
+    "cases.close",
+    "cases.manage",
+    "cases.assign",
+  ];
+  const showCases =
+    permissionState.loaded &&
+    casesAccessKeys.some((key) => permissionState.permissions.has(key));
+  const sections = filterSectionsByModules(
+    sectionsForRole(role, showWorkforce, showCases),
+    modules,
+  ).flatMap((section) => {
     const items = section.items.filter((item) => showDashboard || !item.approvalsBadge);
     return items.length > 0 ? [{ ...section, items }] : [];
   });

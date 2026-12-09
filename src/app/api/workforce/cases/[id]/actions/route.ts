@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { findSessionAgentId } from "@/lib/session-agent";
 import {
   permissionSubjectFromSession,
-  requirePermission,
 } from "@/modules/platform/rbac/permissions";
 import {
   casesTypeDisabledResponse,
@@ -28,6 +27,7 @@ import {
 import { assertViewerCanAccessCase } from "@/modules/workforce/cases/case-scope";
 import {
   casesPermissionDenied,
+  requireCasesAccess,
   hasCasesPermission,
 } from "@/modules/workforce/cases/cases-permissions";
 
@@ -39,26 +39,11 @@ export async function POST(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
-  const readGuard = await requirePermission("cases.read");
-  let session = readGuard.session;
-  if (!session?.user || readGuard.unauthorized) {
-    // Recipients may hold cases.respond without cases.read.
-    const respondGuard = await requirePermission("cases.respond");
-    if (respondGuard.unauthorized || !respondGuard.session) {
-      const legacy = await requirePermission("cases.submit");
-      if (legacy.unauthorized || !legacy.session) {
-        return unauthorizedResponse(
-          readGuard.unauthorized,
-          respondGuard.unauthorized,
-          legacy.unauthorized,
-        );
-      }
-      session = legacy.session;
-    } else {
-      session = respondGuard.session;
-    }
+  const accessGuard = await requireCasesAccess();
+  const session = accessGuard.session;
+  if (!session?.user || accessGuard.unauthorized) {
+    return unauthorizedResponse(accessGuard.unauthorized);
   }
-  if (!session?.user) return unauthorizedResponse(readGuard.unauthorized);
 
   const moduleOff = await moduleDisabledResponse("cases");
   if (moduleOff) return moduleOff;
