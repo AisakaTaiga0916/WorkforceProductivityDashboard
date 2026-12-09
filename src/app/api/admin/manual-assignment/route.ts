@@ -18,6 +18,7 @@ import {
 } from "@/modules/requests/payment-approval-db";
 import {
   applyItemRequisitionApprovalAssignees,
+  currentItemRequisitionStepBoardAssigneeId,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
 } from "@/modules/requests/item-requisition-approval";
@@ -280,6 +281,20 @@ export async function POST(req: Request) {
             pending
               ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
               : (updated.assignedAgent?.name ?? agent.name),
+          );
+        } else if (meta.approverAgentIds?.length && meta.proceduralStep !== "DONE") {
+          const expectedAgentId = currentItemRequisitionStepBoardAssigneeId(meta);
+          if (expectedAgentId && expectedAgentId !== agent.id) {
+            return NextResponse.json(
+              { error: "Assign this request to the person named for the current approval step." },
+              { status: 400 },
+            );
+          }
+          await logActivity(
+            ticketId,
+            "SYSTEM",
+            `Assigned for ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
+            updated.assignedAgent?.name ?? agent.name,
           );
         } else if (meta.proceduralStep === "APPROVED_BY") {
           // Approved By is company-based (requestor company). Board assign only routes the ticket.

@@ -23,7 +23,6 @@ import {
   canCompleteItemRequisitionApprovalStep,
   completeItemRequisitionApprovalStep,
   currentItemRequisitionStepBoardAssigneeId,
-  itemRequisitionAssigneeFieldForStep,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
 } from "@/modules/requests/item-requisition-approval";
@@ -273,10 +272,9 @@ export async function handleTicketStatusChange(args: {
           if (!gate.ok) {
             return NextResponse.json({ error: gate.error }, { status: 403 });
           }
-          const stepField = itemRequisitionAssigneeFieldForStep(meta.proceduralStep);
-          const stamped = applyItemRequisitionApprovalAssignees(meta, {
-            [stepField]: ticket.assignedAgentId,
-          });
+          const stamped = meta.proceduralStep === "APPROVED_BY"
+            ? applyItemRequisitionApprovalAssignees(meta, { approvedByAgentId: ticket.assignedAgentId })
+            : meta;
           const advanced = completeItemRequisitionApprovalStep(stamped);
           await saveItemRequisitionApprovalMeta(id, advanced);
           const completedLabel = ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep];

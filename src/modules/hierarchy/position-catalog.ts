@@ -1,5 +1,4 @@
 import type { PaymentApprovalStep } from "@/modules/requests/request-for-payment-approval";
-import type { ItemRequisitionApprovalStep } from "@/modules/requests/item-requisition-approval";
 import type { FundTransferApprovalStep } from "@/modules/requests/fund-transfer-approval";
 import type { JobOrderApprovalStep } from "@/modules/requests/job-order-approval";
 
@@ -12,7 +11,7 @@ export const RFP_STEP_POSITION_CODES: Record<PaymentApprovalStep, string> = {
 };
 
 /** Item Requisition Slip (RS) steps → position codes. */
-export const RS_STEP_POSITION_CODES: Record<ItemRequisitionApprovalStep, string> = {
+export const RS_STEP_POSITION_CODES: Record<"CANVASSED_BY" | "APPROVED_BY", string> = {
   CANVASSED_BY: "RS_CANVASSED_BY",
   APPROVED_BY: "RS_APPROVED_BY",
 };

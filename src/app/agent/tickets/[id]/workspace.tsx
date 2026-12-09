@@ -57,7 +57,7 @@ import {
 } from "@/components/ui/approval-stepper";
 import {
   itemRequisitionAssigneeIdForStep,
-  ITEM_REQUISITION_APPROVAL_STEPS,
+  itemRequisitionApprovalStepsFor,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
   type ItemRequisitionApprovalAssignees,
@@ -844,6 +844,9 @@ export function AgentWorkspace({
       (itemRequisitionApprovalMeta.completed.CANVASSED_BY ||
         itemRequisitionApprovalMeta.canvassedByAgentId) &&
       !itemRequisitionApprovalMeta.completed.APPROVED_BY &&
+      !itemRequisitionApprovalMeta.completed.REQUESTOR_LEAD &&
+      !itemRequisitionApprovalMeta.completed.TEAM_LEAD &&
+      !itemRequisitionApprovalMeta.completed.CORTEZ_APPROVAL &&
       itemRequisitionApprovalMeta.proceduralStep !== "DONE",
   );
   const currentRequisitionStepAssigneeId = currentRequisitionStep
@@ -1095,7 +1098,7 @@ export function AgentWorkspace({
         notes = requisitionDetails.purposeOfRequest;
       }
       if (itemRequisitionApprovalMeta) {
-        for (const step of ITEM_REQUISITION_APPROVAL_STEPS) {
+        for (const step of itemRequisitionApprovalStepsFor(itemRequisitionApprovalMeta)) {
           const agentId = itemRequisitionAssigneeIdForStep(itemRequisitionApprovalMeta, step);
           approvals.push({
             label: ITEM_REQUISITION_APPROVAL_STEP_LABELS[step],
@@ -2020,7 +2023,7 @@ export function AgentWorkspace({
           ) : null}
           {requisitionDetails && itemRequisitionApprovalMeta ? (
             <div className="mt-4 grid grid-cols-1 items-start gap-x-4 gap-y-3 border-t border-zinc-200 pt-4 sm:grid-cols-2 dark:border-zinc-800/80">
-              {ITEM_REQUISITION_APPROVAL_STEPS.map((step) => {
+              {itemRequisitionApprovalStepsFor(itemRequisitionApprovalMeta).map((step) => {
                 const completedAt = itemRequisitionApprovalMeta.completed[step];
                 const agentId = itemRequisitionAssigneeIdForStep(itemRequisitionApprovalMeta, step);
                 const name = agentId

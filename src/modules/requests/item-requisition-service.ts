@@ -28,7 +28,7 @@ import {
   canCompleteItemRequisitionApprovalStep,
   completeItemRequisitionApprovalStep,
   currentItemRequisitionStepBoardAssigneeId,
-  itemRequisitionAssigneeFieldForStep,
+  itemRequisitionApprovalAgentIds,
   ITEM_REQUISITION_APPROVAL_FIELD_LABELS,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
@@ -91,6 +91,9 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
   const assignees: Partial<ItemRequisitionApprovalAssignees> = {
     canvassedByAgentId: pickId(body.canvassedByAgentId),
     approvedByAgentId: pickId(body.approvedByAgentId),
+    approverAgentIds: Array.isArray(body.approverAgentIds)
+      ? [...new Set(body.approverAgentIds.filter((id): id is string => typeof id === "string" && !!id.trim()).map((id) => id.trim()))]
+      : undefined,
   };
   const nextAssignees: Partial<ItemRequisitionApprovalAssignees> = {};
   if ("canvassedByAgentId" in body) {
@@ -99,8 +102,19 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
   if ("approvedByAgentId" in body) {
     nextAssignees.approvedByAgentId = assignees.approvedByAgentId ?? null;
   }
+  if ("approverAgentIds" in body) {
+    nextAssignees.approverAgentIds = assignees.approverAgentIds ?? [];
+    if (nextAssignees.approverAgentIds.length !== 3) {
+      return NextResponse.json({ error: "The configured item requisition path requires exactly three approvers." }, { status: 400 });
+    }
+    if (new Set(nextAssignees.approverAgentIds).size !== 3) {
+      return NextResponse.json({ error: "Each approval seat must have a different approver." }, { status: 400 });
+    }
+  }
 
-  const agentIds = Object.values(nextAssignees).filter((v): v is string => Boolean(v));
+  const agentIds = Object.values(nextAssignees).flatMap((value) =>
+    Array.isArray(value) ? value : typeof value === "string" && value ? [value] : [],
+  );
   if (agentIds.length > 0) {
     const found = await prisma.agent.findMany({
       where: { id: { in: agentIds } },
@@ -144,9 +158,7 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
       await prisma.agent.findMany({
         where: {
           id: {
-            in: [updatedMeta.canvassedByAgentId, updatedMeta.approvedByAgentId].filter(
-              (v): v is string => Boolean(v),
-            ),
+            in: itemRequisitionApprovalAgentIds(updatedMeta),
           },
         },
         select: { id: true, name: true },
@@ -160,6 +172,11 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
   )
     .map((key) => {
       const idVal = updatedMeta[key];
+      if (Array.isArray(idVal)) {
+        return `${ITEM_REQUISITION_APPROVAL_FIELD_LABELS[key]}: ${idVal
+          .map((agentId) => nameById.get(agentId) ?? agentId)
+          .join(" → ") || "Unassigned"}`;
+      }
       return `${ITEM_REQUISITION_APPROVAL_FIELD_LABELS[key]}: ${
         idVal ? nameById.get(idVal) ?? idVal : "Unassigned"
       }`;
@@ -257,8 +274,7 @@ export async function handleRequestItemRequisitionApproval(args: {
   if (!approver) {
     return NextResponse.json({ error: "Selected user was not found." }, { status: 400 });
   }
-  const field = itemRequisitionAssigneeFieldForStep(step);
-  const updatedMeta = applyItemRequisitionApprovalAssignees(meta, { [field]: approver.id });
+  const updatedMeta = applyItemRequisitionApprovalAssignees(meta, { approvedByAgentId: approver.id });
   await saveItemRequisitionApprovalMeta(id, updatedMeta);
   const updated = await prisma.ticket.update({
     where: { id },
@@ -361,7 +377,7 @@ export async function handleUpdateItemRequisitionPricing(args: {
     let advanced = completeItemRequisitionApprovalStep(stamped);
 
     // Approved By comes from the requestor's company position when not already set.
-    if (!advanced.approvedByAgentId) {
+    if (!advanced.approverAgentIds?.length && !advanced.approvedByAgentId) {
       const requestorCompanyId =
         ticket.teamId ??
         (await resolveStaffCompanyTeamId(ticket.contactEmail)) ??
@@ -380,8 +396,7 @@ export async function handleUpdateItemRequisitionPricing(args: {
     }
 
     await saveItemRequisitionApprovalMeta(id, advanced);
-    const nextBoardAssigneeId =
-      advanced.approvedByAgentId ?? currentItemRequisitionStepBoardAssigneeId(advanced);
+    const nextBoardAssigneeId = currentItemRequisitionStepBoardAssigneeId(advanced);
     const updated = await prisma.ticket.update({
       where: { id },
       data: {
@@ -408,12 +423,12 @@ export async function handleUpdateItemRequisitionPricing(args: {
     if (pending) {
       await logActivity(id, "SYSTEM", "Item requisition approval pending", pending);
     }
-    if (advanced.approvedByAgentId) {
+    if (nextBoardAssigneeId) {
       await logActivity(
         id,
         "SYSTEM",
-        "Assigned to Approved By",
-        "Approved By is taken from the requestor’s company. Request moved to that assignee’s board.",
+        `Assigned for ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[advanced.proceduralStep as keyof typeof ITEM_REQUISITION_APPROVAL_STEP_LABELS]}`,
+        "Request moved to the next saved approval seat’s board.",
       );
     } else {
       await logActivity(
@@ -569,10 +584,9 @@ export async function handleCompleteItemRequisitionApprovalStep(args: {
       { status: 400 },
     );
   }
-  const stepField = itemRequisitionAssigneeFieldForStep(previousStep);
-  const stamped = applyItemRequisitionApprovalAssignees(meta, {
-    [stepField]: ticket.assignedAgentId,
-  });
+  const stamped = previousStep === "APPROVED_BY"
+    ? applyItemRequisitionApprovalAssignees(meta, { approvedByAgentId: ticket.assignedAgentId })
+    : meta;
   const advanced = completeItemRequisitionApprovalStep(stamped);
   await saveItemRequisitionApprovalMeta(id, advanced);
   const completedLabel = ITEM_REQUISITION_APPROVAL_STEP_LABELS[previousStep];

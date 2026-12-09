@@ -2,7 +2,7 @@ import type { TicketStatus } from "@prisma/client/primary";
 import { customerCanAccessTicket } from "@/lib/access";
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import { parseFundTransferApprovalMeta } from "@/modules/requests/fund-transfer-approval";
-import { parseItemRequisitionApprovalMeta } from "@/modules/requests/item-requisition-approval";
+import { itemRequisitionApprovalAgentIds, parseItemRequisitionApprovalMeta } from "@/modules/requests/item-requisition-approval";
 import { parseJobOrderApprovalMeta } from "@/modules/requests/job-order-approval";
 import { prisma } from "@/modules/platform/db/prisma";
 import { parseRequestTypeId, type RequestTypeId } from "@/modules/requests/request-types";
@@ -115,8 +115,7 @@ export function collectRequestChatParticipantAgentIds(
     case "ITEM_REQUISITION_SLIP": {
       const meta = parseItemRequisitionApprovalMeta(ticket.itemRequisitionApprovalMeta);
       if (meta) {
-        addAgentId(ids, meta.canvassedByAgentId);
-        addAgentId(ids, meta.approvedByAgentId);
+        for (const id of itemRequisitionApprovalAgentIds(meta)) addAgentId(ids, id);
       }
       break;
     }
@@ -180,7 +179,9 @@ export function collectRequestChatParticipantSeats(
       const meta = parseItemRequisitionApprovalMeta(ticket.itemRequisitionApprovalMeta);
       if (meta) {
         push(meta.canvassedByAgentId, "Canvasser");
-        push(meta.approvedByAgentId, "Approver");
+        for (const id of meta.approverAgentIds ?? [meta.approvedByAgentId].filter((v): v is string => Boolean(v))) {
+          push(id, "Approver");
+        }
       }
       break;
     }
