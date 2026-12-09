@@ -755,6 +755,7 @@ describe("work plan approval seats", () => {
         status: "APPROVED",
         workPlanMeta: emptyWorkPlanMeta({ includesTravel: true }),
         gatePassIncluded: true,
+        actualDepartureStartedAt: "2026-12-01T02:00:00.000Z",
         actualDepartureEndedAt: "2026-12-01T03:00:00.000Z",
         locations: [
           {

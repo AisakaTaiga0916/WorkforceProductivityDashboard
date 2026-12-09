@@ -49,12 +49,14 @@ import {
   formatWorkPlanAmount,
   isWorkPlanSectionComplete,
   sumWorkPlanBudgetLines,
+  uniqueWorkPlanApprovalPathSeats,
   validateWorkPlanDraft,
   type WorkPlanDraft,
   type WorkPlanSectionId,
 } from "@/modules/work-plans/work-plan";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
 import type { WorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
+import { DEFAULT_WORK_PLAN_APPROVAL_SETTINGS } from "@/modules/platform/settings/work-plan-approval-settings";
 
 type AgentOption = {
   id: string;
@@ -120,8 +122,12 @@ export function TravelOrderRequestModal({
   const [orgPath, setOrgPath] = useState<WorkPlanOrgChartApprovalPath | null>(
     null,
   );
+  const orgPathRef = useRef<WorkPlanOrgChartApprovalPath | null>(null);
   const [orgPathLoading, setOrgPathLoading] = useState(false);
   const [orgPathError, setOrgPathError] = useState<string | null>(null);
+  const [parentBudgetThreshold, setParentBudgetThreshold] = useState(
+    DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.parentBudgetThreshold,
+  );
   const [wizardStepId, setWizardStepId] =
     useState<WorkPlanSectionId>("general");
   /** Inputs that produced the current approval-level snapshot. */
@@ -452,6 +458,7 @@ export function TravelOrderRequestModal({
     if (effectivePicAgentId) params.set("pic", effectivePicAgentId);
     if (personnelAgentIdsKey) params.set("personnel", personnelAgentIdsKey);
     if (partyId) params.set("requestingParty", partyId);
+    params.set("budgetTotal", String(budgetTotal));
     const qs = params.toString() ? `?${params.toString()}` : "";
     void (async () => {
       const url = `/api/travel-orders/work-plan-org-chart-path${qs}`;
@@ -484,13 +491,24 @@ export function TravelOrderRequestModal({
           setOrgPath(null);
           return;
         }
-        const seats = body.seats ?? [];
+        const seats = uniqueWorkPlanApprovalPathSeats(body.seats ?? [], {
+          dropUnresolvedWhenAnyResolved: true,
+        });
+        if (
+          typeof body.budgetApprovalThreshold === "number" &&
+          Number.isFinite(body.budgetApprovalThreshold) &&
+          body.budgetApprovalThreshold >= 0
+        ) {
+          setParentBudgetThreshold(body.budgetApprovalThreshold);
+        }
         // A changed requestor/PIC/personnel set genuinely changes the chain:
         // re-apply the new seats so no recommended approver is lost on submit.
         const forceReapply = recommendationInputsRef.current !== inputsKey;
         recommendationInputsRef.current = inputsKey;
         setOrgPathError(body.error?.trim() || null);
-        setOrgPath({ ...body, seats });
+        const nextOrgPath = { ...body, seats };
+        orgPathRef.current = nextOrgPath;
+        setOrgPath(nextOrgPath);
         // Ensure recommended people appear in the picker list.
         setAllAgents((prev) => {
           const byId = new Map(prev.map((a) => [a.id, a]));
@@ -592,9 +610,48 @@ export function TravelOrderRequestModal({
               next = { ...next, confirmationByAgentId: confirmerId };
           }
           const hasFilled = next.approvalLevels.some((l) => l.agentId.trim());
-          if (hasFilled && !forceReapply) return next;
           const levels = buildWorkPlanApprovalLevelsFromSeats(seats);
           if (levels.length === 0) return next;
+          if (hasFilled && !forceReapply) {
+            if (next.approvalLevels.length === levels.length) {
+              const reconciled = levels.map((level, index) => {
+                const existing = next.approvalLevels[index];
+                return existing?.agentId.trim() ? existing : level;
+              });
+              const unchanged = reconciled.every(
+                (level, index) =>
+                  level.agentId === next.approvalLevels[index]?.agentId &&
+                  level.level === next.approvalLevels[index]?.level,
+              );
+              return unchanged ? next : { ...next, approvalLevels: reconciled };
+            }
+
+            // Keep manual selections for seats that still exist, but drop stale
+            // empty levels when the refreshed path is shorter (for example, a
+            // requester who is also the team Lead and has no parent-team Lead).
+            const reconciled = levels.map((level, index) => {
+              const existing = next.approvalLevels[index];
+              const oldSeat = orgPathRef.current?.seats?.find(
+                (seat) => seat.sequenceLevel === level.level,
+              );
+              const newSeat = seats.find(
+                (seat) => seat.sequenceLevel === level.level,
+              );
+              const sameRecommendedPerson = Boolean(
+                oldSeat &&
+                  newSeat &&
+                  ((oldSeat.agentId?.trim() &&
+                    oldSeat.agentId?.trim() === newSeat.agentId?.trim()) ||
+                    (oldSeat.mergedSourceUserId?.trim() &&
+                      oldSeat.mergedSourceUserId?.trim() ===
+                        newSeat.mergedSourceUserId?.trim())),
+              );
+              return existing?.agentId.trim() && sameRecommendedPerson
+                ? { ...level, agentId: existing.agentId }
+                : level;
+            });
+            return { ...next, approvalLevels: reconciled };
+          }
           return { ...next, approvalLevels: levels };
         });
       } catch {
@@ -615,6 +672,8 @@ export function TravelOrderRequestModal({
     workPlanPicAgentId,
     personnelAgentIdsKey,
     draft.workPlan.requestingPartySectionId,
+    budgetTotal,
+    parentBudgetThreshold,
   ]);
 
   useEffect(() => {

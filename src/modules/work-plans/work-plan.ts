@@ -823,12 +823,46 @@ export function truncateApprovalLevelsForTripTicket(
   }));
 }
 
+export function uniqueWorkPlanApprovalPathSeats(
+  seats: readonly TravelOrderOrgChartPathSeat[],
+  options?: { dropUnresolvedWhenAnyResolved?: boolean },
+): TravelOrderOrgChartPathSeat[] {
+  // A seat without a resolved company user cannot approve anything. Keep a
+  // single empty fallback only when the intake explicitly asks to drop these
+  // seats and the entire path has no resolved approver.
+  const resolvedSeats = seats.filter((seat) => seat.agentId?.trim());
+  const candidates =
+    options?.dropUnresolvedWhenAnyResolved && resolvedSeats.length > 0
+      ? resolvedSeats
+      : seats;
+  return candidates.reduce<TravelOrderOrgChartPathSeat[]>(
+    (result, seat) => {
+      const agentId = seat.agentId?.trim() || "";
+      const mergedId = seat.mergedSourceUserId?.trim() || "";
+      const alreadyIncluded = result.some((existing) => {
+        const existingAgentId = existing.agentId?.trim() || "";
+        const existingMergedId = existing.mergedSourceUserId?.trim() || "";
+        return Boolean(
+          (agentId && existingAgentId === agentId) ||
+            (mergedId && existingMergedId === mergedId),
+        );
+      });
+      if (!alreadyIncluded) {
+        result.push({ ...seat, sequenceLevel: result.length + 1 });
+      }
+      return result;
+    },
+    [],
+  );
+}
+
 export function buildWorkPlanApprovalLevelsFromSeats(
   seats: readonly TravelOrderOrgChartPathSeat[],
   options?: WorkPlanApprovalSeatOptions,
 ): TravelOrderApprovalLevelDraft[] {
+  const uniqueSeats = uniqueWorkPlanApprovalPathSeats(seats);
   const effective = workPlanApprovalSeatsForTripTicket(
-    seats,
+    uniqueSeats,
     options?.tripTicket === true,
   );
   // Work Plans never use optional middle seats — every recommended seat is required.

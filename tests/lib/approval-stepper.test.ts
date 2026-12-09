@@ -115,37 +115,52 @@ describe("itemRequisitionApprovalUiSteps", () => {
   ): ItemRequisitionApprovalMeta {
     return {
       canvassedByAgentId: null,
+      canvassedAt: null,
+      approvedBy: [],
       approvedByAgentId: null,
-      proceduralStep: "CANVASSED_BY",
+      proceduralStep: "APPROVED_BY_1",
       completed: {},
       ...overrides,
     };
   }
 
-  it("marks the canvass step current first", () => {
-    const steps = itemRequisitionApprovalUiSteps({
-      meta: requisitionMeta({ canvassedByAgentId: "a1", approvedByAgentId: "a2" }),
-      agentNameById: lookup,
-    });
-    expect(steps.map((s) => s.id)).toEqual(["CANVASSED_BY", "APPROVED_BY"]);
-    expect(steps.map((s) => s.state)).toEqual(["current", "upcoming"]);
-    expect(steps[0]).toMatchObject({ label: "CANVASSED BY", actorName: "Ana Reyes" });
-    expect(steps[1]).toMatchObject({ label: "APPROVED BY", actorName: "Ben Cruz" });
-  });
-
-  it("moves to Approved By once canvassing is stamped", () => {
+  it("keeps canvass work separate from the three ordered approval seats", () => {
     const steps = itemRequisitionApprovalUiSteps({
       meta: requisitionMeta({
-        proceduralStep: "APPROVED_BY",
         canvassedByAgentId: "a1",
-        approvedByAgentId: "a2",
-        completed: { CANVASSED_BY: "2026-10-05T01:00:00.000Z" },
+        canvassedAt: "2026-10-04T01:00:00.000Z",
+        approvedBy: [
+          { level: 1, agentId: "a2" },
+          { level: 2, agentId: "a3" },
+          { level: 3, agentId: "a4" },
+        ],
       }),
       agentNameById: lookup,
     });
-    expect(steps.map((s) => s.state)).toEqual(["done", "current"]);
+    expect(steps.map((s) => s.id)).toEqual(["APPROVED_BY_1", "APPROVED_BY_2", "APPROVED_BY_3"]);
+    expect(steps.map((s) => s.state)).toEqual(["current", "upcoming", "upcoming"]);
+    expect(steps[0]).toMatchObject({ label: "APPROVED BY #1", actorName: "Ben Cruz" });
+    expect(steps[1]).toMatchObject({ label: "APPROVED BY #2", actorName: "Cara Diaz" });
+  });
+
+  it("advances the saved approval level independently of canvass completion", () => {
+    const steps = itemRequisitionApprovalUiSteps({
+      meta: requisitionMeta({
+        proceduralStep: "APPROVED_BY_2",
+        canvassedByAgentId: "a1",
+        canvassedAt: null,
+        approvedBy: [
+          { level: 1, agentId: "a2" },
+          { level: 2, agentId: "a3" },
+          { level: 3, agentId: "a4" },
+        ],
+        completed: { APPROVED_BY_1: "2026-10-05T01:00:00.000Z" },
+      }),
+      agentNameById: lookup,
+    });
+    expect(steps.map((s) => s.state)).toEqual(["done", "current", "upcoming"]);
     expect(steps[0]).toMatchObject({
-      actorName: "Ana Reyes",
+      actorName: "Ben Cruz",
       decidedAt: "2026-10-05T01:00:00.000Z",
     });
   });
@@ -154,9 +169,15 @@ describe("itemRequisitionApprovalUiSteps", () => {
     const steps = itemRequisitionApprovalUiSteps({
       meta: requisitionMeta({
         proceduralStep: "DONE",
+        approvedBy: [
+          { level: 1, agentId: "a1" },
+          { level: 2, agentId: "a2" },
+          { level: 3, agentId: "a3" },
+        ],
         completed: {
-          CANVASSED_BY: "2026-10-05T01:00:00.000Z",
-          APPROVED_BY: "2026-10-06T01:00:00.000Z",
+          APPROVED_BY_1: "2026-10-05T01:00:00.000Z",
+          APPROVED_BY_2: "2026-10-06T01:00:00.000Z",
+          APPROVED_BY_3: "2026-10-07T01:00:00.000Z",
         },
       }),
       agentNameById: lookup,

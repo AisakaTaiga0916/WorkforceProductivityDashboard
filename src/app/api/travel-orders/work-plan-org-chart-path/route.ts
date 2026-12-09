@@ -4,6 +4,7 @@ import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { resolveAgentDesignatedCompanyId } from "@/modules/platform/scope/staff-company-scope";
 import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
 import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
+import { getWorkPlanApprovalSettings } from "@/modules/platform/settings/work-plan-approval-settings-db";
 
 /**
  * GET /api/travel-orders/work-plan-org-chart-path?agentId=
@@ -68,6 +69,11 @@ export async function GET(req: Request) {
       .map((id) => id.trim())
       .filter(Boolean);
     const picAgentId = searchParams.get("pic")?.trim() || null;
+    const rawBudgetTotal = Number(searchParams.get("budgetTotal") ?? 0);
+    const budgetTotal =
+      Number.isFinite(rawBudgetTotal) && rawBudgetTotal >= 0
+        ? rawBudgetTotal
+        : 0;
     const requestingPartySectionId =
       searchParams.get("requestingParty")?.trim() || null;
     if (!requestingPartySectionId) {
@@ -86,14 +92,20 @@ export async function GET(req: Request) {
         { status: 403 },
       );
     }
+    const approvalSettings = await getWorkPlanApprovalSettings();
     const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
       companyTeamId,
       includeCoo,
       personnelAgentIds,
       picAgentId,
       requestingPartySectionId,
+      budgetTotal,
+      parentBudgetThreshold: approvalSettings.parentBudgetThreshold,
     });
-    return NextResponse.json(path);
+    return NextResponse.json({
+      ...path,
+      budgetApprovalThreshold: approvalSettings.parentBudgetThreshold,
+    });
   } catch (error) {
     console.error("[work-plan-org-chart-path]", error);
     return NextResponse.json(

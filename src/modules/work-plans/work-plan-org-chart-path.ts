@@ -174,7 +174,54 @@ export type WorkPlanOrgChartApprovalPath = {
   requestingPartyName?: string | null;
   blockingError?: string | null;
   requestingPartyLeadAgentId?: string | null;
+  /** Current system-wide threshold used for budget-triggered parent approval. */
+  budgetApprovalThreshold?: number;
 };
+
+/** A shared parent is eligible only when it manages multiple teams and at least one individual. */
+export function isSharedParentApprovalCandidate(input: {
+  teamChildren: number;
+  individualChildren: number;
+}): boolean {
+  return input.teamChildren >= 2 && input.individualChildren >= 1;
+}
+
+/** Decide whether an eligible shared parent is required on this Work Plan. */
+export function shouldIncludeSharedParentApprover(input: {
+  isCandidate: boolean;
+  hasDirectReportPersonnel: boolean;
+  isRequestorTeamLead: boolean;
+  hasTeamLeadAsPersonnel: boolean;
+  budgetTotal?: number | null;
+  budgetThreshold: number;
+}): boolean {
+  if (!input.isCandidate) return false;
+  const exceedsBudgetThreshold =
+    typeof input.budgetTotal === "number" &&
+    Number.isFinite(input.budgetTotal) &&
+    input.budgetTotal > input.budgetThreshold;
+  return (
+    input.hasDirectReportPersonnel ||
+    input.isRequestorTeamLead ||
+    input.hasTeamLeadAsPersonnel ||
+    exceedsBudgetThreshold
+  );
+}
+
+export function workPlanApproverDesignation(input: {
+  designation: string;
+  isSharedParent: boolean;
+  reportingTeamCount: number;
+}): string {
+  if (input.isSharedParent) return "COO";
+  if (
+    input.designation.trim().toLowerCase() === "personnel" &&
+    input.reportingTeamCount > 1
+  ) {
+    return "GM";
+  }
+  return input.designation;
+}
 
 function sameWorkPlanPerson(
   a: { agentId?: string | null; mergedSourceUserId?: string | null },
@@ -572,6 +619,8 @@ async function resolveSectionHeadAncestors(opts: {
     name: string;
     headNodeId: string | null;
     displayLeadNodeId: string | null;
+    reportsToNodeId?: string | null;
+    reportsToUserId?: string | null;
   }>;
   reportingParentMergedId: (mergedSourceUserId: string) => string | null;
   /** COO off: omit the COO from after-reports-to and the Audit terminal. */
@@ -587,6 +636,7 @@ async function resolveSectionHeadAncestors(opts: {
   majorSectionName: string | null;
   blockingError: string | null;
   partyLeadAgentId: string | null;
+  selectedTeamReportsToMergedId: string | null;
 }> {
   const empty = {
     sectionHeads: [] as TravelOrderOrgChartAncestor[],
@@ -598,6 +648,7 @@ async function resolveSectionHeadAncestors(opts: {
     majorSectionName: null as string | null,
     blockingError: null as string | null,
     partyLeadAgentId: null as string | null,
+    selectedTeamReportsToMergedId: null as string | null,
   };
   if (!opts.mergedSourceUserId && !opts.requestingPartySectionId) return empty;
 
@@ -629,6 +680,7 @@ async function resolveSectionHeadAncestors(opts: {
   let deepestLead: SectionApprovalPerson | null = null;
   let blockingError: string | null = null;
   let confirmerSectionName: string | null = null;
+  let selectedTeamReportsToMergedId: string | null = null;
   let currentId = section?.id ?? null;
   const visiting = new Set<string>();
 
@@ -681,6 +733,15 @@ async function resolveSectionHeadAncestors(opts: {
         : null;
       reportsToMergedId =
         reportsToNode?.mergedSourceUserId?.trim() ||
+        current.reportsToUserId?.trim() ||
+        null;
+    }
+    if (current.id === section?.id) {
+      const selectedReportsToNode = current.reportsToNodeId
+        ? opts.nodeById.get(current.reportsToNodeId)
+        : null;
+      selectedTeamReportsToMergedId =
+        selectedReportsToNode?.mergedSourceUserId?.trim() ||
         current.reportsToUserId?.trim() ||
         null;
     }
@@ -764,6 +825,7 @@ async function resolveSectionHeadAncestors(opts: {
     const parentTeam = await prisma.orgChartSection.findUnique({
       where: { id: section.parentId },
       select: {
+        parentId: true,
         displayLeadNodeId: true,
         headNodeId: true,
         reportsToUserId: true,
@@ -778,10 +840,16 @@ async function resolveSectionHeadAncestors(opts: {
       const parentReportsToNode = parentTeam.reportsToNodeId
         ? opts.nodeById.get(parentTeam.reportsToNodeId)
         : null;
-      reportsToMergedId =
+      const parentReportsToMergedId =
         parentReportsToNode?.mergedSourceUserId?.trim() ||
         parentTeam.reportsToUserId?.trim() ||
         null;
+      // Do not add a parent-team Lead who is already at the top of the
+      // configured team hierarchy and has no Reports-to person above them.
+      if (!parentTeam.parentId && !parentReportsToMergedId) {
+        leadReportsToTeamLead = null;
+      }
+      reportsToMergedId = parentReportsToMergedId;
     }
   }
 
@@ -820,6 +888,7 @@ async function resolveSectionHeadAncestors(opts: {
     majorSectionName: major?.name?.trim() || null,
     blockingError,
     partyLeadAgentId: deepestLead?.agentId ?? null,
+    selectedTeamReportsToMergedId,
   };
 }
 
@@ -895,6 +964,8 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     /** Person in charge on the draft; defaults to the department head. */
     picAgentId?: string | null;
     requestingPartySectionId?: string | null;
+    budgetTotal?: number | null;
+    parentBudgetThreshold?: number;
   },
 ): Promise<WorkPlanOrgChartApprovalPath> {
   const agentId = requestorAgentId.trim();
@@ -986,6 +1057,36 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       : null;
     if (child && parent) parentByNodeId.set(child.id, parent.id);
     else if (child && !parentMergedId) parentByNodeId.set(child.id, null);
+  }
+  const individualChildrenByParent = new Map<string, Set<string>>();
+  for (const [childMergedId, parentMergedId] of personParentByMergedId) {
+    if (!parentMergedId) continue;
+    const children = individualChildrenByParent.get(parentMergedId) ?? new Set<string>();
+    children.add(childMergedId);
+    individualChildrenByParent.set(parentMergedId, children);
+  }
+  const teamChildrenByParent = new Map<string, Set<string>>();
+  for (const section of sections) {
+    const reportsToNode = section.reportsToNodeId
+      ? nodeById.get(section.reportsToNodeId)
+      : null;
+    const parentMergedId =
+      section.reportsToUserId?.trim() ||
+      reportsToNode?.mergedSourceUserId?.trim() ||
+      "";
+    if (!parentMergedId) continue;
+    const children = teamChildrenByParent.get(parentMergedId) ?? new Set<string>();
+    children.add(section.id);
+    teamChildrenByParent.set(parentMergedId, children);
+  }
+  const qualifyingSharedParents = new Set<string>();
+  for (const [parentMergedId, teamChildren] of teamChildrenByParent) {
+    if (isSharedParentApprovalCandidate({
+      teamChildren: teamChildren.size,
+      individualChildren: individualChildrenByParent.get(parentMergedId)?.size ?? 0,
+    })) {
+      qualifyingSharedParents.add(parentMergedId);
+    }
   }
   const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
 
@@ -1107,9 +1208,8 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       .map((id) => agentMergedIdByAgentId.get(id) ?? "")
       .filter(Boolean),
   );
-  const personnelReportsDirectlyToCoo = personnelAgentIds.some(
-    reportsDirectlyToCoo,
-  );
+  const personnelReportsDirectlyToCoo =
+    personnelAgentIds.some(reportsDirectlyToCoo);
   const cooIncluded = opts?.requestingPartySectionId
     ? personnelReportsDirectlyToCoo
     : typeof opts?.includeCoo === "boolean"
@@ -1130,6 +1230,57 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     // Only team-chained/terminal seats are affected; inert without a section.
     dropCoo: !cooIncluded,
   });
+
+  const configuredParentBudgetThreshold = opts?.parentBudgetThreshold;
+  const parentBudgetThreshold =
+    typeof configuredParentBudgetThreshold === "number" &&
+    Number.isFinite(configuredParentBudgetThreshold) &&
+    configuredParentBudgetThreshold >= 0
+      ? configuredParentBudgetThreshold
+      : 3001;
+  const selectedTeamParentId =
+    sectionHeadResult.selectedTeamReportsToMergedId?.trim() || "";
+  const selectedTeamLeadId = sectionHeadResult.partyLeadAgentId?.trim() || "";
+  const requestorIsSelectedTeamLead =
+    Boolean(selectedTeamLeadId) && selectedTeamLeadId === agentId;
+  const selectedTeamLeadIsPersonnel =
+    Boolean(selectedTeamLeadId) && personnelAgentIds.includes(selectedTeamLeadId);
+  const triggeredParentMergedIds = new Set<string>();
+
+  // Personnel can trigger each shared parent through their direct reporting
+  // line. A member requestor is excluded: only a team lead requestor or the
+  // selected team lead explicitly listed as personnel invokes the team rule.
+  const directPersonnelParentIds = new Set<string>();
+  for (const personnelId of personnelAgentIds) {
+    if (personnelId === agentId && !requestorIsSelectedTeamLead) continue;
+    const personnelMergedId = agentMergedIdByAgentId.get(personnelId) ?? "";
+    const parentMergedId = personnelMergedId
+      ? reportingParentMergedId(personnelMergedId)
+      : null;
+    if (parentMergedId && qualifyingSharedParents.has(parentMergedId)) {
+      directPersonnelParentIds.add(parentMergedId);
+    }
+  }
+
+  for (const parentMergedId of qualifyingSharedParents) {
+    const isSelectedTeamParent = parentMergedId === selectedTeamParentId;
+    if (
+      shouldIncludeSharedParentApprover({
+        isCandidate: true,
+        hasDirectReportPersonnel: directPersonnelParentIds.has(parentMergedId),
+        isRequestorTeamLead: isSelectedTeamParent && requestorIsSelectedTeamLead,
+        hasTeamLeadAsPersonnel: isSelectedTeamParent && selectedTeamLeadIsPersonnel,
+        budgetTotal: opts?.budgetTotal,
+        budgetThreshold: parentBudgetThreshold,
+      })
+    ) {
+      triggeredParentMergedIds.add(parentMergedId);
+    }
+  }
+  const selectedTeamParentQualifies = qualifyingSharedParents.has(selectedTeamParentId);
+  const includeSelectedTeamParent =
+    !selectedTeamParentQualifies ||
+    triggeredParentMergedIds.has(selectedTeamParentId);
 
   const requestorHasTeamDesignation = Boolean(sectionHeadResult.sectionId);
 
@@ -1174,16 +1325,23 @@ export async function resolveWorkPlanOrgChartApprovalPath(
 
   // Org sequence (Lead → reports-to → HR / COO) is authoritative when present.
   // People-chart ancestors are fallback only when the requestor has no team seats.
-  const partySectionHeads =
-    opts?.requestingPartySectionId && !personnelReportsDirectlyToCoo
-      ? sectionHeadResult.sectionHeads.filter(
-          (person) =>
-            !isWorkPlanCooApprover({
-              agentName: person.agentName,
-              mergedSourceUserId: person.mergedSourceUserId,
-            }),
-        )
-      : sectionHeadResult.sectionHeads;
+  const partySectionHeads = opts?.requestingPartySectionId
+    ? sectionHeadResult.sectionHeads.filter((person) => {
+        if (
+          !includeSelectedTeamParent &&
+          person.mergedSourceUserId === selectedTeamParentId
+        ) {
+          return false;
+        }
+        return (
+          personnelReportsDirectlyToCoo ||
+          !isWorkPlanCooApprover({
+            agentName: person.agentName,
+            mergedSourceUserId: person.mergedSourceUserId,
+          })
+        );
+      })
+    : sectionHeadResult.sectionHeads;
   const orderedAncestors =
     partySectionHeads.length > 0
       ? partySectionHeads
@@ -1276,7 +1434,10 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       ) {
         superiors.push(ancestorFromMergedId(parentMergedId));
       }
-      superiorsBySubjectKey.set(workPlanApprovalAncestorKey(subject), superiors);
+      superiorsBySubjectKey.set(
+        workPlanApprovalAncestorKey(subject),
+        superiors,
+      );
       continue;
     }
     while (parentMergedId && !visited.has(parentMergedId)) {
@@ -1389,25 +1550,72 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   } catch {
     designations = new Map();
   }
+  const reportingTeamsByIndividual = new Map<string, Set<string>>();
+  for (const section of sections) {
+    const reportsToNode = section.reportsToNodeId
+      ? nodeById.get(section.reportsToNodeId)
+      : null;
+    const individualMergedId =
+      section.reportsToUserId?.trim() ||
+      reportsToNode?.mergedSourceUserId?.trim() ||
+      "";
+    if (!individualMergedId || !agentByMergedId.has(individualMergedId))
+      continue;
+    const reportingTeams =
+      reportingTeamsByIndividual.get(individualMergedId) ?? new Set<string>();
+    reportingTeams.add(section.id);
+    reportingTeamsByIndividual.set(individualMergedId, reportingTeams);
+  }
+  function designationForApprover(mergedId: string | null | undefined): string {
+    const id = mergedId?.trim() || "";
+    const designation = id ? (designations.get(id) ?? "") : "";
+    return workPlanApproverDesignation({
+      designation,
+      isSharedParent: Boolean(id && qualifyingSharedParents.has(id)),
+      reportingTeamCount: reportingTeamsByIndividual.get(id)?.size ?? 0,
+    });
+  }
   // Work Plans: every recommended seat is required (ignore travel-order optional heuristics).
-  const labeledSeats = applyPicOfPicApproverRule({
+  const baseLabeledSeats = applyPicOfPicApproverRule({
     seats: seats.map((seat) => ({
       ...seat,
       recommendedOptional: false,
       label: "Approved by",
-      hint:
-        (seat.mergedSourceUserId
-          ? designations.get(seat.mergedSourceUserId)
-          : null) ?? "",
+      hint: designationForApprover(seat.mergedSourceUserId),
     })),
     approver: picOfPicAncestor
       ? {
           ...picOfPicAncestor,
-          hint: designations.get(picOfPicAncestor.mergedSourceUserId) ?? "",
+          hint: designationForApprover(picOfPicAncestor.mergedSourceUserId),
         }
       : null,
     cooIncluded,
     insertBeforeTerminal: true,
+  });
+  const labeledSeats = [...baseLabeledSeats];
+  for (const parentMergedId of triggeredParentMergedIds) {
+    const parent = ancestorFromMergedId(parentMergedId);
+    if (
+      !parent.agentId ||
+      labeledSeats.some((seat) => sameWorkPlanPerson(seat, parent))
+    ) {
+      continue;
+    }
+    const index = Math.max(0, labeledSeats.length - 1);
+    labeledSeats.splice(index, 0, {
+      sequenceLevel: 0,
+      orgChartLayer: parent.orgChartLayer,
+      label: "Approved by",
+      hint: designationForApprover(parent.mergedSourceUserId),
+      recommendedOptional: false,
+      agentId: parent.agentId,
+      agentName: parent.agentName,
+      mergedSourceUserId: parent.mergedSourceUserId,
+      alternateAgents: [],
+    });
+  }
+  labeledSeats.forEach((seat, index) => {
+    seat.sequenceLevel = index + 1;
   });
 
   const initialRecommendedConfirmation = confirmerFromDefaults(

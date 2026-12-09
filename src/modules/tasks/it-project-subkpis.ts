@@ -74,6 +74,7 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
   const dueDate = normalizeOptionalUsDate(r?.dueDate ?? r?.endDate);
   const actualDate = normalizeOptionalUsDate(r?.actualDate);
   const done = hasValidActualDate({ actualDate });
+  const checklist = r?.checklist;
   const assistanceRequested = r?.assistanceRequested === true;
   const assistanceRequestedAt =
     typeof r?.assistanceRequestedAt === "string" ? r.assistanceRequestedAt.trim() : "";
@@ -97,6 +98,7 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
     id,
     title,
     done,
+    ...(checklist !== undefined ? { checklist } : {}),
     ...(assignedAgentId ? { assignedAgentId } : {}),
     ...(assignedAgentName ? { assignedAgentName } : {}),
     ...(projectPriority ? { projectPriority } : {}),
@@ -199,6 +201,7 @@ export function wrapItProjectSubKpis(data: ItProjectData): Prisma.InputJsonValue
         id: it.id,
         title: it.title,
         done: hasValidActualDate(it),
+        ...(it.checklist !== undefined ? { checklist: it.checklist } : {}),
         ...(it.assignedAgentId ? { assignedAgentId: it.assignedAgentId } : {}),
         ...(it.assignedAgentName ? { assignedAgentName: it.assignedAgentName } : {}),
         ...(it.projectPriority ? { projectPriority: it.projectPriority } : {}),

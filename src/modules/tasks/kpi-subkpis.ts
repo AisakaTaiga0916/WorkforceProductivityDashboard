@@ -176,6 +176,7 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
   const description = normalizeSubKpiDescription(r?.description);
   const remarks = normalizeSubKpiRemarks(r?.remarks);
   const done = Boolean(r?.done);
+  const checklist = r?.checklist;
   const assignedAgentId = typeof r?.assignedAgentId === "string" ? r.assignedAgentId.trim() : "";
   const assignedAgentName = typeof r?.assignedAgentName === "string" ? r.assignedAgentName.trim() : "";
   const projectPriority = normalizeSubKpiPriority(r?.projectPriority);
@@ -247,6 +248,7 @@ function itemFromRaw(r: Record<string, unknown>): SubKpiItem {
     title,
     ...(description ? { description } : {}),
     ...(remarks ? { remarks } : {}),
+    ...(checklist !== undefined ? { checklist } : {}),
     done,
     ...(assignedAgentId ? { assignedAgentId } : {}),
     ...(assignedAgentName ? { assignedAgentName } : {}),

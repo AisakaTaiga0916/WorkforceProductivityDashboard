@@ -41,6 +41,18 @@ export type WorkPlanOrgSequenceInput = {
   terminal: SectionApprovalPerson | null;
 };
 
+function isSameApprovalPerson(
+  a: SectionApprovalPerson,
+  b: SectionApprovalPerson,
+): boolean {
+  const aAgentId = a.agentId?.trim() || "";
+  const bAgentId = b.agentId?.trim() || "";
+  if (aAgentId && bAgentId && aAgentId === bAgentId) return true;
+  const aMergedId = a.mergedSourceUserId.trim();
+  const bMergedId = b.mergedSourceUserId.trim();
+  return Boolean(aMergedId && bMergedId && aMergedId === bMergedId);
+}
+
 /**
  * Build ordered ancestors for one team: every non-requestor OIC, then Lead
  * (unless Lead is the requestor). Dedupes by agentId / merged id.
@@ -51,15 +63,12 @@ export function buildTeamApprovalSeatsBeforeParents(
 ): SectionApprovalPerson[] {
   const requestor = requestorAgentId.trim();
   const out: SectionApprovalPerson[] = [];
-  const seen = new Set<string>();
 
   function push(person: SectionApprovalPerson | null | undefined) {
     if (!person) return;
     const agentId = person.agentId?.trim() || null;
     if (agentId && agentId === requestor) return;
-    const key = agentId || `m:${person.mergedSourceUserId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (out.some((existing) => isSameApprovalPerson(existing, person))) return;
     out.push(person);
   }
 
@@ -79,19 +88,32 @@ export function buildWorkPlanOrgSequenceSeats(
 ): SectionApprovalPerson[] {
   const requestor = requestorAgentId.trim();
   const out: SectionApprovalPerson[] = [];
-  const seen = new Set<string>();
 
   function push(person: SectionApprovalPerson | null | undefined) {
     if (!person) return;
     const agentId = person.agentId?.trim() || null;
     if (agentId && agentId === requestor) return;
-    const key = agentId || `m:${person.mergedSourceUserId.trim()}`;
-    if (!key || seen.has(key)) return;
-    seen.add(key);
+    if (out.some((existing) => isSameApprovalPerson(existing, person))) return;
     out.push(person);
   }
 
-  for (const team of input.teamChain) {
+  const selectedTeam = input.teamChain[0];
+  const requestorIsOic = Boolean(
+    selectedTeam?.oics.some((oic) => oic.agentId?.trim() === requestor),
+  );
+  const requestorIsLead = Boolean(
+    selectedTeam?.lead?.agentId?.trim() === requestor,
+  );
+
+  for (const [index, team] of input.teamChain.entries()) {
+    // A requester cannot approve their own work. When they are an OIC, start
+    // with the selected team's Lead; when they are the Lead, start at the
+    // parent team. Other requesters follow the full OIC → Lead sequence.
+    if (index === 0 && requestorIsLead) continue;
+    if (index === 0 && requestorIsOic) {
+      push(team.lead);
+      continue;
+    }
     for (const seat of buildTeamApprovalSeatsBeforeParents(team, requestor)) {
       push(seat);
     }

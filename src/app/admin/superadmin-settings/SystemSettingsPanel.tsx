@@ -27,6 +27,7 @@ import { CasesFeatureFlagsPanel } from "./CasesFeatureFlagsPanel";
 import { IntakeRequestTypeVisibilityPanel } from "./IntakeRequestTypeVisibilityPanel";
 import { TaskSchedulePanel } from "./TaskSchedulePanel";
 import { TaskVerificationPanel } from "./TaskVerificationPanel";
+import { WorkPlanApprovalSettingsPanel } from "./WorkPlanApprovalSettingsPanel";
 
 const MODULE_ICONS: Record<SystemModuleId, typeof Ticket> = {
   requests: Ticket,
@@ -250,6 +251,8 @@ export function SystemSettingsPanel({ initialTriggers }: { initialTriggers: Trig
       <CasesFeatureFlagsPanel />
 
       <TaskSchedulePanel />
+
+      <WorkPlanApprovalSettingsPanel />
     </div>
   );
 }

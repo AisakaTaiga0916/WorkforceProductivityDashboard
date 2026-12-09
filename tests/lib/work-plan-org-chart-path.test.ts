@@ -63,6 +63,7 @@ vi.mock("@/modules/platform/db/prisma", () => ({
         ) ?? null,
     },
     orgChartPersonParent: {
+      findMany: async () => [],
       findFirst: async ({ where }: { where: { mergedSourceUserId: string } }) => {
         if (where.mergedSourceUserId === "1687") {
           return { parentMergedSourceUserId: "1842" };
@@ -176,7 +177,10 @@ const { resolveWorkPlanOrgChartApprovalPath } = await import(
 );
 const {
   expandWorkPlanApprovalAncestors,
+  isSharedParentApprovalCandidate,
   pickWorkPlanRecommendedConfirmer,
+  shouldIncludeSharedParentApprover,
+  workPlanApproverDesignation,
   workPlanApprovalAncestorKey,
 } = await import("@/modules/work-plans/work-plan-org-chart-path");
 const { buildWorkPlanApprovalLevelsFromSeats } = await import(
@@ -356,5 +360,87 @@ describe("personnel-superior approval expansion", () => {
       requestorAgentId: "requestor",
     });
     assert.equal(picked.agentId, "head-c");
+  });
+});
+
+describe("shared parent approval conditions", () => {
+  const eligibleParent = {
+    teamChildren: 2,
+    individualChildren: 1,
+  };
+
+  it("only treats a parent with multiple teams and individual reports as eligible", () => {
+    assert.equal(isSharedParentApprovalCandidate(eligibleParent), true);
+    assert.equal(
+      isSharedParentApprovalCandidate({ teamChildren: 1, individualChildren: 3 }),
+      false,
+    );
+    assert.equal(
+      isSharedParentApprovalCandidate({ teamChildren: 2, individualChildren: 0 }),
+      false,
+    );
+  });
+
+  it("adds the parent when an included personnel member directly reports to them", () => {
+    assert.equal(
+      shouldIncludeSharedParentApprover({
+        isCandidate: true,
+        hasDirectReportPersonnel: true,
+        isRequestorTeamLead: false,
+        hasTeamLeadAsPersonnel: false,
+        budgetTotal: 0,
+        budgetThreshold: 3001,
+      }),
+      true,
+    );
+  });
+
+  it("adds the parent for a team lead requestor or when that team lead is personnel", () => {
+    const base = {
+      isCandidate: true,
+      hasDirectReportPersonnel: false,
+      isRequestorTeamLead: false,
+      hasTeamLeadAsPersonnel: false,
+      budgetTotal: 0,
+      budgetThreshold: 3001,
+    };
+    assert.equal(shouldIncludeSharedParentApprover({ ...base, isRequestorTeamLead: true }), true);
+    assert.equal(shouldIncludeSharedParentApprover(base), false);
+    assert.equal(shouldIncludeSharedParentApprover({ ...base, hasTeamLeadAsPersonnel: true }), true);
+  });
+
+  it("uses a configurable strict-greater-than budget threshold", () => {
+    const base = {
+      isCandidate: true,
+      hasDirectReportPersonnel: false,
+      isRequestorTeamLead: false,
+      hasTeamLeadAsPersonnel: false,
+      budgetThreshold: 5000,
+    };
+    assert.equal(shouldIncludeSharedParentApprover({ ...base, budgetTotal: 5000 }), false);
+    assert.equal(shouldIncludeSharedParentApprover({ ...base, budgetTotal: 5000.01 }), true);
+    assert.equal(
+      shouldIncludeSharedParentApprover({ ...base, isCandidate: false, budgetTotal: 9000 }),
+      false,
+    );
+  });
+
+  it("labels a qualifying shared parent COO and preserves GM for multi-team personnel", () => {
+    assert.equal(
+      workPlanApproverDesignation({
+        designation: "Personnel",
+        isSharedParent: true,
+        reportingTeamCount: 2,
+      }),
+      "COO",
+    );
+    assert.equal(
+      workPlanApproverDesignation({
+        designation: "Personnel",
+        isSharedParent: false,
+        reportingTeamCount: 2,
+      }),
+      "GM",
+    );
   });
 });
