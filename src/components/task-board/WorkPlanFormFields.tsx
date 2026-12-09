@@ -42,6 +42,7 @@ type WorkPlanFormFieldsProps = {
   onChange: (next: WorkPlanMeta) => void;
   /** Company roster for personnel / PIC pickers. */
   agents?: AgentOpt[];
+  refreshRoster?: () => Promise<boolean>;
   disabled?: boolean;
   /** Current user / requestor for “Only me” people mode. */
   requestor?: AgentOpt | null;
@@ -58,6 +59,7 @@ export function WorkPlanFormFields({
   meta,
   onChange,
   agents = [],
+  refreshRoster,
   disabled = false,
   requestor = null,
   requestorDefaults = null,
@@ -244,6 +246,7 @@ export function WorkPlanFormFields({
       <WorkPlanPeopleSection
         meta={meta}
         agents={agents}
+        refreshRoster={refreshRoster}
         requestor={requestor}
         disabled={disabled}
         onChange={onChange}
@@ -269,7 +272,6 @@ export function WorkPlanFormFields({
                   budgetLines: [emptyBudgetLine()],
                   totalEstimatedBudget: formatWorkPlanAmount(0),
                 });
-                setBudgetFromPositionHint(null);
                 return;
               }
               patch({ budgetNotRequired: false });

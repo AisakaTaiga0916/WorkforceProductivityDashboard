@@ -286,6 +286,30 @@ export function TravelOrderRequestModal({
       .filter(Boolean) as AgentOption[];
   }
 
+  async function refreshWorkPlanRoster(): Promise<boolean> {
+    if (!isBrowserOnline()) return false;
+    try {
+      const res = await fetchTravelOrderWithTimeout(
+        "/api/agents?anyCompany=1&lite=1&includeOrgChartLayer=1&includeAgentDirectory=1",
+        { cache: "no-store" },
+        15000,
+      );
+      if (!res.ok) return false;
+      const raw = (await res.json().catch(() => null)) as unknown;
+      const list = parseAgentList(
+        Array.isArray(raw) ? raw : (raw as { agents?: unknown })?.agents,
+      );
+      if (list.length === 0) return false;
+      setAllAgents(list);
+      void cacheAgents(
+        list.map((agent) => ({ ...agent, cachedAt: new Date().toISOString() })),
+      ).catch(() => undefined);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -367,7 +391,7 @@ export function TravelOrderRequestModal({
       try {
         if (isBrowserOnline()) {
           const res = await fetchTravelOrderWithTimeout(
-            "/api/agents?anyCompany=1&lite=1&includeOrgChartLayer=1",
+            "/api/agents?anyCompany=1&lite=1&includeOrgChartLayer=1&includeAgentDirectory=1",
             { cache: "no-store" },
             15000,
           );
@@ -1006,6 +1030,7 @@ export function TravelOrderRequestModal({
           <WorkPlanFormFields
             meta={draft.workPlan}
             agents={allAgents}
+            refreshRoster={refreshWorkPlanRoster}
             disabled={busy}
             requestor={requestorAgent}
             requestorDefaults={orgPath?.defaults ?? null}

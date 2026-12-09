@@ -48,6 +48,7 @@ type Props = {
   agents: AgentOpt[];
   requestor?: AgentOpt | null;
   disabled?: boolean;
+  refreshRoster?: () => Promise<boolean>;
   onChange: (next: WorkPlanMeta) => void;
 };
 
@@ -57,6 +58,7 @@ export function WorkPlanPeopleSection({
   agents,
   requestor = null,
   disabled = false,
+  refreshRoster,
   onChange,
 }: Props) {
   const [teams, setTeams] = useState<TeamOpt[]>([]);
@@ -64,7 +66,26 @@ export function WorkPlanPeopleSection({
   const [teamBusy, setTeamBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [rosterRefreshing, setRosterRefreshing] = useState(false);
   const [teamPickerOpen, setTeamPickerOpen] = useState(false);
+
+  async function openRosterPicker() {
+    if (addPickerOpen) {
+      setAddPickerOpen(false);
+      return;
+    }
+    setAddPickerOpen(true);
+    setTeamPickerOpen(false);
+    if (!refreshRoster) return;
+    setRosterRefreshing(true);
+    const refreshed = await refreshRoster().catch(() => false);
+    setRosterRefreshing(false);
+    setHint(
+      refreshed
+        ? null
+        : "Could not refresh the roster. Showing the previously loaded users.",
+    );
+  }
 
   const mode: WorkPlanPersonnelMode =
     meta.personnelMode === "me_and_others" ? "me_and_others" : "only_me";
@@ -336,13 +357,17 @@ export function WorkPlanPeopleSection({
               size="sm"
               disabled={disabled || meta.personnel.length >= 20}
               aria-expanded={addPickerOpen}
-              onClick={() => {
-                setAddPickerOpen((open) => !open);
-                setTeamPickerOpen(false);
-              }}
+              onClick={() => void openRosterPicker()}
             >
-              <Plus className="mr-1 h-3.5 w-3.5" />
-              Add from roster
+              {rosterRefreshing ? (
+                <Loader2
+                  className="mr-1 h-3.5 w-3.5 animate-spin"
+                  aria-hidden
+                />
+              ) : (
+                <Plus className="mr-1 h-3.5 w-3.5" />
+              )}
+              {rosterRefreshing ? "Loading roster…" : "Add from roster"}
             </Button>
             <Button
               type="button"
@@ -430,8 +455,9 @@ export function WorkPlanPeopleSection({
           label="Add from roster"
           users={agents}
           value=""
-          disabled={disabled}
+          disabled={disabled || rosterRefreshing}
           excludedIds={excludedIds}
+          maxResults={null}
           placeholder="Search company users…"
           onChange={addFromRoster}
         />
