@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { FilePlus2 } from "lucide-react";
 import { TravelOrderApprovalModal } from "@/components/task-board/TravelOrderApprovalModal";
 import { TravelOrderOfflineBanner } from "@/components/offline/TravelOrderOfflineBanner";
 import { TaskBoardPopup } from "@/components/task-board/TaskBoardPopup";
-import { WORK_ACTION_ICON_CLASS, WorkTabActions } from "@/components/WorkTabActions";
+import { WorkTabActions } from "@/components/WorkTabActions";
 import type { TravelOrderDto } from "@/modules/work-plans/travel-order";
 import { isWorkPlanOrder } from "@/modules/work-plans/work-plan";
 import {
@@ -249,38 +248,34 @@ export function TravelOrdersHub({
       <WorkTabActions>
         <Link
           href={NEW_WORK_PLAN_HREF}
-          className={WORK_ACTION_ICON_CLASS}
-          aria-label="New Work Plan"
-          title="New Work Plan"
+          className="inline-flex h-9 items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-800 transition hover:border-orange-500/40 hover:bg-orange-500/10 hover:text-orange-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-orange-500/40 dark:hover:bg-orange-500/10 dark:hover:text-orange-100"
         >
-          <FilePlus2 className="size-4" aria-hidden />
+          + New Work Plan
         </Link>
         <button
           type="button"
           onClick={() => setTravelOrdersOpen(true)}
-          className={WORK_ACTION_ICON_CLASS}
-          aria-label="Travel Orders"
-          title="Travel Orders"
+          className="inline-flex h-9 items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-800 transition hover:border-orange-500/40 hover:bg-orange-500/10 hover:text-orange-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-orange-500/40 dark:hover:bg-orange-500/10 dark:hover:text-orange-100"
         >
-          <TravelOrdersIcon className="size-4 shrink-0" />
+          Work Plan History
         </button>
       </WorkTabActions>
       <TaskBoardPopup
         open={travelOrdersOpen}
-        title="Travel Orders"
-        description="Travel orders for your company, plus any where you are an approver or the person-in-charge. Open a row to view details and approvals."
+        title="Work Plan History"
+        description="Work plans for your company, plus any where you are an approver or the person-in-charge. Open a row to view details and approvals."
         onClose={() => setTravelOrdersOpen(false)}
         size="lg"
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-zinc-600 dark:text-zinc-400">
-            Includes company travel orders and ones you prepare or approve. Approved orders stay viewable here.
+            Includes company work plans and ones you prepare or approve. Approved plans stay viewable here.
           </p>
           <Link
             href={NEW_WORK_PLAN_HREF}
             className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500"
           >
-            New Work Plan
+            + New Work Plan
           </Link>
         </div>
         <TravelOrderOfflineBanner className="mb-3" />
@@ -303,7 +298,7 @@ export function TravelOrdersHub({
           </p>
         ) : companyTravelOrders.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-500">
-            No travel orders for your company yet. Click <strong>New Work Plan</strong> to create one.
+            No work plans for your company yet. Click <strong>+ New Work Plan</strong> to create one.
           </div>
         ) : (
           <ul className="space-y-2">
