@@ -31,6 +31,12 @@ type Props = {
   onApply: () => void;
 };
 
+function rosterCardWidth(name: string | null | undefined): string {
+  const characters = Array.from(name?.trim() ?? "").length;
+  const width = Math.min(440, Math.max(272, characters * 8 + 112));
+  return `${width}px`;
+}
+
 /** Work Plan approval cards combine org-chart recommendations with editable saved seats. */
 export function WorkPlanApprovalRecommendationGuide({
   seats,
@@ -53,6 +59,9 @@ export function WorkPlanApprovalRecommendationGuide({
   const recommendationByLevel = new Map(
     seats.map((seat) => [seat.sequenceLevel, seat]),
   );
+  const selectedConfirmationName = users.find(
+    (user) => user.id === confirmationAgentId,
+  )?.name;
 
   const helpText = usedFallback
     ? "Suggested approvers from the org chart. Choose or change each saved seat in its card."
@@ -115,6 +124,9 @@ export function WorkPlanApprovalRecommendationGuide({
             const seat = recommendationByLevel.get(level.level);
             const recommendedId = seat?.agentId?.trim() ?? "";
             const recommendedName = seat?.agentName?.trim() ?? "";
+            const selectedName = users.find(
+              (user) => user.id === level.agentId,
+            )?.name;
             const excludedIds = approvalLevels
               .filter(
                 (other) => other.level !== level.level && other.agentId.trim(),
@@ -126,11 +138,14 @@ export function WorkPlanApprovalRecommendationGuide({
               <div
                 key={`wp-approval-card-${level.level}`}
                 className={cn(
-                  "w-72 shrink-0 rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
+                  "shrink-0 rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
                   level.agentId
                     ? "border-emerald-200/80 dark:border-emerald-500/25"
                     : "border-zinc-200 dark:border-zinc-700",
                 )}
+                style={{
+                  width: rosterCardWidth(selectedName || recommendedName),
+                }}
               >
                 <CompanyUserSearchField
                   label={`Approved by (level ${level.level})`}
@@ -157,11 +172,16 @@ export function WorkPlanApprovalRecommendationGuide({
 
       <div
         className={cn(
-          "mt-3 w-full max-w-xl rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
+          "mt-3 max-w-full rounded-lg border bg-white p-3 dark:bg-zinc-950/60",
           confirmationAgentId
             ? "border-emerald-200/80 dark:border-emerald-500/25"
             : "border-zinc-200 dark:border-zinc-700",
         )}
+        style={{
+          width: rosterCardWidth(
+            selectedConfirmationName || confirmation?.agentName,
+          ),
+        }}
       >
         <CompanyUserSearchField
           label="To be Confirmed by"

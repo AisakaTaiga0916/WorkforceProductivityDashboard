@@ -1,101 +1,166 @@
-/** Sequential approval workflow for Item Requisition Slip. */
+/** Sequential Approved By workflow for Item Requisition Slip. Canvassing is operational work. */
 
 import { formatNeedsToBeProceduralLabel } from "@/modules/requests/procedural-status-label";
 
-/** Legacy two-step flow remains readable; configured paths carry three approvers after canvassing. */
 export const ITEM_REQUISITION_APPROVAL_STEPS = [
-  "CANVASSED_BY",
-  "APPROVED_BY",
-  "REQUESTOR_LEAD",
-  "TEAM_LEAD",
-  "CORTEZ_APPROVAL",
+  "APPROVED_BY_1",
+  "APPROVED_BY_2",
+  "APPROVED_BY_3",
 ] as const;
 
 export type ItemRequisitionApprovalStep = (typeof ITEM_REQUISITION_APPROVAL_STEPS)[number];
 export type ItemRequisitionProceduralStep = ItemRequisitionApprovalStep | "DONE";
+export type ItemRequisitionApprovedBySeat = {
+  level: 1 | 2 | 3;
+  agentId: string | null;
+  label?: string;
+};
 
+/** Legacy single-seat field remains as a derived read alias for old consumers. */
 export type ItemRequisitionApprovalAssignees = {
-  canvassedByAgentId: string | null;
+  approvedBy: ItemRequisitionApprovedBySeat[];
   approvedByAgentId: string | null;
-  /** Present for the configured three-approver chain; Canvassed By stays a separate assignment. */
-  approverAgentIds?: string[];
+  canvassedByAgentId: string | null;
 };
 
 export type ItemRequisitionApprovalMeta = ItemRequisitionApprovalAssignees & {
   proceduralStep: ItemRequisitionProceduralStep;
+  /** Approval level completion timestamps only. */
   completed: Partial<Record<ItemRequisitionApprovalStep, string>>;
+  /** Operational canvass completion is independent of approval progress. */
+  canvassedAt: string | null;
+  /** Compatibility alias used by ticket access and notification readers. */
+  approverAgentIds?: string[];
 };
 
 export const ITEM_REQUISITION_APPROVAL_STEP_LABELS: Record<ItemRequisitionApprovalStep, string> = {
-  CANVASSED_BY: "CANVASSED BY",
-  APPROVED_BY: "APPROVED BY",
-  REQUESTOR_LEAD: "APPROVED BY",
-  TEAM_LEAD: "APPROVED BY",
-  CORTEZ_APPROVAL: "APPROVED BY",
+  APPROVED_BY_1: "APPROVED BY #1",
+  APPROVED_BY_2: "APPROVED BY #2",
+  APPROVED_BY_3: "APPROVED BY #3",
 };
 
-export const ITEM_REQUISITION_APPROVAL_FIELD_LABELS: Record<
-  keyof ItemRequisitionApprovalAssignees,
-  string
-> = {
+export const ITEM_REQUISITION_APPROVAL_FIELD_LABELS = {
   canvassedByAgentId: "Canvassed By",
-  approvedByAgentId: "Approved By",
-  approverAgentIds: "Approvers",
-};
+  approvedBy: "Approved By seats",
+} as const;
 
+/** Retained for consumers that distinguish configured paths from legacy single-seat records. */
 export function itemRequisitionApprovalStepsFor(
-  meta: Pick<ItemRequisitionApprovalMeta, "approverAgentIds"> | null | undefined,
+  _meta?: Pick<ItemRequisitionApprovalMeta, "approvedBy"> | null,
 ): ItemRequisitionApprovalStep[] {
-  return meta?.approverAgentIds?.length
-    ? ["CANVASSED_BY", "REQUESTOR_LEAD", "TEAM_LEAD", "CORTEZ_APPROVAL"]
-    : ["CANVASSED_BY", "APPROVED_BY"];
+  return [...ITEM_REQUISITION_APPROVAL_STEPS];
+}
+
+export function itemRequisitionApprovalAgentIds(meta: ItemRequisitionApprovalMeta): string[] {
+  return [...new Set([
+    meta.canvassedByAgentId,
+    ...meta.approvedBy.map((seat) => seat.agentId),
+  ].filter((id): id is string => Boolean(id)))];
+}
+
+function stepLevel(step: ItemRequisitionApprovalStep): 1 | 2 | 3 {
+  return Number(step.slice(-1)) as 1 | 2 | 3;
+}
+
+function stepForLevel(level: number): ItemRequisitionApprovalStep | null {
+  return ITEM_REQUISITION_APPROVAL_STEPS.find((step) => stepLevel(step) === level) ?? null;
+}
+
+/** Stable order; duplicate agent ids keep their earliest seat and remaining seats close ranks. */
+export function normalizeItemRequisitionApprovedBySeats(
+  raw: readonly Partial<ItemRequisitionApprovedBySeat>[],
+): ItemRequisitionApprovedBySeat[] {
+  const sorted = [...raw]
+    .filter((seat) => Number.isInteger(seat.level) && Number(seat.level) >= 1 && Number(seat.level) <= 3)
+    .sort((a, b) => Number(a.level) - Number(b.level));
+  const seen = new Set<string>();
+  const unique: Array<{ agentId: string | null; label?: string }> = [];
+  for (const seat of sorted) {
+    const agentId = typeof seat.agentId === "string" && seat.agentId.trim() ? seat.agentId.trim() : null;
+    if (agentId && seen.has(agentId)) continue;
+    if (agentId) seen.add(agentId);
+    unique.push({ agentId, ...(typeof seat.label === "string" && seat.label.trim() ? { label: seat.label.trim() } : {}) });
+  }
+  return unique.slice(0, 3).map((seat, index) => ({
+    level: (index + 1) as 1 | 2 | 3,
+    agentId: seat.agentId,
+    label: seat.label ?? `Approved By #${index + 1}`,
+  }));
 }
 
 export function defaultItemRequisitionApprovalMeta(): ItemRequisitionApprovalMeta {
   return {
-    canvassedByAgentId: null,
+    approvedBy: [],
     approvedByAgentId: null,
-    proceduralStep: "CANVASSED_BY",
+    canvassedByAgentId: null,
+    canvassedAt: null,
+    proceduralStep: "APPROVED_BY_1",
     completed: {},
   };
 }
 
 export function isItemRequisitionApprovalStep(value: unknown): value is ItemRequisitionApprovalStep {
-  return (
-    typeof value === "string" &&
-    (ITEM_REQUISITION_APPROVAL_STEPS as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && (ITEM_REQUISITION_APPROVAL_STEPS as readonly string[]).includes(value);
 }
 
-export function parseItemRequisitionApprovalMeta(
-  raw: unknown,
-): ItemRequisitionApprovalMeta | null {
+/** Reads both current metadata and legacy CANVASSED_BY → APPROVED_BY records. */
+export function parseItemRequisitionApprovalMeta(raw: unknown): ItemRequisitionApprovalMeta | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const approverAgentIds = Array.isArray(o.approverAgentIds)
-    ? [...new Set(o.approverAgentIds.filter((id): id is string => typeof id === "string" && !!id.trim()).map((id) => id.trim()))]
-    : undefined;
-  const parsedBase = {
-    approverAgentIds,
-  };
-  const validSteps = itemRequisitionApprovalStepsFor(parsedBase);
-  const step =
-    o.proceduralStep === "DONE"
+  const rawSeats = Array.isArray(o.approvedBy)
+    ? (o.approvedBy as Array<Record<string, unknown>>)
+    : typeof o.approvedByAgentId === "string" && o.approvedByAgentId.trim()
+      ? [{ level: 1, agentId: o.approvedByAgentId, label: "Approved By #1" }]
+      : [];
+  const approvedBy = normalizeItemRequisitionApprovedBySeats(
+    rawSeats.map((seat, index) => ({
+      level: Number(seat.level ?? index + 1) as 1 | 2 | 3,
+      agentId: typeof seat.agentId === "string" ? seat.agentId : null,
+      label: typeof seat.label === "string" ? seat.label : undefined,
+    })),
+  );
+
+  const oldStep = o.proceduralStep;
+  const step: ItemRequisitionProceduralStep =
+    oldStep === "DONE"
       ? "DONE"
-      : isItemRequisitionApprovalStep(o.proceduralStep) && validSteps.includes(o.proceduralStep)
-        ? o.proceduralStep
-        : "CANVASSED_BY";
+      : isItemRequisitionApprovalStep(oldStep)
+        ? oldStep
+        : "APPROVED_BY_1";
   const completed: ItemRequisitionApprovalMeta["completed"] = {};
   if (o.completed && typeof o.completed === "object") {
-    for (const key of validSteps) {
-      const v = (o.completed as Record<string, unknown>)[key];
-      if (typeof v === "string" && v.trim()) completed[key] = v.trim();
+    const oldCompleted = o.completed as Record<string, unknown>;
+    for (const approvalStep of ITEM_REQUISITION_APPROVAL_STEPS) {
+      const value = oldCompleted[approvalStep];
+      if (typeof value === "string" && value.trim()) completed[approvalStep] = value.trim();
+    }
+    // The old single APPROVED_BY timestamp maps to the first saved approval seat.
+    const legacyApprovedAt = oldCompleted.APPROVED_BY;
+    if (!completed.APPROVED_BY_1 && typeof legacyApprovedAt === "string" && legacyApprovedAt.trim()) {
+      completed.APPROVED_BY_1 = legacyApprovedAt.trim();
     }
   }
+  const legacyCanvassedAt =
+    o.completed && typeof o.completed === "object"
+      ? (o.completed as Record<string, unknown>).CANVASSED_BY
+      : null;
+  const canvassedAt =
+    typeof o.canvassedAt === "string" && o.canvassedAt.trim()
+      ? o.canvassedAt.trim()
+      : typeof legacyCanvassedAt === "string" && legacyCanvassedAt.trim()
+        ? legacyCanvassedAt.trim()
+        : null;
+
   return {
-    canvassedByAgentId: typeof o.canvassedByAgentId === "string" ? o.canvassedByAgentId : null,
-    approvedByAgentId: typeof o.approvedByAgentId === "string" ? o.approvedByAgentId : null,
-    ...(approverAgentIds ? { approverAgentIds } : {}),
+    approvedBy,
+    approverAgentIds: approvedBy.flatMap((seat) => seat.agentId ? [seat.agentId] : []),
+    approvedByAgentId: approvedBy[0]?.agentId ?? null,
+    canvassedByAgentId:
+      typeof o.canvassedByAgentId === "string" && o.canvassedByAgentId.trim()
+        ? o.canvassedByAgentId.trim()
+        : null,
+    canvassedAt,
+    // Legacy CANVASSED_BY and APPROVED_BY both become the first approval level.
     proceduralStep: step,
     completed,
   };
@@ -112,57 +177,43 @@ export function itemRequisitionAssigneeIdForStep(
   meta: ItemRequisitionApprovalMeta,
   step: ItemRequisitionApprovalStep,
 ): string | null {
-  if (step === "CANVASSED_BY") return meta.canvassedByAgentId;
-  if (step === "APPROVED_BY") return meta.approvedByAgentId;
-  const index = ["REQUESTOR_LEAD", "TEAM_LEAD", "CORTEZ_APPROVAL"].indexOf(step);
-  return index >= 0 ? meta.approverAgentIds?.[index] ?? null : null;
+  return meta.approvedBy.find((seat) => seat.level === stepLevel(step))?.agentId ?? null;
 }
 
-export function itemRequisitionApprovalAgentIds(meta: ItemRequisitionApprovalMeta): string[] {
-  return [...new Set([
-    meta.canvassedByAgentId,
-    meta.approvedByAgentId,
-    ...(meta.approverAgentIds ?? []),
-  ].filter((id): id is string => Boolean(id)))];
-}
-
-export function currentItemRequisitionStepBoardAssigneeId(
-  meta: ItemRequisitionApprovalMeta,
-): string | null {
+/** Board assignment is a routing hint only; approval authority comes from saved seats. */
+export function currentItemRequisitionStepBoardAssigneeId(meta: ItemRequisitionApprovalMeta): string | null {
   if (meta.proceduralStep === "DONE") return null;
   return itemRequisitionAssigneeIdForStep(meta, meta.proceduralStep);
 }
 
 export function nextItemRequisitionApprovalStep(
-  meta: ItemRequisitionApprovalMeta,
   step: ItemRequisitionProceduralStep,
+  approvedBy: readonly ItemRequisitionApprovedBySeat[] = [],
 ): ItemRequisitionProceduralStep {
   if (step === "DONE") return "DONE";
-  const steps = itemRequisitionApprovalStepsFor(meta);
-  const idx = steps.indexOf(step);
-  if (idx < 0) return "CANVASSED_BY";
-  if (idx >= steps.length - 1) return "DONE";
-  return steps[idx + 1]!;
+  const next = stepForLevel(stepLevel(step) + 1);
+  return next && approvedBy.some((seat) => seat.level === stepLevel(next)) ? next : "DONE";
 }
 
+/** Only the agent saved on the current Approved By seat may complete it. */
 export function canCompleteItemRequisitionApprovalStep(opts: {
   meta: ItemRequisitionApprovalMeta;
   actorAgentId: string | null;
-  ticketAssignedAgentId: string | null;
+  ticketAssignedAgentId?: string | null;
 }): { ok: true } | { ok: false; error: string } {
-  const { meta, actorAgentId, ticketAssignedAgentId } = opts;
+  const { meta, actorAgentId } = opts;
   if (meta.proceduralStep === "DONE") {
-    return { ok: false, error: "All item requisition approval steps are already complete." };
+    return { ok: false, error: "All Item Requisition Slip approval levels are already complete." };
   }
-  if (!ticketAssignedAgentId) {
-    return { ok: false, error: "Assign this request on the Assignment Board before completing the approval step." };
+  const seatAgentId = itemRequisitionAssigneeIdForStep(meta, meta.proceduralStep);
+  if (!seatAgentId) {
+    return {
+      ok: false,
+      error: `${ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep]} has no assigned approver. Set the seat in Ticket Controls.`,
+    };
   }
-  if (!actorAgentId || actorAgentId !== ticketAssignedAgentId) {
-    return { ok: false, error: "Only the assigned personnel can complete this approval step." };
-  }
-  const requiredAssignee = currentItemRequisitionStepBoardAssigneeId(meta);
-  if (requiredAssignee && requiredAssignee !== ticketAssignedAgentId) {
-    return { ok: false, error: "Assign this request to the person named for the current approval step." };
+  if (!actorAgentId || actorAgentId !== seatAgentId) {
+    return { ok: false, error: `Only the saved ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep]} agent can approve this level.` };
   }
   return { ok: true };
 }
@@ -174,38 +225,50 @@ export function completeItemRequisitionApprovalStep(
   const step = meta.proceduralStep;
   return {
     ...meta,
-    proceduralStep: nextItemRequisitionApprovalStep(meta, step),
+    proceduralStep: nextItemRequisitionApprovalStep(step, meta.approvedBy),
     completed: { ...meta.completed, [step]: new Date().toISOString() },
   };
 }
 
+/** SuperAdmin may clear canvass details without changing approval progress. */
 export function undoItemRequisitionCanvass(
   meta: ItemRequisitionApprovalMeta,
 ): { ok: true; meta: ItemRequisitionApprovalMeta } | { ok: false; error: string } {
-  const approvalSteps = itemRequisitionApprovalStepsFor(meta).filter((step) => step !== "CANVASSED_BY");
-  if (meta.proceduralStep === "DONE" || approvalSteps.some((step) => meta.completed[step])) {
-    return { ok: false, error: "Cannot undo Canvassed By after an approver has completed their step." };
-  }
-  if (!meta.completed.CANVASSED_BY && meta.proceduralStep === "CANVASSED_BY") {
-    return { ok: false, error: "Canvassed By has not been completed yet." };
-  }
-  const { CANVASSED_BY: _removed, ...restCompleted } = meta.completed;
-  return {
-    ok: true,
-    meta: { ...meta, canvassedByAgentId: null, proceduralStep: "CANVASSED_BY", completed: restCompleted },
-  };
+  if (!meta.canvassedAt) return { ok: false, error: "Canvass work has not been completed yet." };
+  return { ok: true, meta: { ...meta, canvassedByAgentId: null, canvassedAt: null } };
 }
 
 export function applyItemRequisitionApprovalAssignees(
   meta: ItemRequisitionApprovalMeta,
-  assignees: Partial<ItemRequisitionApprovalAssignees>,
+  assignees: Partial<ItemRequisitionApprovalAssignees> & { approvedByAgentId?: string | null },
 ): ItemRequisitionApprovalMeta {
+  let approvedBy = meta.approvedBy;
+  if (assignees.approvedBy !== undefined) {
+    approvedBy = normalizeItemRequisitionApprovedBySeats(assignees.approvedBy);
+  } else if (assignees.approvedByAgentId !== undefined) {
+    const existing = meta.approvedBy.filter((seat) => seat.level !== 1);
+    approvedBy = normalizeItemRequisitionApprovedBySeats([
+      { level: 1, agentId: assignees.approvedByAgentId, label: "Approved By #1" },
+      ...existing,
+    ]);
+  }
   return {
     ...meta,
     canvassedByAgentId:
       assignees.canvassedByAgentId !== undefined ? assignees.canvassedByAgentId : meta.canvassedByAgentId,
-    approvedByAgentId:
-      assignees.approvedByAgentId !== undefined ? assignees.approvedByAgentId : meta.approvedByAgentId,
-    ...(assignees.approverAgentIds !== undefined ? { approverAgentIds: assignees.approverAgentIds } : {}),
+    approvedBy,
+    approvedByAgentId: approvedBy[0]?.agentId ?? null,
   };
+}
+
+export function setItemRequisitionApprovalSeat(
+  meta: ItemRequisitionApprovalMeta,
+  step: ItemRequisitionApprovalStep,
+  agentId: string | null,
+): ItemRequisitionApprovalMeta {
+  const level = stepLevel(step);
+  const seats = meta.approvedBy.filter((seat) => seat.level !== level);
+  seats.push({ level, agentId, label: ITEM_REQUISITION_APPROVAL_STEP_LABELS[step] });
+  const approvedBy = normalizeItemRequisitionApprovedBySeats(seats);
+  return { ...meta, approvedBy, approvedByAgentId: approvedBy[0]?.agentId ?? null };
 }

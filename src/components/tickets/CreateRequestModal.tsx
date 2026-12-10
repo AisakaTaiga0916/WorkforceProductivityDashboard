@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { NewTicketIntake } from "@/app/tickets/new/page";
+import { NewTicketIntake } from "@/components/tickets/NewTicketIntake";
 import { cn } from "@/lib/cn";
 import type { RequestTypeId } from "@/modules/requests/request-types";
 
@@ -25,10 +25,6 @@ export function CreateRequestModal({ open, onOpenChange }: CreateRequestModalPro
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) setSelectedType(null);
-  }, [open]);
-
-  useEffect(() => {
     if (!open) return;
     const resetScroll = () => {
       const el = scrollRef.current;
@@ -40,7 +36,13 @@ export function CreateRequestModal({ open, onOpenChange }: CreateRequestModalPro
   }, [open, selectedType]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setSelectedType(null);
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent
         onOpenAutoFocus={(event) => event.preventDefault()}
         className={cn(

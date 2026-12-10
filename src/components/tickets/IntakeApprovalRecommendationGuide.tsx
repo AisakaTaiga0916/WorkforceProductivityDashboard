@@ -41,7 +41,12 @@ export function IntakeApprovalRecommendationGuide({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const onLockedAssigneesRef = useRef(onLockedAssignees);
-  onLockedAssigneesRef.current = onLockedAssignees;
+  const onApplyRef = useRef(onApply);
+
+  useEffect(() => {
+    onLockedAssigneesRef.current = onLockedAssignees;
+    onApplyRef.current = onApply;
+  }, [onApply, onLockedAssignees]);
 
   const queryKey = useMemo(
     () =>
@@ -67,6 +72,8 @@ export function IntakeApprovalRecommendationGuide({
 
   useEffect(() => {
     let cancelled = false;
+    // Loading represents the start of this parameterized fetch.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     setError(null);
     void (async () => {
@@ -106,6 +113,17 @@ export function IntakeApprovalRecommendationGuide({
           }
           // Always notify (including empty) so the form can clear a stale lock.
           onLockedAssigneesRef.current?.(assignees, people);
+          if (requestType === "ITEM_REQUISITION_SLIP") {
+            const recommended: Record<string, string> = {};
+            const recommendedPeople: Array<{ key: string; id: string; name: string }> = [];
+            for (const seat of data.seats) {
+              const id = seat.agentId?.trim() ?? "";
+              if (!id) continue;
+              recommended[seat.key] = id;
+              recommendedPeople.push({ key: seat.key, id, name: seat.agentName?.trim() || id });
+            }
+            onApplyRef.current(recommended, recommendedPeople);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -165,9 +183,12 @@ export function IntakeApprovalRecommendationGuide({
       return parts.length > 0 ? parts.join(" · ") : null;
     }
     if (requestType === "ITEM_REQUISITION_SLIP") {
-      return guide.requestorMainSectionName
-        ? `Approved By from ${guide.requestorMainSectionName} (Canvassed By is set on the Assignment Board)`
-        : "Approved By from your team (Canvassed By is set on the Assignment Board)";
+      const parts = [
+        guide.requestorSectionName ? `requestor head from ${guide.requestorSectionName}` : "requestor team head",
+        guide.sendToSectionName ? `lead of ${guide.sendToSectionName}` : "Send request to team lead",
+        guide.sendToMainSectionName ? `reports-to head under ${guide.sendToMainSectionName}` : "direct reports-to head",
+      ];
+      return parts.join(" → ");
     }
     if (requestType === "JOB_ORDER") {
       const parts: string[] = [];
@@ -190,7 +211,7 @@ export function IntakeApprovalRecommendationGuide({
 
   const helpText = useMemo(() => {
     if (requestType === "ITEM_REQUISITION_SLIP") {
-      return "Suggested Approved By from your team. Canvassed By is assigned later on the Assignment Board. You can still choose someone else below.";
+      return "Preview of the three ordered Approved By seats. Canvassed By is separate operational work; repeated approvers are deduped in seat order.";
     }
     if (requestType === "REQUEST_FOR_PAYMENT") {
       return "Suggested assignees from org-chart sections. You can pick any company user for each seat below.";
@@ -217,7 +238,7 @@ export function IntakeApprovalRecommendationGuide({
   }
 
   const emptyHint =
-    requestType === "JOB_ORDER"
+    requestType === "JOB_ORDER" || requestType === "ITEM_REQUISITION_SLIP"
       ? "Select your team and Send request to (team) to see recommended approvers."
       : "Select your team to see recommended approvers.";
 

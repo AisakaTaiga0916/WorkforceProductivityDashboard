@@ -19,7 +19,6 @@ import { normalizeFeedbackComment, validateFeedbackForRating } from "@/modules/r
 import { ensureTicketRemarksColumn } from "@/lib/ensure-ticket-remarks-column";
 import { initPaymentApprovalMetaIfNeeded } from "@/modules/requests/payment-approval-db";
 import {
-  applyItemRequisitionApprovalAssignees,
   canCompleteItemRequisitionApprovalStep,
   completeItemRequisitionApprovalStep,
   currentItemRequisitionStepBoardAssigneeId,
@@ -272,10 +271,7 @@ export async function handleTicketStatusChange(args: {
           if (!gate.ok) {
             return NextResponse.json({ error: gate.error }, { status: 403 });
           }
-          const stamped = meta.proceduralStep === "APPROVED_BY"
-            ? applyItemRequisitionApprovalAssignees(meta, { approvedByAgentId: ticket.assignedAgentId })
-            : meta;
-          const advanced = completeItemRequisitionApprovalStep(stamped);
+          const advanced = completeItemRequisitionApprovalStep(meta);
           await saveItemRequisitionApprovalMeta(id, advanced);
           const completedLabel = ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep];
           await logActivity(

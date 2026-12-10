@@ -18,7 +18,6 @@ import {
 } from "@/modules/requests/payment-approval-db";
 import {
   applyItemRequisitionApprovalAssignees,
-  currentItemRequisitionStepBoardAssigneeId,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
 } from "@/modules/requests/item-requisition-approval";
@@ -234,8 +233,8 @@ export async function POST(req: Request) {
     }
 
     // RFP / IRS: board assignee becomes the current procedural approver for this cycle.
-    let assignedAgentIdAfterSync: string | null = updated.assignedAgentId;
-    let assignedAgentNameAfterSync: string | null = updated.assignedAgent?.name ?? agent.name;
+    const assignedAgentIdAfterSync: string | null = updated.assignedAgentId;
+    const assignedAgentNameAfterSync: string | null = updated.assignedAgent?.name ?? agent.name;
     try {
       const requestTypeRows = await prisma.$queryRaw<Array<{ request_type: string | null }>>`
         SELECT request_type FROM tickets WHERE id = ${ticketId} LIMIT 1
@@ -267,8 +266,7 @@ export async function POST(req: Request) {
         }
       } else if (requestType === "ITEM_REQUISITION_SLIP") {
         const meta = await initItemRequisitionApprovalMetaIfNeeded(ticketId);
-        if (meta.proceduralStep === "CANVASSED_BY") {
-          // Assignment Board assignee becomes Canvassed By.
+        if (!meta.canvassedByAgentId) {
           const nextMeta = applyItemRequisitionApprovalAssignees(meta, {
             canvassedByAgentId: agent.id,
           });
@@ -282,41 +280,11 @@ export async function POST(req: Request) {
               ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
               : (updated.assignedAgent?.name ?? agent.name),
           );
-        } else if (meta.approverAgentIds?.length && meta.proceduralStep !== "DONE") {
-          const expectedAgentId = currentItemRequisitionStepBoardAssigneeId(meta);
-          if (expectedAgentId && expectedAgentId !== agent.id) {
-            return NextResponse.json(
-              { error: "Assign this request to the person named for the current approval step." },
-              { status: 400 },
-            );
-          }
+        } else if (meta.proceduralStep !== "DONE") {
           await logActivity(
             ticketId,
             "SYSTEM",
             `Assigned for ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
-            updated.assignedAgent?.name ?? agent.name,
-          );
-        } else if (meta.proceduralStep === "APPROVED_BY") {
-          // Approved By is company-based (requestor company). Board assign only routes the ticket.
-          if (meta.approvedByAgentId && meta.approvedByAgentId !== agent.id) {
-            return NextResponse.json(
-              {
-                error:
-                  "Approved By is set from the requestor’s company. Assign this request to that Approved By person, or update Approved By in Ticket Controls.",
-              },
-              { status: 400 },
-            );
-          }
-          if (!meta.approvedByAgentId) {
-            const nextMeta = applyItemRequisitionApprovalAssignees(meta, {
-              approvedByAgentId: agent.id,
-            });
-            await saveItemRequisitionApprovalMeta(ticketId, nextMeta);
-          }
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            `Assigned for ${ITEM_REQUISITION_APPROVAL_STEP_LABELS.APPROVED_BY}`,
             updated.assignedAgent?.name ?? agent.name,
           );
         }

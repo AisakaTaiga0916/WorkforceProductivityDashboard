@@ -895,7 +895,7 @@ export default async function AgentHome({
           }
           if (rt === "ITEM_REQUISITION_SLIP") {
             return itemRequisitionProceduralStatusLabel(
-              boardRequisitionMetaById.get(t.id)?.proceduralStep ?? "CANVASSED_BY",
+              boardRequisitionMetaById.get(t.id)?.proceduralStep ?? "APPROVED_BY_1",
             );
           }
           if (rt === "FUND_TRANSFER_REQUEST") {

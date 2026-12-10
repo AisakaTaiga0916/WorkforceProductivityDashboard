@@ -26,7 +26,7 @@ export async function buildItemRequisitionApprovalUi(args: {
   );
   const canAct =
     permitted &&
-    meta.proceduralStep !== "CANVASSED_BY" && meta.proceduralStep !== "DONE" &&
+    meta.proceduralStep !== "DONE" &&
     canCompleteItemRequisitionApprovalStep({
       meta,
       actorAgentId: operatorAgentId,

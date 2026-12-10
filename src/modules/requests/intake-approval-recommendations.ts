@@ -14,7 +14,6 @@ import {
 import {
   FTR_STEP_POSITION_CODES,
   RFP_STEP_POSITION_CODES,
-  RS_STEP_POSITION_CODES,
 } from "@/modules/hierarchy/position-catalog";
 import { prisma } from "@/modules/platform/db/prisma";
 import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-company-scope";
@@ -750,6 +749,151 @@ async function selectedSectionHeadSeat(
   };
 }
 
+/** Lead of the selected team (display lead, falling back to its configured head). */
+async function selectedSectionLeadSeat(
+  key: string,
+  label: string,
+  sectionId: string | null,
+  sectionName: string | null,
+  maps: Awaited<ReturnType<typeof loadStaffMaps>>,
+): Promise<IntakeApprovalRecommendationSeat> {
+  if (!sectionId) {
+    return { ...emptySeat(key, label, null, sectionName), hint: "Select Send request to (team) to recommend its lead." };
+  }
+  const section = await prisma.orgChartSection.findUnique({
+    where: { id: sectionId },
+    select: { id: true, name: true, displayLeadNodeId: true, headNodeId: true },
+  });
+  if (!section) {
+    return { ...emptySeat(key, label, sectionId, sectionName), hint: "The send-to team could not be found." };
+  }
+  const leadNodeId = section.displayLeadNodeId ?? section.headNodeId;
+  const node = leadNodeId
+    ? await prisma.orgChartNode.findUnique({
+        where: { id: leadNodeId },
+        select: { mergedSourceUserId: true },
+      })
+    : null;
+  const lead = node?.mergedSourceUserId
+    ? await resolveAgentFromMergedId(node.mergedSourceUserId, maps)
+    : null;
+  if (!lead) {
+    return {
+      ...emptySeat(key, label, section.id, section.name),
+      hint: `No active team lead is configured for ${section.name}.`,
+    };
+  }
+  return {
+    key,
+    label,
+    agentId: lead.agentId,
+    agentName: lead.agentName,
+    sectionId: section.id,
+    sectionName: section.name,
+    source: "section_head",
+    hint: `Team lead — ${section.name}`,
+  };
+}
+
+/** Resolve the selected team's explicit reports-to person, then its immediate parent head. */
+async function directParentHeadSeat(
+  key: string,
+  label: string,
+  sectionId: string | null,
+  sectionName: string | null,
+  maps: Awaited<ReturnType<typeof loadStaffMaps>>,
+): Promise<IntakeApprovalRecommendationSeat> {
+  if (!sectionId) {
+    return { ...emptySeat(key, label, null, sectionName), hint: "Select Send request to (team) first." };
+  }
+  const selected = await prisma.orgChartSection.findUnique({
+    where: { id: sectionId },
+    select: { id: true, name: true, parentId: true, reportsToUserId: true, reportsToNodeId: true },
+  });
+  if (!selected) {
+    return { ...emptySeat(key, label, sectionId, sectionName), hint: "The send-to team could not be found." };
+  }
+
+  // Use the same team-to-person relationship rendered by the Workforce org chart.
+  if (selected.reportsToUserId) {
+    const reportsTo = await resolveAgentFromMergedId(selected.reportsToUserId, maps);
+    if (!reportsTo) {
+      return {
+        ...emptySeat(key, label, sectionId, sectionName),
+        hint: `The reports-to person for ${selected.name} could not be matched to an active agent.`,
+      };
+    }
+    return {
+      key,
+      label,
+      agentId: reportsTo.agentId,
+      agentName: reportsTo.agentName,
+      sectionId,
+      sectionName,
+      source: "section_head",
+      hint: `Reports directly to ${reportsTo.agentName}.`,
+    };
+  }
+
+  // Older charts use a node relation for a team's direct reports-to person.
+  if (selected.reportsToNodeId) {
+    const reportsToNode = await prisma.orgChartNode.findUnique({
+      where: { id: selected.reportsToNodeId },
+      select: { mergedSourceUserId: true },
+    });
+    const reportsTo = reportsToNode?.mergedSourceUserId
+      ? await resolveAgentFromMergedId(reportsToNode.mergedSourceUserId, maps)
+      : null;
+    if (!reportsTo) {
+      return {
+        ...emptySeat(key, label, sectionId, sectionName),
+        hint: `The reports-to person for ${selected.name} could not be matched to an active agent.`,
+      };
+    }
+    return {
+      key,
+      label,
+      agentId: reportsTo.agentId,
+      agentName: reportsTo.agentName,
+      sectionId,
+      sectionName,
+      source: "section_head",
+      hint: `Reports directly to ${reportsTo.agentName}.`,
+    };
+  }
+
+  if (!selected.parentId) {
+    return {
+      ...emptySeat(key, label, sectionId, sectionName),
+      hint: `No reports-to person or parent team is configured for ${selected.name}.`,
+    };
+  }
+  const parent = await prisma.orgChartSection.findUnique({
+    where: { id: selected.parentId },
+    select: { id: true, name: true, headNodeId: true },
+  });
+  if (!parent) {
+    return { ...emptySeat(key, label, sectionId, sectionName), hint: "The send-to team's parent team could not be found." };
+  }
+  const head = await resolveHeadForSection(parent, maps);
+  if (!head) {
+    return {
+      ...emptySeat(key, label, parent.id, parent.name),
+      hint: `No direct reports-to head found for ${selected.name}.`,
+    };
+  }
+  return {
+    key,
+    label,
+    agentId: head.agentId,
+    agentName: head.agentName,
+    sectionId: head.sectionId,
+    sectionName: head.sectionName,
+    source: "next_section_head",
+    hint: `Direct reports-to head — ${parent.name}`,
+  };
+}
+
 async function hrTeamHeadSeat(
   key: string,
   label: string,
@@ -954,16 +1098,27 @@ export async function resolveIntakeApprovalRecommendations(opts: {
   }
 
   if (opts.requestType === "ITEM_REQUISITION_SLIP") {
-    // Canvassed By is set from Assignment Board later — recommend Approved By only.
     seats.push(
-      await sectionSeat(
-        "approvedByAgentId",
-        "Approved By",
-        RS_STEP_POSITION_CODES.APPROVED_BY,
+      await selectedSectionHeadSeat(
+        "approvedBy1AgentId",
+        "Approved By #1 (Requestor head)",
         requestorSectionId,
         requestorNames.sectionName,
-        requestorNames.mainSectionName,
-        requestorSectionCompanyTeamId ?? requestorCompanyTeamId,
+        maps,
+        "Select the requestor's team to recommend its head.",
+      ),
+      await selectedSectionLeadSeat(
+        "approvedBy2AgentId",
+        "Approved By #2 (Send-to team lead)",
+        sendToSectionId,
+        sendToNames.sectionName,
+        maps,
+      ),
+      await directParentHeadSeat(
+        "approvedBy3AgentId",
+        "Approved By #3 (Reports-to head)",
+        sendToSectionId,
+        sendToNames.sectionName,
         maps,
       ),
     );

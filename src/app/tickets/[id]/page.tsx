@@ -6,7 +6,7 @@ import { formatTicketStatusLabel } from "@/modules/requests/ticket-status-label"
 import { requestTypeLabel } from "@/modules/requests/request-types";
 import { paymentProceduralStatusLabel } from "@/modules/requests/request-for-payment-approval";
 import { initPaymentApprovalMetaIfNeeded, loadPaymentApprovalMeta } from "@/modules/requests/payment-approval-db";
-import { itemRequisitionApprovalAgentIds, itemRequisitionProceduralStatusLabel } from "@/modules/requests/item-requisition-approval";
+import { itemRequisitionProceduralStatusLabel } from "@/modules/requests/item-requisition-approval";
 import {
   initItemRequisitionApprovalMetaIfNeeded,
   loadItemRequisitionApprovalMeta,
@@ -251,7 +251,10 @@ export default async function TicketPage({
   }
   const itemRequisitionApprovalAgentNames: Record<string, string> = {};
   if (itemRequisitionApprovalMeta) {
-    const ids = itemRequisitionApprovalAgentIds(itemRequisitionApprovalMeta);
+    const ids = [
+      itemRequisitionApprovalMeta.canvassedByAgentId,
+      ...itemRequisitionApprovalMeta.approvedBy.map((seat) => seat.agentId),
+    ].filter((v): v is string => Boolean(v));
     if (ids.length > 0) {
       const agents = await prisma.agent.findMany({
         where: { id: { in: ids } },

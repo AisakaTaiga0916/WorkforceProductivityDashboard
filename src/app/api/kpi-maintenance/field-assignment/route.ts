@@ -34,6 +34,8 @@ import {
   validateWorkPlanDraft,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
+import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
+import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
 
 /**
  * POST /api/kpi-maintenance/field-assignment
@@ -58,7 +60,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const creatorCompanyId = await resolveAgentDesignatedCompanyId(creatorAgentId);
+  const creatorCompanyId =
+    await resolveAgentDesignatedCompanyId(creatorAgentId);
   if (!creatorCompanyId) {
     return NextResponse.json(
       {
@@ -80,9 +83,14 @@ export async function POST(req: Request) {
 
   let workPlanParsed: WorkPlanMeta;
   try {
-    workPlanParsed = emptyWorkPlanMeta(JSON.parse(workPlanRaw) as Partial<WorkPlanMeta>);
+    workPlanParsed = emptyWorkPlanMeta(
+      JSON.parse(workPlanRaw) as Partial<WorkPlanMeta>,
+    );
   } catch {
-    return NextResponse.json({ error: "Invalid workPlanJson." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid workPlanJson." },
+      { status: 400 },
+    );
   }
 
   let approvalLevelsDraft: TravelOrderApprovalLevelDraft[] = [];
@@ -91,7 +99,10 @@ export async function POST(req: Request) {
     try {
       const parsed = JSON.parse(approvalLevelsRaw) as unknown;
       if (!Array.isArray(parsed)) {
-        return NextResponse.json({ error: "Invalid approvalLevels." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Invalid approvalLevels." },
+          { status: 400 },
+        );
       }
       approvalLevelsDraft = parsed.map((row, index) => {
         const r = (row ?? {}) as Record<string, unknown>;
@@ -112,11 +123,16 @@ export async function POST(req: Request) {
         };
       });
     } catch {
-      return NextResponse.json({ error: "Invalid approvalLevels." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid approvalLevels." },
+        { status: 400 },
+      );
     }
   }
 
-  const confirmationByAgentId = String(form.get("confirmationByAgentId") ?? "").trim();
+  const confirmationByAgentId = String(
+    form.get("confirmationByAgentId") ?? "",
+  ).trim();
   const draft = emptyWorkPlanDraft({
     workPlan: workPlanParsed,
     approvalLevels: approvalLevelsDraft,
@@ -128,8 +144,66 @@ export async function POST(req: Request) {
   }
 
   const workPlanMeta = normalizeWorkPlanMetaForStore(draft.workPlan);
+  const partyId = workPlanMeta.requestingPartySectionId?.trim() || "";
+  if (!partyId) {
+    return NextResponse.json(
+      { error: "Choose a Requesting Party team." },
+      { status: 400 },
+    );
+  }
+  if (!(await isValidWorkPlanRequestingParty(creatorAgentId, partyId))) {
+    return NextResponse.json(
+      { error: "You do not belong in that Team" },
+      { status: 403 },
+    );
+  }
+  const resolvedPath = await resolveWorkPlanOrgChartApprovalPath(
+    creatorAgentId,
+    {
+      requestingPartySectionId: partyId,
+      picAgentId: workPlanMeta.personInChargeAgentId,
+      personnelAgentIds: workPlanMeta.personnel
+        .map((row) => row.agentId ?? "")
+        .filter(Boolean),
+    },
+  );
+  if (resolvedPath.blockingError) {
+    return NextResponse.json(
+      { error: resolvedPath.blockingError },
+      { status: 400 },
+    );
+  }
+  if (!resolvedPath.recommendedConfirmation.agentId) {
+    return NextResponse.json(
+      {
+        error:
+          "The Requesting Party team lead is not linked to a personnel agent.",
+      },
+      { status: 400 },
+    );
+  }
+  if (
+    !draft.approvalLevels.length ||
+    draft.approvalLevels.some((level) => !level.agentId.trim())
+  ) {
+    return NextResponse.json(
+      { error: "Complete every required approval seat before submitting." },
+      { status: 400 },
+    );
+  }
+  workPlanMeta.approvalPathAudit = {
+    requestingPartySectionId: partyId,
+    approverAgentIds: draft.approvalLevels.map((level) => level.agentId.trim()),
+    confirmerAgentId: draft.confirmationByAgentId.trim(),
+    recordedAt: new Date().toISOString(),
+  };
+  console.info(
+    "[work-plan-approval-path] submitted snapshot",
+    workPlanMeta.approvalPathAudit,
+  );
   const orderRequest =
-    String(form.get("orderRequest") ?? "").trim() || deriveWorkPlanOrderRequest(workPlanMeta);
+    String(form.get("orderRequest") ?? "").trim() ||
+    deriveWorkPlanOrderRequest(workPlanMeta);
   // Preserve optional labels from the client when present.
   let clientLabels: Array<{ level: number; label?: string | null }> = [];
   if (approvalLevelsRaw) {
@@ -161,9 +235,11 @@ export async function POST(req: Request) {
   );
   const approvedByAgentIds = agentIdsFromApprovalLevels(approvalLevels);
 
-  const mainTask = String(form.get("mainTask") ?? "").trim() || orderRequest.slice(0, 160);
+  const mainTask =
+    String(form.get("mainTask") ?? "").trim() || orderRequest.slice(0, 160);
   const title =
-    (mainTask.replace(/\s+/g, " ").toUpperCase() || String(form.get("title") ?? "").trim()) ||
+    mainTask.replace(/\s+/g, " ").toUpperCase() ||
+    String(form.get("title") ?? "").trim() ||
     "TRAVEL ORDER";
 
   const scopedCompanyTeamId = creatorCompanyId;
@@ -200,7 +276,10 @@ export async function POST(req: Request) {
   }
   if (picAgentId) {
     if (!pic) {
-      return NextResponse.json({ error: "Person-in-Charge was not found." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Person-in-Charge was not found." },
+        { status: 400 },
+      );
     }
     if (!workPlanMeta.personInChargeName?.trim()) {
       workPlanMeta.personInChargeName = pic.name;
@@ -275,8 +354,11 @@ export async function POST(req: Request) {
       locations: [],
     });
   } catch (err) {
-    await prisma.kpiMaintenance.delete({ where: { id: kpi.id } }).catch(() => undefined);
-    const message = err instanceof Error ? err.message : "Could not create the travel order.";
+    await prisma.kpiMaintenance
+      .delete({ where: { id: kpi.id } })
+      .catch(() => undefined);
+    const message =
+      err instanceof Error ? err.message : "Could not create the travel order.";
     console.error("[field-assignment] work plan create failed:", err);
     return NextResponse.json({ error: message }, { status: 500 });
   }
@@ -284,12 +366,16 @@ export async function POST(req: Request) {
   try {
     if (pendingOrderAttachments.length > 0) {
       if (pendingOrderAttachments.length > MAX_TRAVEL_ORDER_ATTACHMENTS) {
-        throw new Error(`You can attach at most ${MAX_TRAVEL_ORDER_ATTACHMENTS} files.`);
+        throw new Error(
+          `You can attach at most ${MAX_TRAVEL_ORDER_ATTACHMENTS} files.`,
+        );
       }
       const savedResults = await Promise.all(
         pendingOrderAttachments
           .slice(0, MAX_TRAVEL_ORDER_ATTACHMENTS)
-          .map((file) => persistTravelOrderAttachment(kpi.id, travelOrder.id, file)),
+          .map((file) =>
+            persistTravelOrderAttachment(kpi.id, travelOrder.id, file),
+          ),
       );
       const uploaded = [];
       for (const saved of savedResults) {
@@ -303,10 +389,19 @@ export async function POST(req: Request) {
       travelOrder = { ...travelOrder, attachments: nextAttachments };
     }
   } catch (err) {
-    await prisma.travelOrder.delete({ where: { id: travelOrder.id } }).catch(() => undefined);
-    await prisma.kpiMaintenance.delete({ where: { id: kpi.id } }).catch(() => undefined);
-    await removeTravelOrderUploadDir(kpi.id, travelOrder.id).catch(() => undefined);
-    const message = err instanceof Error ? err.message : "Could not save work-plan attachments.";
+    await prisma.travelOrder
+      .delete({ where: { id: travelOrder.id } })
+      .catch(() => undefined);
+    await prisma.kpiMaintenance
+      .delete({ where: { id: kpi.id } })
+      .catch(() => undefined);
+    await removeTravelOrderUploadDir(kpi.id, travelOrder.id).catch(
+      () => undefined,
+    );
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Could not save work-plan attachments.";
     console.error("[field-assignment] upload/attach failed; rolled back:", err);
     return NextResponse.json({ error: message }, { status: 400 });
   }

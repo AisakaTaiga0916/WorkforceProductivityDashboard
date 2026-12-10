@@ -11,9 +11,10 @@ export const RFP_STEP_POSITION_CODES: Record<PaymentApprovalStep, string> = {
 };
 
 /** Item Requisition Slip (RS) steps → position codes. */
-export const RS_STEP_POSITION_CODES: Record<"CANVASSED_BY" | "APPROVED_BY", string> = {
-  CANVASSED_BY: "RS_CANVASSED_BY",
-  APPROVED_BY: "RS_APPROVED_BY",
+export const RS_STEP_POSITION_CODES: Record<string, string> = {
+  APPROVED_BY_1: "RS_APPROVED_BY_1",
+  APPROVED_BY_2: "RS_APPROVED_BY_2",
+  APPROVED_BY_3: "RS_APPROVED_BY_3",
 };
 
 /** Fund Transfer Request steps → position codes (Prepared By is the creator). */
@@ -35,8 +36,11 @@ export const POSITION_CODE_LABELS: Record<string, string> = {
   RFP_APPROVED_BY: "RFP — Approved By",
   RFP_BOOKKEEPER: "RFP — Prepared by Bookkeeper",
   RFP_FINANCE: "RFP — Approved By Accounting",
-  RS_CANVASSED_BY: "RS — Canvassed By (Assignment Board)",
-  RS_APPROVED_BY: "RS — Approved By (requestor company)",
+  RS_CANVASSED_BY: "RS — Canvassed By (operational work)",
+  RS_APPROVED_BY: "RS — Approved By (legacy)",
+  RS_APPROVED_BY_1: "RS — Approved By #1 (requestor head)",
+  RS_APPROVED_BY_2: "RS — Approved By #2 (send-to team lead)",
+  RS_APPROVED_BY_3: "RS — Approved By #3 (send-to reports-to)",
   FTR_RECOMMENDING: "FTR — Recommending Approval",
   FTR_APPROVED_BY: "FTR — Approved By",
   JO_NOTED_BY: "JO — Noted By",

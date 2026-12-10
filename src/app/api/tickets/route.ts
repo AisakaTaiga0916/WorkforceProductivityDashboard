@@ -16,6 +16,7 @@ import { resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-compan
 import {
   orgChartSectionExists,
   resolveCompanyTeamIdForOrgChartSection,
+  resolveDeepestOrgChartSectionIdForMergedUser,
 } from "@/modules/hierarchy/org-chart-section-roster";
 import { findSessionAgentId } from "@/lib/session-agent";
 import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
@@ -65,8 +66,10 @@ import {
 import {
   applyItemRequisitionApprovalAssignees,
   itemRequisitionProceduralStatusLabel,
+  normalizeItemRequisitionApprovedBySeats,
   type ItemRequisitionApprovalAssignees,
 } from "@/modules/requests/item-requisition-approval";
+import { resolveIntakeApprovalRecommendations } from "@/modules/requests/intake-approval-recommendations";
 import {
   initItemRequisitionApprovalMetaIfNeeded,
   saveItemRequisitionApprovalMeta,
@@ -643,11 +646,51 @@ export async function POST(req: Request) {
       }
     }
 
-    if (canSetIntakeApprovalAssignees && requestType === "ITEM_REQUISITION_SLIP" && intakeApprovalAssignees) {
-      // Canvassed By comes from Assignment Board assignee later — do not prefill from positions.
-      const assignees = { ...intakeApprovalAssignees };
-      delete assignees.canvassedByAgentId;
-      intakeApprovalAssignees = assignees;
+    if (requestType === "ITEM_REQUISITION_SLIP") {
+      if (staffSendToMode !== "department" || !sendToOrgChartSectionId) {
+        return NextResponse.json(
+          { error: "Select Send request to (team) to resolve the Item Requisition approval chain." },
+          { status: 400 },
+        );
+      }
+      const resolvedRequestorSectionId =
+        requestorOrgChartSectionId ||
+        (await resolveDeepestOrgChartSectionIdForMergedUser(requestorMergedSourceUserId)) ||
+        "";
+      const guide = await resolveIntakeApprovalRecommendations({
+        requestType,
+        requestorSectionId: resolvedRequestorSectionId || null,
+        sendToSectionId: sendToOrgChartSectionId,
+        requestorEmail: effectiveRequestorEmail,
+        requestorMergedSourceUserId,
+      });
+      const recommendedByKey = new Map(guide.seats.map((seat) => [seat.key, seat.agentId]));
+      const submitted = intakeApprovalAssignees ?? {};
+      const approvedBy1AgentId =
+        pickAgentId(submitted.approvedBy1AgentId) ?? recommendedByKey.get("approvedBy1AgentId") ?? null;
+      const approvedBy2AgentId =
+        pickAgentId(submitted.approvedBy2AgentId) ?? recommendedByKey.get("approvedBy2AgentId") ?? null;
+      const approvedBy3AgentId =
+        pickAgentId(submitted.approvedBy3AgentId) ?? recommendedByKey.get("approvedBy3AgentId") ?? null;
+      const missingSeats = [
+        !approvedBy1AgentId ? "Approved By #1 (requestor head)" : null,
+        !approvedBy2AgentId ? "Approved By #2 (Send-to team lead)" : null,
+        !approvedBy3AgentId ? "Approved By #3 (direct reports-to head)" : null,
+      ].filter(Boolean);
+      if (missingSeats.length > 0) {
+        return NextResponse.json(
+          {
+            error: `${missingSeats.join(", ")} could not be resolved. Choose an agent for each missing seat before submitting.`,
+          },
+          { status: 400 },
+        );
+      }
+      intakeApprovalAssignees = {
+        ...submitted,
+        approvedBy1AgentId: approvedBy1AgentId as string,
+        approvedBy2AgentId: approvedBy2AgentId as string,
+        approvedBy3AgentId: approvedBy3AgentId as string,
+      };
     }
 
     if (
@@ -1314,42 +1357,49 @@ export async function POST(req: Request) {
       );
     }
     if (requestType === "ITEM_REQUISITION_SLIP") {
-      let meta = await initItemRequisitionApprovalMetaIfNeeded(ticket.id);
-      if (intakeApprovalAssignees) {
-        const nextAssignees: Partial<ItemRequisitionApprovalAssignees> = {
-          // Canvassed By is set when the request is assigned on the Assignment Board.
-          approvedByAgentId: pickAgentId(intakeApprovalAssignees.approvedByAgentId),
-        };
-        const agentIds = Object.values(nextAssignees).filter((v): v is string => Boolean(v));
-        if (agentIds.length > 0) {
-          const found = await prisma.agent.findMany({
-            where: { id: { in: agentIds } },
-            select: { id: true },
-          });
-          if (found.length !== new Set(agentIds).size) {
-            return NextResponse.json(
-              { error: "One or more selected item requisition assignees were not found." },
-              { status: 400 },
-            );
-          }
-        }
-        meta = applyItemRequisitionApprovalAssignees(meta, nextAssignees);
-        await saveItemRequisitionApprovalMeta(ticket.id, meta);
-        await logActivity(
-          ticket.id,
-          "AGENT",
-          "Item requisition approval assignees set at intake",
-          meta.approvedByAgentId
-            ? "Approved By set from the requestor’s company. Canvassed By will follow Assignment Board assignee."
-            : "Canvassed By will follow Assignment Board assignee. Approved By will resolve from the requestor’s company when available.",
-        );
+      const meta = await initItemRequisitionApprovalMetaIfNeeded(ticket.id);
+      const approvedBy = normalizeItemRequisitionApprovedBySeats([
+        {
+          level: 1,
+          agentId: pickAgentId(intakeApprovalAssignees?.approvedBy1AgentId),
+          label: "Approved By #1 — Requestor head",
+        },
+        {
+          level: 2,
+          agentId: pickAgentId(intakeApprovalAssignees?.approvedBy2AgentId),
+          label: "Approved By #2 — Send-to team lead",
+        },
+        {
+          level: 3,
+          agentId: pickAgentId(intakeApprovalAssignees?.approvedBy3AgentId),
+          label: "Approved By #3 — Direct reports-to head",
+        },
+      ]);
+      const updatedMeta = applyItemRequisitionApprovalAssignees(meta, {
+        canvassedByAgentId: pickAgentId(intakeApprovalAssignees?.canvassedByAgentId),
+        approvedBy,
+      });
+      await saveItemRequisitionApprovalMeta(ticket.id, updatedMeta);
+      if (updatedMeta.canvassedByAgentId) {
+        await prisma.ticket.update({
+          where: { id: ticket.id },
+          data: {
+            assignedAgent: { connect: { id: updatedMeta.canvassedByAgentId } },
+            status: "IN_PROGRESS",
+          },
+        });
       }
+      await logActivity(
+        ticket.id,
+        "AGENT",
+        "Item Requisition approval chain saved",
+        `${approvedBy.length} ordered Approved By seat(s) saved. Canvassed By is independent operational work.`,
+      );
       await logActivity(
         ticket.id,
         "SYSTEM",
         "Item requisition approval started",
-        itemRequisitionProceduralStatusLabel(meta.proceduralStep) ??
-          "Assign on the Assignment Board to set Canvassed By",
+        itemRequisitionProceduralStatusLabel(updatedMeta.proceduralStep) ?? "APPROVED BY #1 IS MISSING",
       );
     }
     if (requestType === "FUND_TRANSFER_REQUEST") {

@@ -123,8 +123,8 @@ export function validateTypedResponseForSubmit(
 }
 
 /** Deep-freeze snapshot for issuedBody (plain JSON clone). */
-export function freezeCaseBody(body: CaseBody): CaseBody {
-  return JSON.parse(JSON.stringify(body)) as CaseBody;
+export function freezeCaseBody<T extends CaseBody>(body: T): T {
+  return JSON.parse(JSON.stringify(body)) as T;
 }
 
 export {

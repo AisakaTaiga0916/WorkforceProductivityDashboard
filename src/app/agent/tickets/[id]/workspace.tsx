@@ -1,5 +1,8 @@
 "use client";
 
+// Ticket workspace effects synchronize server-loaded records with editable form drafts.
+/* eslint-disable react-hooks/set-state-in-effect */
+
 import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
 import { TicketDetailsPrintButton } from "@/components/tickets/TicketDetailsPrintButton";
 import { TravelOrderApprovalModal } from "@/components/task-board/TravelOrderApprovalModal";
@@ -57,10 +60,9 @@ import {
 } from "@/components/ui/approval-stepper";
 import {
   itemRequisitionAssigneeIdForStep,
-  itemRequisitionApprovalStepsFor,
+  ITEM_REQUISITION_APPROVAL_STEPS,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
-  type ItemRequisitionApprovalAssignees,
   type ItemRequisitionApprovalMeta,
   type ItemRequisitionApprovalStep,
 } from "@/modules/requests/item-requisition-approval";
@@ -252,11 +254,6 @@ export function AgentWorkspace({
     accountingAgentId: paymentApprovalMeta?.accountingAgentId ?? null,
     financeAgentId: paymentApprovalMeta?.financeAgentId ?? null,
   });
-  const [requisitionApprovalDraft, setRequisitionApprovalDraft] =
-    useState<ItemRequisitionApprovalAssignees>({
-      canvassedByAgentId: itemRequisitionApprovalMeta?.canvassedByAgentId ?? null,
-      approvedByAgentId: itemRequisitionApprovalMeta?.approvedByAgentId ?? null,
-    });
   const [fundTransferApprovalDraft, setFundTransferApprovalDraft] =
     useState<FundTransferApprovalAssignees>({
       preparedByAgentId: fundTransferApprovalMeta?.preparedByAgentId ?? null,
@@ -300,13 +297,6 @@ export function AgentWorkspace({
       financeAgentId: paymentApprovalMeta?.financeAgentId ?? null,
     });
   }, [paymentApprovalMeta]);
-
-  useEffect(() => {
-    setRequisitionApprovalDraft({
-      canvassedByAgentId: itemRequisitionApprovalMeta?.canvassedByAgentId ?? null,
-      approvedByAgentId: itemRequisitionApprovalMeta?.approvedByAgentId ?? null,
-    });
-  }, [itemRequisitionApprovalMeta]);
 
   useEffect(() => {
     setFundTransferApprovalDraft({
@@ -830,23 +820,19 @@ export function AgentWorkspace({
   const canCompleteCurrentRequisitionStep = Boolean(
     requestsApproveAllowed &&
       currentRequisitionStep &&
-      currentRequisitionStep !== "CANVASSED_BY" &&
       sessionAgentId &&
-      ticket.assignedAgentId === sessionAgentId,
+      itemRequisitionApprovalMeta?.approvedBy.find((seat) => seat.level === Number(currentRequisitionStep.slice(-1)))?.agentId === sessionAgentId,
   );
   const canRequestRequisitionApproval = Boolean(
-    currentRequisitionStep === "APPROVED_BY" &&
+    currentRequisitionStep &&
+      !itemRequisitionApprovalMeta?.approvedBy.find((seat) => seat.level === Number(currentRequisitionStep.slice(-1)))?.agentId &&
       (isPersonnel || isTicketAssignee || canSetApprovalAssignees),
   );
   const canUndoRequisitionCanvass = Boolean(
     isSuperAdmin &&
       itemRequisitionApprovalMeta &&
-      (itemRequisitionApprovalMeta.completed.CANVASSED_BY ||
-        itemRequisitionApprovalMeta.canvassedByAgentId) &&
-      !itemRequisitionApprovalMeta.completed.APPROVED_BY &&
-      !itemRequisitionApprovalMeta.completed.REQUESTOR_LEAD &&
-      !itemRequisitionApprovalMeta.completed.TEAM_LEAD &&
-      !itemRequisitionApprovalMeta.completed.CORTEZ_APPROVAL &&
+      itemRequisitionApprovalMeta.canvassedAt &&
+      !Object.keys(itemRequisitionApprovalMeta.completed).length &&
       itemRequisitionApprovalMeta.proceduralStep !== "DONE",
   );
   const currentRequisitionStepAssigneeId = currentRequisitionStep
@@ -917,7 +903,7 @@ export function AgentWorkspace({
       prev.map((row, i) => {
         if (i !== index) return row;
         const qty = requisitionDetails?.items[index]?.quantity ?? "";
-        let next = { ...row, ...patch };
+        const next = { ...row, ...patch };
         // PRICE QUOTATION = QUANTITY × UNIT PRICE (unit price is editable).
         if (patch.unitPrice !== undefined) {
           const quote = computeRequisitionPriceQuotation({
@@ -1098,7 +1084,7 @@ export function AgentWorkspace({
         notes = requisitionDetails.purposeOfRequest;
       }
       if (itemRequisitionApprovalMeta) {
-        for (const step of itemRequisitionApprovalStepsFor(itemRequisitionApprovalMeta)) {
+        for (const step of ITEM_REQUISITION_APPROVAL_STEPS) {
           const agentId = itemRequisitionAssigneeIdForStep(itemRequisitionApprovalMeta, step);
           approvals.push({
             label: ITEM_REQUISITION_APPROVAL_STEP_LABELS[step],
@@ -1720,18 +1706,11 @@ export function AgentWorkspace({
                       Edit
                     </button>
                   </div>
-                  {currentRequisitionStep === "CANVASSED_BY" ? (
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      Saving pricing stamps you as Canvassed By and returns this request to the
-                      Assignment Board for Approved By.
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {showRequisitionPricingEditor
-                        ? "Save Pricing locks this section to read-only. Use Edit to change it again afterward."
-                        : "Click Edit to change pricing, then Save Pricing to lock it again."}
-                    </p>
-                  )}
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {showRequisitionPricingEditor
+                      ? "Save Pricing records operational canvass work and locks this section to read-only."
+                      : "Click Edit to change pricing, then Save Pricing to record canvass work."}
+                  </p>
                 </div>
               ) : null}
               <div>
@@ -2012,7 +1991,6 @@ export function AgentWorkspace({
                 onApprove={() =>
                   patch({
                     action: "complete_item_requisition_approval_step",
-                    items: pricingDraft,
                   })
                 }
                 onReject={(remarks) =>
@@ -2023,7 +2001,7 @@ export function AgentWorkspace({
           ) : null}
           {requisitionDetails && itemRequisitionApprovalMeta ? (
             <div className="mt-4 grid grid-cols-1 items-start gap-x-4 gap-y-3 border-t border-zinc-200 pt-4 sm:grid-cols-2 dark:border-zinc-800/80">
-              {itemRequisitionApprovalStepsFor(itemRequisitionApprovalMeta).map((step) => {
+              {ITEM_REQUISITION_APPROVAL_STEPS.map((step) => {
                 const completedAt = itemRequisitionApprovalMeta.completed[step];
                 const agentId = itemRequisitionAssigneeIdForStep(itemRequisitionApprovalMeta, step);
                 const name = agentId
@@ -2054,10 +2032,7 @@ export function AgentWorkspace({
                           approveLabel={`Complete ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}`}
                           rejectLabel="Reject"
                           onApprove={() =>
-                            patch({
-                              action: "complete_item_requisition_approval_step",
-                              items: pricingDraft,
-                            })
+                            patch({ action: "complete_item_requisition_approval_step" })
                           }
                           onReject={(remarks) =>
                             patch({ action: "reject_request_approval", remarks })
@@ -2869,8 +2844,8 @@ export function AgentWorkspace({
                     </p>
                   ) : null}
                   <p className="mt-1 text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
-                    Assign Canvassed By on the Assignment Board. That assignee fills pricing, then
-                    selects who will Approve.
+                    Approved By seats are completed in order using each seat’s saved agent.
+                    Canvass and pricing work is tracked separately.
                   </p>
                 </div>
                 {canUndoRequisitionCanvass ? (
@@ -2883,26 +2858,19 @@ export function AgentWorkspace({
                     Undo Canvassed By
                   </button>
                 ) : null}
-                {currentRequisitionStep === "CANVASSED_BY" ? (
+                {currentRequisitionStep && canCompleteCurrentRequisitionStep ? (
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {ticket.assignedAgentId
-                      ? "Canvassed By completes automatically when the assignee saves pricing. After that, they can select Approved By."
-                      : "Assign this request on the Assignment Board so the assignee becomes Canvassed By and can fill pricing."}
-                  </p>
-                ) : currentRequisitionStep && canCompleteCurrentRequisitionStep ? (
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Use the Complete button under your name in the approvals above to finish this step.
+                    Use the Complete button under your name in the approvals above to complete this level.
                   </p>
                 ) : currentRequisitionStep ? (
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Only the Assignment Board assignee can complete Approved By. After completion, use
-                    Submit for Next Approval to advance (request stays assigned).
+                    This level can only be completed by its saved Approved By agent.
                   </p>
                 ) : null}
-                {canRequestRequisitionApproval && currentRequisitionStep === "APPROVED_BY" ? (
+                {canRequestRequisitionApproval ? (
                   <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                     <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                      Select Approved By
+                      Set {requisitionProceduralLabel?.replace(/^Needs to be /i, "") ?? "Approved By"} seat
                     </p>
                     <CompanyUserSearchField
                       label="Approved By — company user"
@@ -2923,7 +2891,7 @@ export function AgentWorkspace({
                       }
                       className="min-h-10 w-full rounded-lg border border-orange-500/40 bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500 disabled:opacity-60"
                     >
-                      Assign Approved By
+                      Save approval seat
                     </button>
                   </div>
                 ) : null}
@@ -2934,7 +2902,7 @@ export function AgentWorkspace({
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-900/50">
                 <div>
                   <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                    Select Approved By
+                    Set {requisitionProceduralLabel?.replace(/^Needs to be /i, "") ?? "Approved By"} seat
                   </p>
                   {requisitionProceduralLabel ? (
                     <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
@@ -2946,10 +2914,10 @@ export function AgentWorkspace({
                     </p>
                   ) : null}
                   <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Choose who will Approve this request, then assign them.
+                    The current seat is empty. Choose its agent to keep the saved approval chain intact.
                   </p>
                 </div>
-                {currentRequisitionStep === "APPROVED_BY" ? (
+                {canRequestRequisitionApproval ? (
                   <>
                     <label className="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                       Approved By — company user
@@ -2978,7 +2946,7 @@ export function AgentWorkspace({
                       }
                       className="min-h-10 w-full rounded-lg border border-orange-500/40 bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500 disabled:opacity-60"
                     >
-                      Assign Approved By
+                      Save approval seat
                     </button>
                     {canCompleteCurrentRequisitionStep ? (
                       <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -2999,9 +2967,7 @@ export function AgentWorkspace({
             !canRequestRequisitionApproval &&
             requisitionProceduralLabel ? (
               <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200">
-                {currentRequisitionStep === "CANVASSED_BY"
-                  ? `${requisitionProceduralLabel} — assign on the Assignment Board; that person becomes Canvassed By and completes the role by saving pricing.`
-                  : `${requisitionProceduralLabel} — the Canvassed By assignee selects who will Approve from Ticket Controls.`}
+                {`${requisitionProceduralLabel} — complete this Approved By level using its saved seat. Canvass work is recorded independently with Save Pricing.`}
               </p>
             ) : null}
 

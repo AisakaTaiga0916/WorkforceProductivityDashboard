@@ -128,12 +128,12 @@ export async function loadIrsCanvassPersonnelMetrics(
       workingDayIntervals,
     );
     // Credit only the explicit Canvassed By seat — never the board assignee.
-    if (confirmedInRange && meta.completed.CANVASSED_BY) {
+    if (confirmedInRange && meta.canvassedAt) {
       const creditId = meta.canvassedByAgentId?.trim() || null;
       if (agentInScope(creditId, scopedAgentIds)) bump(counts, creditId, "closed");
     }
 
-    if (meta.proceduralStep === "CANVASSED_BY") {
+    if (meta.canvassedByAgentId && !meta.canvassedAt) {
       const pendingId = meta.canvassedByAgentId?.trim() || null;
       if (agentInScope(pendingId, scopedAgentIds)) bump(counts, pendingId, "pending");
     }
