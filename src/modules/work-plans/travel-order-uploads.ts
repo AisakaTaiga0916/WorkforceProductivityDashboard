@@ -1,9 +1,8 @@
 import { randomUUID } from "crypto";
 import { mkdir, rm, writeFile } from "fs/promises";
 import path from "path";
-import { MAX_TASK_SCREENSHOT_BYTES } from "@/modules/tasks/task-screenshot-constants";
+import sharp from "sharp";
 import type { TaskScreenshotMetaItem } from "@/modules/tasks/task-screenshot-meta";
-import { validateTaskScreenshotFile } from "@/modules/tasks/task-screenshots";
 import {
   MAX_SCREENSHOT_BYTES,
   isAllowedIntakeAttachment,
@@ -30,24 +29,58 @@ export async function persistTravelOrderImage(
   travelOrderId: string,
   file: File,
 ): Promise<TaskScreenshotMetaItem | { error: string }> {
-  const validated = validateTaskScreenshotFile(file);
-  if (!validated.ok) return { error: validated.error };
-  if (file.size > MAX_TASK_SCREENSHOT_BYTES) {
-    return { error: "Images must not exceed 10MB." };
-  }
   const type = (file.type || "").toLowerCase();
-  const mimeType: "image/jpeg" | "image/png" =
-    type === "image/png" || /\.png$/i.test(file.name) ? "image/png" : "image/jpeg";
-  const ext = mimeType === "image/png" ? ".png" : ".jpg";
+  const isHeif = /\.(heic|heif)$/i.test(file.name) || type === "image/heic" || type === "image/heif";
+  const isJpeg = type === "image/jpeg" || /\.jpe?g$/i.test(file.name);
+  const isPng = type === "image/png" || /\.png$/i.test(file.name);
+  const isWebp = type === "image/webp" || /\.webp$/i.test(file.name);
+  if (!isHeif && !isJpeg && !isPng && !isWebp) {
+    return { error: "Location photos must be JPEG, PNG, WebP, HEIC, or HEIF images." };
+  }
+  if (file.size <= 0 || file.size > 40 * 1024 * 1024) {
+    return { error: "Source images must not exceed 40MB before compression." };
+  }
+  const source = Buffer.from(await file.arrayBuffer());
+  let output: Buffer;
+  let mimeType: "image/jpeg" | "image/png" | "image/webp";
+  try {
+    const image = sharp(source, { limitInputPixels: 80_000_000 }).rotate().resize({
+      width: 1920,
+      height: 1920,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
+    if (isHeif || isJpeg) {
+      mimeType = "image/jpeg";
+      output = await image.jpeg({ quality: 75, mozjpeg: true }).toBuffer();
+      if (output.length > 2 * 1024 * 1024) output = await sharp(output).jpeg({ quality: 65, mozjpeg: true }).toBuffer();
+    } else if (isWebp) {
+      mimeType = "image/webp";
+      output = await image.webp({ quality: 75 }).toBuffer();
+      if (output.length > 2 * 1024 * 1024) output = await sharp(output).webp({ quality: 65 }).toBuffer();
+    } else {
+      mimeType = "image/png";
+      output = await image.png({ compressionLevel: 9, palette: true }).toBuffer();
+      if (output.length > 2 * 1024 * 1024) {
+        mimeType = "image/webp";
+        output = await sharp(output).webp({ quality: 75 }).toBuffer();
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unsupported image";
+    return { error: `Could not process image (${message}).` };
+  }
+  if (output.length > 2 * 1024 * 1024) return { error: "Image is still larger than 2MB after compression." };
+  const ext = mimeType === "image/png" ? ".png" : mimeType === "image/webp" ? ".webp" : ".jpg";
   const storedFileName = `${randomUUID()}${ext}`;
   const dir = travelOrderUploadDir(kpiId, travelOrderId);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, storedFileName), Buffer.from(await file.arrayBuffer()));
+  await writeFile(path.join(dir, storedFileName), output);
   return {
     storedFileName,
     originalName: file.name.slice(0, 200) || storedFileName,
     mimeType,
-    size: file.size,
+    size: output.length,
     uploadedAt: new Date().toISOString(),
   };
 }

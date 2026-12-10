@@ -832,9 +832,13 @@ model TravelOrder {
   actualDepartureStartedAt        DateTime? @map("actual_departure_started_at") @db.Timestamptz(3)
   actualDepartureStartedLatitude  Float?    @map("actual_departure_started_latitude")
   actualDepartureStartedLongitude Float?    @map("actual_departure_started_longitude")
+  actualDepartureStartedGpsUnavailable Boolean @default(false) @map("actual_departure_started_gps_unavailable")
+  actualDepartureStartedGpsNote String? @map("actual_departure_started_gps_note") @db.Text
   actualDepartureEndedAt          DateTime? @map("actual_departure_ended_at") @db.Timestamptz(3)
   actualDepartureEndedLatitude    Float?    @map("actual_departure_ended_latitude")
   actualDepartureEndedLongitude   Float?    @map("actual_departure_ended_longitude")
+  actualDepartureEndedGpsUnavailable Boolean @default(false) @map("actual_departure_ended_gps_unavailable")
+  actualDepartureEndedGpsNote String? @map("actual_departure_ended_gps_note") @db.Text
   /// Guard on Duty name captured with Actual Departure Start / End.
   gatePassStartGuardOnDuty        String?   @map("gate_pass_start_guard_on_duty")
   gatePassEndGuardOnDuty          String?   @map("gate_pass_end_guard_on_duty")
@@ -843,6 +847,7 @@ model TravelOrder {
   createdAt          DateTime              @default(now()) @map("created_at")
   updatedAt          DateTime              @updatedAt @map("updated_at")
   locations          TravelOrderLocation[]
+  events             WorkPlanEvent[]
   linkedRfpTickets   Ticket[]              @relation("TravelOrderRfp")
 
   @@index([kpiMaintenanceId, createdAt])
@@ -868,10 +873,14 @@ model TravelOrderLocation {
   startedAt        DateTime? @map("started_at") @db.Timestamptz(3)
   startedLatitude  Float?    @map("started_latitude")
   startedLongitude Float?    @map("started_longitude")
+  startedGpsUnavailable Boolean @default(false) @map("started_gps_unavailable")
+  startedGpsNote String? @map("started_gps_note") @db.Text
   /// End visit GPS + time (null until End is pressed).
   endedAt          DateTime? @map("ended_at") @db.Timestamptz(3)
   endedLatitude    Float?    @map("ended_latitude")
   endedLongitude   Float?    @map("ended_longitude")
+  endedGpsUnavailable Boolean @default(false) @map("ended_gps_unavailable")
+  endedGpsNote String? @map("ended_gps_note") @db.Text
   remarks       String?     @map("remarks") @db.Text
   /// Image attachment meta: [{ storedFileName, originalName, mimeType, size, uploadedAt }]
   attachments   Json?       @map("attachments")
@@ -881,6 +890,21 @@ model TravelOrderLocation {
 
   @@index([travelOrderId, sortOrder])
   @@map("travel_order_locations")
+}
+
+model WorkPlanEvent {
+  id            String      @id @default(cuid())
+  orderId       String      @map("order_id")
+  order         TravelOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  kind          String      @map("kind")
+  summary       String      @map("summary") @db.Text
+  detail        Json?       @map("detail")
+  actorAgentId  String?     @map("actor_agent_id")
+  actorLabel    String?     @map("actor_label")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orderId, createdAt])
+  @@map("work_plan_events")
 }
 
 model KpiMaintenancePeriodSnapshot {

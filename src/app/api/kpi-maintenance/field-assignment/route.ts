@@ -1,6 +1,7 @@
 import { KpiFrequency } from "@prisma/client/primary";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
 import {
   applyPillarOnlyTaskCreate,
@@ -32,10 +33,12 @@ import {
   emptyWorkPlanMeta,
   normalizeWorkPlanMetaForStore,
   validateWorkPlanDraft,
+  workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
 import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
 import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
+import { logWorkPlanActivity } from "@/modules/work-plans/work-plan-activity";
 
 /**
  * POST /api/kpi-maintenance/field-assignment
@@ -45,6 +48,8 @@ import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-r
 export async function POST(req: Request) {
   const { session, unauthorized } = await requireRole(["Admin", "Personnel"]);
   if (unauthorized || !session) return unauthorized;
+  const permissionError = await permissionDenied(session, "work_plans.submit");
+  if (permissionError) return permissionError;
   const moduleOff = await moduleDisabledResponse("work_plans");
   if (moduleOff) return moduleOff;
   const perms = await resolveOpsPermissions(session);
@@ -351,7 +356,7 @@ export async function POST(req: Request) {
       createdByAgentId: creatorAgentId,
       companyTeamId: scopedCompanyTeamId,
       status: "SUBMITTED",
-      locations: [],
+      locations: workPlanVenueLabels(workPlanMeta).map((label, sortOrder) => ({ label, sortOrder })),
     });
   } catch (err) {
     await prisma.kpiMaintenance
@@ -408,6 +413,21 @@ export async function POST(req: Request) {
 
   // Phase 1A: Work Plan submit must not create a linked Request for Payment.
   // Standalone RFP remains under Requests. Historical linked tickets stay read-only.
+
+  await logWorkPlanActivity({
+    orderId: travelOrder.id,
+    kind: "submit",
+    summary: "Work Plan submitted for approval",
+    actorAgentId: creatorAgentId,
+    actorLabel: session.user.name,
+    detail: {
+      requestingPartySectionId: partyId,
+      approvalSeatAgentIds: approvedByAgentIds,
+      confirmerAgentId: confirmerId,
+      locationCount: travelOrder.locations.length,
+      definitionFrozen: true,
+    },
+  });
 
   return NextResponse.json(
     {

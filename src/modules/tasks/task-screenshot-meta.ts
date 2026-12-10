@@ -3,7 +3,7 @@ export type TaskScreenshotSlot = "before" | "after" | "general";
 export type TaskScreenshotMetaItem = {
   storedFileName: string;
   originalName: string;
-  mimeType: "image/jpeg" | "image/png";
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
   size: number;
   uploadedAt: string;
 };
@@ -19,7 +19,7 @@ export function parseTaskScreenshotMeta(raw: unknown): TaskScreenshotMetaItem | 
   const storedFileName = typeof o.storedFileName === "string" ? o.storedFileName : "";
   const mimeType = typeof o.mimeType === "string" ? o.mimeType : "";
   if (!isSafeStoredFileName(storedFileName)) return null;
-  if (mimeType !== "image/jpeg" && mimeType !== "image/png") return null;
+  if (mimeType !== "image/jpeg" && mimeType !== "image/png" && mimeType !== "image/webp") return null;
   return {
     storedFileName,
     originalName: typeof o.originalName === "string" ? o.originalName : storedFileName,

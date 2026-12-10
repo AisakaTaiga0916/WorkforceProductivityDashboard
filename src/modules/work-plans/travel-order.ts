@@ -250,9 +250,13 @@ export type TravelOrderLocationDto = {
   startedAt: string | null;
   startedLatitude: number | null;
   startedLongitude: number | null;
+  startedGpsUnavailable?: boolean;
+  startedGpsNote?: string | null;
   endedAt: string | null;
   endedLatitude: number | null;
   endedLongitude: number | null;
+  endedGpsUnavailable?: boolean;
+  endedGpsNote?: string | null;
   remarks: string | null;
   attachments: TaskScreenshotMetaItem[];
   sortOrder: number;
@@ -263,14 +267,15 @@ export type TravelOrderLocationVisitStatus =
 
 export function travelOrderLocationVisitStatus(
   loc:
-    | Pick<TravelOrderLocationDto, "startedAt" | "endedAt" | "checkedAt">
+    | Pick<TravelOrderLocationDto, "startedAt" | "endedAt" | "checkedAt" | "attachments">
     | {
         startedAt?: string | Date | null;
         endedAt?: string | Date | null;
         checkedAt?: string | Date | null;
+        attachments?: unknown[];
       },
 ): TravelOrderLocationVisitStatus {
-  if (loc.endedAt || loc.checkedAt) return "completed";
+  if ((loc.endedAt || loc.checkedAt) && Array.isArray(loc.attachments) && loc.attachments.length > 0) return "completed";
   if (loc.startedAt) return "in_progress";
   return "pending";
 }
@@ -312,6 +317,7 @@ export function travelOrderAllLocationsCompleted(order: {
     startedAt?: string | Date | null;
     endedAt?: string | Date | null;
     checkedAt?: string | Date | null;
+    attachments?: unknown[];
   }> | null;
 }): boolean {
   const locs = order.locations ?? [];
@@ -330,6 +336,7 @@ export function travelOrderLocationsOkForConfirm(order: {
     startedAt?: string | Date | null;
     endedAt?: string | Date | null;
     checkedAt?: string | Date | null;
+    attachments?: unknown[];
   }> | null;
 }): boolean {
   const locs = order.locations ?? [];
@@ -451,10 +458,14 @@ export type TravelOrderDto = {
   actualDepartureStartedAt?: string | null;
   actualDepartureStartedLatitude?: number | null;
   actualDepartureStartedLongitude?: number | null;
+  actualDepartureStartedGpsUnavailable?: boolean;
+  actualDepartureStartedGpsNote?: string | null;
   gatePassStartGuardOnDuty?: string | null;
   actualDepartureEndedAt?: string | null;
   actualDepartureEndedLatitude?: number | null;
   actualDepartureEndedLongitude?: number | null;
+  actualDepartureEndedGpsUnavailable?: boolean;
+  actualDepartureEndedGpsNote?: string | null;
   gatePassEndGuardOnDuty?: string | null;
   /** Why the order was declined (when status is REJECTED). */
   rejectionReason?: string | null;
@@ -470,6 +481,7 @@ export type TravelOrderDto = {
   createdAt: string;
   updatedAt: string;
   locations: TravelOrderLocationDto[];
+  events?: Array<{ id: string; kind: string; summary: string; detail?: unknown; actorAgentId: string | null; actorLabel: string | null; createdAt: string }>;
   kpiTitle?: string | null;
   kpiMainTask?: string | null;
 };

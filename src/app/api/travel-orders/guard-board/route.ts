@@ -7,6 +7,7 @@ import {
   serializeTravelOrder,
 } from "@/modules/work-plans/travel-order-db";
 import { TRAVEL_ORDER_STATUS } from "@/modules/work-plans/travel-order";
+import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
 
 /**
  * GET /api/travel-orders/guard-board
@@ -33,15 +34,17 @@ import { TRAVEL_ORDER_STATUS } from "@/modules/work-plans/travel-order";
  * Completed trips are omitted from the board.
  */
 export async function GET() {
-  const { session, unauthorized } = await requirePermission("work_plans.gate_pass");
+  await ensureEmployeeGuardSeeded();
+  const { session, unauthorized } = await requirePermission("work_plans.read", "work_plans.gate_pass");
   if (!session) {
     // `unauthorized` is null only for a valid session; keep the narrow return type.
     return unauthorized ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isPersonnelGuardPortalRole(session.user.role)) {
+    return NextResponse.json({ error: "Employee Guard access is required." }, { status: 403 });
+  }
 
   try {
-    await ensureEmployeeGuardSeeded();
-
     const perms = await resolveOpsPermissions(session);
     const operatorId = perms.operator?.id ?? null;
 
@@ -61,7 +64,7 @@ export async function GET() {
     );
 
     return NextResponse.json({
-      travelOrders: eligible.map(serializeTravelOrder),
+      travelOrders: eligible.map((row) => serializeTravelOrder(row)),
     });
   } catch (err) {
     console.error("[api/travel-orders/guard-board] list failed:", err);

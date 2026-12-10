@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Loader2, MapPin, Plus, X } from "lucide-react";
+import { Camera, ImageUp, Loader2, MapPin, Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   travelOrderLocationVisitStatus,
@@ -9,7 +9,7 @@ import {
   type TravelOrderLocationDto,
 } from "@/modules/work-plans/travel-order";
 
-const MAX_LOCATION_IMAGES = 5;
+const MAX_LOCATION_IMAGES = 8;
 
 type TravelOrderLocationVisitListProps = {
   order: TravelOrderDto;
@@ -64,7 +64,7 @@ export function TravelOrderLocationVisitList({
       <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-600 dark:text-zinc-400">
         {title}
       </p>
-      {approved && hasGatePass && !locationsUnlocked ? (
+      {approved && !order.workPlanMeta && hasGatePass && !locationsUnlocked ? (
         <p className="rounded-lg border border-dashed border-orange-400/50 bg-orange-500/5 px-2.5 py-2 text-[11px] text-orange-800 dark:border-orange-500/30 dark:text-orange-200">
           Locations stay locked until Gate Pass Actual Departure Start is captured.
         </p>
@@ -97,7 +97,7 @@ export function TravelOrderLocationVisitList({
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
                   Start/End GPS capture, remarks, and images unlock after approval
-                  {hasGatePass ? ", then after Gate Pass Actual Departure Start." : "."}
+                  {hasGatePass && !order.workPlanMeta ? ", then after Gate Pass Actual Departure Start." : "."}
                 </p>
               </li>
             );
@@ -187,6 +187,11 @@ export function TravelOrderLocationVisitList({
                           {loc.startedLatitude!.toFixed(5)}, {loc.startedLongitude!.toFixed(5)}
                         </button>
                       ) : null}
+                      {loc.startedGpsUnavailable ? (
+                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          GPS unavailable{loc.startedGpsNote ? ` · ${loc.startedGpsNote}` : ""}
+                        </p>
+                      ) : null}
                     </div>
                   ) : (
                     <p className="text-[11px] text-zinc-500">
@@ -230,6 +235,11 @@ export function TravelOrderLocationVisitList({
                           {(loc.endedLongitude ?? loc.longitude)!.toFixed(5)}
                         </button>
                       ) : null}
+                      {loc.endedGpsUnavailable ? (
+                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          GPS unavailable{loc.endedGpsNote ? ` · ${loc.endedGpsNote}` : ""}
+                        </p>
+                      ) : null}
                     </div>
                   ) : (
                     <p className="text-[11px] text-zinc-500">
@@ -257,9 +267,27 @@ export function TravelOrderLocationVisitList({
                   <>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
-                        id={`travel-loc-img-${loc.id}`}
+                        id={`travel-loc-upload-${loc.id}`}
                         type="file"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+                        className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0"
+                        tabIndex={-1}
+                        aria-hidden
+                        disabled={
+                          !locActionsEnabled ||
+                          loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                          !(loc.endedAt || loc.checkedAt) ||
+                          busyKey === `img-${loc.id}`
+                        }
+                        onChange={(e) => {
+                          onUploadImages(loc, e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <input
+                        id={`travel-loc-camera-${loc.id}`}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                         capture="environment"
                         className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0"
                         tabIndex={-1}
@@ -267,6 +295,7 @@ export function TravelOrderLocationVisitList({
                         disabled={
                           !locActionsEnabled ||
                           loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                          !(loc.endedAt || loc.checkedAt) ||
                           busyKey === `img-${loc.id}`
                         }
                         onChange={(e) => {
@@ -279,17 +308,19 @@ export function TravelOrderLocationVisitList({
                         disabled={
                           !locActionsEnabled ||
                           loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                          !(loc.endedAt || loc.checkedAt) ||
                           busyKey === `img-${loc.id}`
                         }
                         onClick={() =>
-                          document.getElementById(`travel-loc-img-${loc.id}`)?.click()
+                          document.getElementById(`travel-loc-upload-${loc.id}`)?.click()
                         }
-                        title="Take photo"
-                        aria-label="Take photo"
+                        title="Upload photos"
+                        aria-label="Upload photos"
                         className={cn(
                           "inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-orange-500/50 bg-orange-500/10 text-orange-800 hover:bg-orange-500/20 dark:border-orange-500/40 dark:text-orange-200 dark:hover:bg-orange-950/40",
                           (!locActionsEnabled ||
                             loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                            !(loc.endedAt || loc.checkedAt) ||
                             busyKey === `img-${loc.id}`) &&
                             "pointer-events-none opacity-50",
                         )}
@@ -297,13 +328,40 @@ export function TravelOrderLocationVisitList({
                         {busyKey === `img-${loc.id}` ? (
                           <Loader2 className="size-4 animate-spin" aria-hidden />
                         ) : (
-                          <Camera className="size-4" aria-hidden />
+                          <ImageUp className="size-4" aria-hidden />
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          !locActionsEnabled ||
+                          loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                          !(loc.endedAt || loc.checkedAt) ||
+                          busyKey === `img-${loc.id}`
+                        }
+                        onClick={() =>
+                          document.getElementById(`travel-loc-camera-${loc.id}`)?.click()
+                        }
+                        title="Take a photo"
+                        aria-label="Take a photo"
+                        className={cn(
+                          "inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-orange-500/50 bg-orange-500/10 text-orange-800 hover:bg-orange-500/20 dark:border-orange-500/40 dark:text-orange-200 dark:hover:bg-orange-950/40",
+                          (!locActionsEnabled ||
+                            loc.attachments.length >= MAX_LOCATION_IMAGES ||
+                            !(loc.endedAt || loc.checkedAt) ||
+                            busyKey === `img-${loc.id}`) &&
+                            "pointer-events-none opacity-50",
+                        )}
+                      >
+                        <Camera className="size-4" aria-hidden />
                       </button>
                       <span className="text-[10px] text-zinc-500">
                         {loc.attachments.length}/{MAX_LOCATION_IMAGES} · camera
                       </span>
                     </div>
+                    {(loc.endedAt || loc.checkedAt) && loc.attachments.length === 0 ? (
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">Add at least one photo to complete this location.</p>
+                    ) : null}
                     {loc.attachments.length > 0 ? (
                       <div className="flex flex-wrap gap-2">
                         {loc.attachments.map((att) => {

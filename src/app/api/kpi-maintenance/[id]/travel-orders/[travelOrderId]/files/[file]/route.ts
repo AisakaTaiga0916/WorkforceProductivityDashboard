@@ -3,6 +3,8 @@ import { createReadStream, existsSync } from "fs";
 import path from "path";
 import { Readable } from "stream";
 import { requireRole } from "@/lib/access";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
+import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { isIntakeAttachmentImage } from "@/modules/requests/ticket-intake-screenshots-meta";
 import { findTravelOrderById, travelOrderExistsForKpi } from "@/modules/work-plans/travel-order-db";
 import { travelOrderUploadDir } from "@/modules/work-plans/travel-order-uploads";
@@ -33,8 +35,10 @@ export async function GET(
   _req: Request,
   ctx: { params: Promise<{ id: string; travelOrderId: string; file: string }> },
 ) {
-  const { session, unauthorized } = await requireRole(["Admin", "Personnel"]);
+  const { session, unauthorized } = await requireRole(["SuperAdmin", "Admin", "Personnel"]);
   if (unauthorized || !session) return unauthorized;
+  const denied = await permissionDenied(session, "work_plans.read");
+  if (denied) return denied;
   const { id, travelOrderId, file } = await ctx.params;
   const storedFileName = path.basename(file);
   if (!storedFileName || storedFileName !== file) {
@@ -50,10 +54,33 @@ export async function GET(
   }
 
   const order = await findTravelOrderById(travelOrderId);
+  const perms = await resolveOpsPermissions(session);
+  const actorId = perms.operator?.id ?? null;
+  const isSuperAdmin = session.user.role === "SuperAdmin";
+  const isInvolved = Boolean(actorId) && (
+    order?.createdByAgentId === actorId ||
+    order?.confirmationByAgentId === actorId ||
+    order?.approvedByAgentIds.includes(actorId!) ||
+    order?.approvalLevels.some((seat) => seat.agentId === actorId || seat.approvedByAgentId === actorId || seat.alternateAgentIds?.includes(actorId!)) ||
+    order?.travelerAgentIds.includes(actorId!)
+  );
+  const canViewLocationPhotos = isSuperAdmin || Boolean(actorId && (
+    order?.createdByAgentId === actorId ||
+    order?.confirmationByAgentId === actorId ||
+    order?.approvedByAgentIds.includes(actorId) ||
+    order?.approvalLevels.some((seat) => seat.agentId === actorId || seat.approvedByAgentId === actorId || seat.alternateAgentIds?.includes(actorId))
+  ));
+  if (!order || (!isSuperAdmin && !isInvolved)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   const orderAtt = order?.attachments?.find((a) => a.storedFileName === storedFileName);
   const locationAtt = order?.locations
     .flatMap((loc) => loc.attachments)
     .find((a) => a.storedFileName === storedFileName);
+  if (!orderAtt && !locationAtt) return NextResponse.json({ error: "File not found." }, { status: 404 });
+  if (locationAtt && !canViewLocationPhotos) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   const mimeType =
     orderAtt?.mimeType ||

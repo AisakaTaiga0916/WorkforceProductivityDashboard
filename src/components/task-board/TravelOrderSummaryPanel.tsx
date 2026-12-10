@@ -103,7 +103,18 @@ type TravelOrderSummaryPanelProps = {
 
 /** Display travel-order check-in times in Taiwan (GMT+8). */
 const TRAVEL_ORDER_TIME_ZONE = "Asia/Taipei";
-const MAX_LOCATION_IMAGES = 5;
+const MAX_LOCATION_IMAGES = 8;
+const MAX_PLAN_IMAGES = 40;
+
+type InlinePromptOptions = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  inputLabel?: string;
+  inputPlaceholder?: string;
+  onConfirm?: () => void;
+};
+type InlinePromptResult = { confirmed: boolean; value: string };
 
 function formatCheckedAt(iso: string | null): string {
   if (!iso) return "";
@@ -112,6 +123,15 @@ function formatCheckedAt(iso: string | null): string {
   );
   if (!dt.isValid) return iso;
   return `${dt.toFormat("MMM d, yyyy, h:mm:ss a")} GMT+8 Taiwan`;
+}
+
+function workPlanEventMetadata(detail: unknown): string | null {
+  if (!detail || typeof detail !== "object") return null;
+  const file = (detail as { file?: unknown }).file;
+  if (!file || typeof file !== "object") return null;
+  const meta = file as { id?: unknown; size?: unknown; mime?: unknown };
+  if (typeof meta.mime !== "string" || typeof meta.size !== "number") return null;
+  return `${typeof meta.id === "string" ? meta.id : "Photo"} · ${Math.ceil(meta.size / 1024)} KB · ${meta.mime}`;
 }
 
 function readDeviceGps(): Promise<{ latitude: number; longitude: number }> {
@@ -222,6 +242,12 @@ export function TravelOrderSummaryPanel({
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [inlinePrompt, setInlinePrompt] = useState<
+    (InlinePromptOptions & { value: string }) | null
+  >(null);
+  const inlinePromptResolver = useRef<
+    ((result: InlinePromptResult) => void) | null
+  >(null);
   const [mapLoc, setMapLoc] = useState<{
     label: string;
     kind: "start" | "end";
@@ -244,6 +270,22 @@ export function TravelOrderSummaryPanel({
   const gatePassTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
+
+  function requestInlinePrompt(options: InlinePromptOptions) {
+    return new Promise<InlinePromptResult>((resolve) => {
+      inlinePromptResolver.current = resolve;
+      setInlinePrompt({ ...options, value: "" });
+    });
+  }
+
+  function finishInlinePrompt(confirmed: boolean) {
+    const resolve = inlinePromptResolver.current;
+    inlinePromptResolver.current = null;
+    const value = inlinePrompt?.value.trim() ?? "";
+    if (confirmed) inlinePrompt?.onConfirm?.();
+    setInlinePrompt(null);
+    resolve?.({ confirmed, value });
+  }
 
   function setOrderPage(orderId: string, page: TravelOrderFormPage) {
     setOrderPages((prev) => ({ ...prev, [orderId]: page }));
@@ -371,7 +413,8 @@ export function TravelOrderSummaryPanel({
   }, [source, taskId]);
 
   useEffect(() => {
-    void reload();
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
   }, [reload]);
 
   useEffect(() => {
@@ -449,6 +492,7 @@ export function TravelOrderSummaryPanel({
     body: Record<string, unknown>,
   ): Promise<TravelOrderDto> {
     if (!isBrowserOnline()) {
+      if (body.action === "gate-pass-visit") throw new Error("Gate Pass actuals require an online connection. Nothing was recorded.");
       return patchGatePassOffline(orderId, body);
     }
     try {
@@ -472,6 +516,7 @@ export function TravelOrderSummaryPanel({
       return payload.travelOrder;
     } catch (err) {
       if (isTravelOrderNetworkFailure(err)) {
+        if (body.action === "gate-pass-visit") throw new Error("Gate Pass actuals require an online connection. Nothing was recorded.");
         return patchGatePassOffline(orderId, body);
       }
       throw err;
@@ -520,13 +565,33 @@ export function TravelOrderSummaryPanel({
       gatePassTimers.current.delete(order.id);
     }
     try {
-      const gps = await readDeviceGps();
+      if (!isBrowserOnline()) throw new Error("Gate Pass actuals require an online connection.");
+      let gps: { latitude: number; longitude: number } | null = null;
+      let gpsUnavailable = false;
+      let gpsNote: string | null = null;
+      try {
+        gps = await readDeviceGps();
+      } catch (gpsError) {
+        const message = gpsError instanceof Error ? gpsError.message : "GPS is unavailable.";
+        const response = await requestInlinePrompt({
+          title: "GPS unavailable",
+          message: `${message} You can continue and record this visit without GPS coordinates.`,
+          inputLabel: "Optional note",
+          inputPlaceholder: "Why is GPS unavailable?",
+          confirmLabel: "Continue without GPS",
+        });
+        if (!response.confirmed) return;
+        gpsUnavailable = true;
+        gpsNote = response.value || null;
+      }
       await patchGatePass(order.id, {
         action: "gate-pass-visit",
         gatePass: {
           visitAction,
-          latitude: gps.latitude,
-          longitude: gps.longitude,
+          latitude: gps?.latitude ?? null,
+          longitude: gps?.longitude ?? null,
+          gpsUnavailable,
+          gpsNote,
           capturedAt: new Date().toISOString(),
           startGuardOnDuty,
           endGuardOnDuty,
@@ -690,10 +755,12 @@ export function TravelOrderSummaryPanel({
   }
 
   async function cancelOrder(order: TravelOrderDto) {
-    const ok = window.confirm(
-      "Cancel this travel order? Approvers will no longer be able to act on it.",
-    );
-    if (!ok) return;
+    const response = await requestInlinePrompt({
+      title: "Cancel travel order?",
+      message: "Approvers will no longer be able to act on this travel order.",
+      confirmLabel: "Cancel travel order",
+    });
+    if (!response.confirmed) return;
     setBusyKey(`cancel-${order.id}`);
     setActionError(null);
     try {
@@ -842,6 +909,9 @@ export function TravelOrderSummaryPanel({
       return payload.travelOrder;
     } catch (err) {
       if (isTravelOrderNetworkFailure(err)) {
+        if (body.visitAction === "start" || body.visitAction === "end") {
+          throw new Error("Location visits require an online connection. Nothing was recorded.");
+        }
         return patchLocationOffline(orderId, locationId, body);
       }
       throw err;
@@ -863,13 +933,42 @@ export function TravelOrderSummaryPanel({
     setBusyKey(key);
     setActionError(null);
     try {
-      const gps = await readDeviceGps();
-      await patchLocation(order.id, loc.id, {
+      if (!isBrowserOnline()) throw new Error("Location visits require an online connection.");
+      let gps: { latitude: number; longitude: number } | null = null;
+      let gpsUnavailable = false;
+      let gpsNote: string | null = null;
+      try {
+        gps = await readDeviceGps();
+      } catch (gpsError) {
+        const message = gpsError instanceof Error ? gpsError.message : "GPS is unavailable.";
+        const response = await requestInlinePrompt({
+          title: "GPS unavailable",
+          message: `${message} You can continue and record this visit without GPS coordinates.`,
+          inputLabel: "Optional note",
+          inputPlaceholder: "Why is GPS unavailable?",
+          confirmLabel: "Continue without GPS",
+        });
+        if (!response.confirmed) return;
+        gpsUnavailable = true;
+        gpsNote = response.value || null;
+      }
+      const updated = await patchLocation(order.id, loc.id, {
         visitAction,
-        latitude: gps.latitude,
-        longitude: gps.longitude,
+        latitude: gps?.latitude ?? null,
+        longitude: gps?.longitude ?? null,
+        gpsUnavailable,
+        gpsNote,
         capturedAt: new Date().toISOString(),
       });
+      if (visitAction === "end" && updated) {
+        await requestInlinePrompt({
+          title: "Add a completion photo",
+          message: `Attach at least one photo for ${loc.label}. A photo is required to complete this location.`,
+          confirmLabel: "Choose photos",
+          onConfirm: () =>
+            document.getElementById(`travel-loc-upload-${loc.id}`)?.click(),
+        });
+      }
     } catch (err: unknown) {
       setActionError(
         err instanceof Error
@@ -1017,9 +1116,12 @@ export function TravelOrderSummaryPanel({
       );
       return;
     }
-    const files = (
-      Array.isArray(fileList) ? fileList : Array.from(fileList)
-    ).slice(0, remaining);
+    const files = Array.isArray(fileList) ? fileList : Array.from(fileList);
+    const allPhotos = order.locations.reduce((sum, location) => sum + location.attachments.length, 0);
+    if (files.length > remaining || allPhotos + files.length > MAX_PLAN_IMAGES) {
+      setActionError(`Photo limits are ${MAX_LOCATION_IMAGES} per location and ${MAX_PLAN_IMAGES} per Work Plan.`);
+      return;
+    }
     const key = `order-att-${order.id}`;
     setBusyKey(key);
     setActionError(null);
@@ -1362,7 +1464,7 @@ export function TravelOrderSummaryPanel({
                       title="Venues / Locations"
                       approved={approved}
                       hasGatePass={usesGatePass}
-                      locationsUnlocked={travelOrderLocationsUnlocked(order)}
+                      locationsUnlocked={Boolean(order.workPlanMeta) || travelOrderLocationsUnlocked(order)}
                       gatePassOnly={gatePassOnly}
                       allowCheckIn={
                         !gatePassOnly && (canCheckIn || isAssignedTraveler)
@@ -1442,7 +1544,7 @@ export function TravelOrderSummaryPanel({
             isTravelOrderDesignatedConfirmer(operatorAgentId, order);
           const confirmBlockReason = travelOrderConfirmBlockReason(order);
           const confirmReady = confirmBlockReason === null;
-          const locationsUnlocked = travelOrderLocationsUnlocked(order);
+          const locationsUnlocked = Boolean(order.workPlanMeta) || travelOrderLocationsUnlocked(order);
           const hasGatePass = travelOrderHasGatePass(order);
           const rejected = order.status === TRAVEL_ORDER_STATUS.REJECTED;
           const cancelled = order.status === TRAVEL_ORDER_STATUS.CANCELLED;
@@ -1805,6 +1907,22 @@ export function TravelOrderSummaryPanel({
                     }
                     onAddLocation={() => void addLocationWhileRunning(order)}
                   />
+
+                  {order.events?.length ? (
+                    <section className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-700 dark:bg-zinc-900/50" aria-label="Work Plan activity">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">Work Plan activity</h3>
+                      <ol className="space-y-1.5">
+                        {order.events.map((event) => (
+                          <li key={event.id} className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-700 dark:text-zinc-300">
+                            <time dateTime={event.createdAt} className="text-zinc-500">{formatCheckedAt(event.createdAt)}</time>
+                            <span>{event.summary}</span>
+                            {event.actorLabel ? <span className="text-zinc-500">· {event.actorLabel}</span> : null}
+                            {workPlanEventMetadata(event.detail) ? <span className="text-zinc-500">· {workPlanEventMetadata(event.detail)}</span> : null}
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  ) : null}
 
                   <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                     {canSubmitDone ? (
@@ -2254,6 +2372,74 @@ export function TravelOrderSummaryPanel({
           );
         })}
       </div>
+
+      {inlinePrompt ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 px-3 py-6 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) finishInlinePrompt(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") finishInlinePrompt(false);
+          }}
+          role="presentation"
+        >
+          <section
+            className="w-full max-w-md rounded-2xl border border-zinc-300 bg-white p-5 shadow-2xl dark:border-zinc-700 dark:bg-surface"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="travel-order-prompt-title"
+            aria-describedby="travel-order-prompt-message"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <h2
+              id="travel-order-prompt-title"
+              className="text-base font-bold text-zinc-900 dark:text-zinc-100"
+            >
+              {inlinePrompt.title}
+            </h2>
+            <p
+              id="travel-order-prompt-message"
+              className="mt-2 text-sm text-zinc-600 dark:text-zinc-300"
+            >
+              {inlinePrompt.message}
+            </p>
+            {inlinePrompt.inputLabel ? (
+              <label className="mt-4 block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                {inlinePrompt.inputLabel}
+                <textarea
+                  autoFocus
+                  rows={3}
+                  value={inlinePrompt.value}
+                  onChange={(event) =>
+                    setInlinePrompt((current) =>
+                      current ? { ...current, value: event.target.value } : current,
+                    )
+                  }
+                  placeholder={inlinePrompt.inputPlaceholder}
+                  className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-normal text-zinc-900 placeholder:text-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+            ) : null}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => finishInlinePrompt(false)}
+                className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => finishInlinePrompt(true)}
+                className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-semibold text-white hover:bg-orange-500"
+              >
+                {inlinePrompt.confirmLabel}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       {mapLoc ? (
         <div

@@ -68,9 +68,13 @@ export type TravelOrderLocationRow = {
   startedAt: Date | null;
   startedLatitude: number | null;
   startedLongitude: number | null;
+  startedGpsUnavailable: boolean;
+  startedGpsNote: string | null;
   endedAt: Date | null;
   endedLatitude: number | null;
   endedLongitude: number | null;
+  endedGpsUnavailable: boolean;
+  endedGpsNote: string | null;
   remarks: string | null;
   attachments: TravelOrderAttachment[];
   sortOrder: number;
@@ -102,10 +106,14 @@ export type TravelOrderRow = {
   actualDepartureStartedAt: Date | null;
   actualDepartureStartedLatitude: number | null;
   actualDepartureStartedLongitude: number | null;
+  actualDepartureStartedGpsUnavailable: boolean;
+  actualDepartureStartedGpsNote: string | null;
   gatePassStartGuardOnDuty: string | null;
   actualDepartureEndedAt: Date | null;
   actualDepartureEndedLatitude: number | null;
   actualDepartureEndedLongitude: number | null;
+  actualDepartureEndedGpsUnavailable: boolean;
+  actualDepartureEndedGpsNote: string | null;
   gatePassEndGuardOnDuty: string | null;
   rejectionReason: string | null;
   rejectedByAgentId: string | null;
@@ -124,6 +132,7 @@ export type TravelOrderRow = {
   travelers: TravelOrderAgentRef[];
   driverAgent: TravelOrderAgentRef | null;
   locations: TravelOrderLocationRow[];
+  events?: Array<{ id: string; kind: string; summary: string; detail: unknown; actorAgentId: string | null; actorLabel: string | null; createdAt: Date }>;
   /** Optional KPI labels when listed across tasks. */
   kpiTitle?: string | null;
   kpiMainTask?: string | null;
@@ -165,10 +174,14 @@ type RawTravelOrder = {
   actual_departure_started_at: Date | string | null;
   actual_departure_started_latitude: number | null;
   actual_departure_started_longitude: number | null;
+  actual_departure_started_gps_unavailable?: boolean | null;
+  actual_departure_started_gps_note?: string | null;
   gate_pass_start_guard_on_duty: string | null;
   actual_departure_ended_at: Date | string | null;
   actual_departure_ended_latitude: number | null;
   actual_departure_ended_longitude: number | null;
+  actual_departure_ended_gps_unavailable?: boolean | null;
+  actual_departure_ended_gps_note?: string | null;
   gate_pass_end_guard_on_duty: string | null;
   rejection_reason: string | null;
   rejected_by_agent_id: string | null;
@@ -208,9 +221,13 @@ type RawLocation = {
   started_at?: Date | string | null;
   started_latitude?: number | null;
   started_longitude?: number | null;
+  started_gps_unavailable?: boolean | null;
+  started_gps_note?: string | null;
   ended_at?: Date | string | null;
   ended_latitude?: number | null;
   ended_longitude?: number | null;
+  ended_gps_unavailable?: boolean | null;
+  ended_gps_note?: string | null;
   remarks: string | null;
   attachments: unknown;
   sort_order: number;
@@ -327,6 +344,8 @@ function mapOrderBase(
     actualDepartureStartedLongitude: asCoord(
       order.actual_departure_started_longitude,
     ),
+    actualDepartureStartedGpsUnavailable: Boolean(order.actual_departure_started_gps_unavailable),
+    actualDepartureStartedGpsNote: order.actual_departure_started_gps_note ?? null,
     gatePassStartGuardOnDuty:
       typeof order.gate_pass_start_guard_on_duty === "string" &&
       order.gate_pass_start_guard_on_duty.trim()
@@ -339,6 +358,8 @@ function mapOrderBase(
     actualDepartureEndedLongitude: asCoord(
       order.actual_departure_ended_longitude,
     ),
+    actualDepartureEndedGpsUnavailable: Boolean(order.actual_departure_ended_gps_unavailable),
+    actualDepartureEndedGpsNote: order.actual_departure_ended_gps_note ?? null,
     gatePassEndGuardOnDuty:
       typeof order.gate_pass_end_guard_on_duty === "string" &&
       order.gate_pass_end_guard_on_duty.trim()
@@ -408,9 +429,13 @@ function mapOrderBase(
           startedAt,
           startedLatitude,
           startedLongitude,
+          startedGpsUnavailable: Boolean(loc.started_gps_unavailable),
+          startedGpsNote: loc.started_gps_note ?? null,
           endedAt,
           endedLatitude,
           endedLongitude,
+          endedGpsUnavailable: Boolean(loc.ended_gps_unavailable),
+          endedGpsNote: loc.ended_gps_note ?? null,
           remarks: loc.remarks,
           attachments: parseTravelOrderAttachments(loc.attachments),
           sortOrder: loc.sort_order,
@@ -811,10 +836,14 @@ export async function findTravelOrdersByKpiId(
       t.actual_departure_started_at,
       t.actual_departure_started_latitude,
       t.actual_departure_started_longitude,
+      t.actual_departure_started_gps_unavailable,
+      t.actual_departure_started_gps_note,
       t.gate_pass_start_guard_on_duty,
       t.actual_departure_ended_at,
       t.actual_departure_ended_latitude,
       t.actual_departure_ended_longitude,
+      t.actual_departure_ended_gps_unavailable,
+      t.actual_departure_ended_gps_note,
       t.gate_pass_end_guard_on_duty,
       t.rejection_reason,
       t.rejected_by_agent_id,
@@ -939,9 +968,13 @@ export async function findTravelOrderById(
     WHERE travel_order_id = ${travelOrderId}
     ORDER BY sort_order ASC
   `;
+  const events = await prisma.$queryRaw<Array<{ id: string; kind: string; summary: string; detail: unknown; actor_agent_id: string | null; actor_label: string | null; created_at: Date }>>`
+    SELECT id, kind, summary, detail, actor_agent_id, actor_label, created_at
+    FROM work_plan_events WHERE order_id = ${travelOrderId} ORDER BY created_at ASC
+  `;
 
   const [hydrated] = await hydrateApprovedByAgents([
-    mapOrderBase(order, locations),
+    { ...mapOrderBase(order, locations), events: events.map((event) => ({ id: event.id, kind: event.kind, summary: event.summary, detail: event.detail, actorAgentId: event.actor_agent_id, actorLabel: event.actor_label, createdAt: event.created_at })) },
   ]);
   return hydrated ?? null;
 }
@@ -1128,9 +1161,16 @@ export async function findTravelOrdersVisibleToAgent(input: {
     WHERE travel_order_id IN (${Prisma.join(ids)})
     ORDER BY sort_order ASC
   `;
+      const events = await prisma.$queryRaw<Array<{ id: string; order_id: string; kind: string; summary: string; detail: unknown; actor_agent_id: string | null; actor_label: string | null; created_at: Date }>>`
+        SELECT id, order_id, kind, summary, detail, actor_agent_id, actor_label, created_at
+        FROM work_plan_events WHERE order_id IN (${Prisma.join(ids)}) ORDER BY created_at ASC
+      `;
 
       return hydrateApprovedByAgents(
-        orders.map((o) => mapOrderBase(o, locations)),
+        orders.map((o) => ({
+          ...mapOrderBase(o, locations),
+          events: events.filter((event) => event.order_id === o.id).map((event) => ({ id: event.id, kind: event.kind, summary: event.summary, detail: event.detail, actorAgentId: event.actor_agent_id, actorLabel: event.actor_label, createdAt: event.created_at })),
+        })),
       );
     },
   );
@@ -1405,10 +1445,14 @@ export async function updateTravelOrderGatePass(input: {
   actualDepartureStartedAt?: Date | null;
   actualDepartureStartedLatitude?: number | null;
   actualDepartureStartedLongitude?: number | null;
+  actualDepartureStartedGpsUnavailable?: boolean;
+  actualDepartureStartedGpsNote?: string | null;
   gatePassStartGuardOnDuty?: string | null;
   actualDepartureEndedAt?: Date | null;
   actualDepartureEndedLatitude?: number | null;
   actualDepartureEndedLongitude?: number | null;
+  actualDepartureEndedGpsUnavailable?: boolean;
+  actualDepartureEndedGpsNote?: string | null;
   gatePassEndGuardOnDuty?: string | null;
   /** When set, only patches Start or End actual departure (keeps other fields). */
   visitAction?: "start" | "end" | null;
@@ -1439,6 +1483,8 @@ export async function updateTravelOrderGatePass(input: {
         actual_departure_started_at = ${startedAt},
         actual_departure_started_latitude = ${input.actualDepartureStartedLatitude ?? null},
         actual_departure_started_longitude = ${input.actualDepartureStartedLongitude ?? null},
+        actual_departure_started_gps_unavailable = ${input.actualDepartureStartedGpsUnavailable === true},
+        actual_departure_started_gps_note = ${input.actualDepartureStartedGpsNote?.trim().slice(0, 1000) || null},
         gate_pass_start_guard_on_duty = ${startGuard},
         updated_at = ${now}
       WHERE id = ${input.travelOrderId}
@@ -1478,6 +1524,8 @@ export async function updateTravelOrderGatePass(input: {
         actual_departure_ended_at = ${endedAt},
         actual_departure_ended_latitude = ${input.actualDepartureEndedLatitude ?? null},
         actual_departure_ended_longitude = ${input.actualDepartureEndedLongitude ?? null},
+        actual_departure_ended_gps_unavailable = ${input.actualDepartureEndedGpsUnavailable === true},
+        actual_departure_ended_gps_note = ${input.actualDepartureEndedGpsNote?.trim().slice(0, 1000) || null},
         gate_pass_end_guard_on_duty = ${endGuard},
         updated_at = ${now}
       WHERE id = ${input.travelOrderId}
@@ -1769,6 +1817,8 @@ export async function updateTravelOrderLocationVisit(input: {
   visitAction?: "start" | "end";
   latitude?: number | null;
   longitude?: number | null;
+  gpsUnavailable?: boolean;
+  gpsNote?: string | null;
   /** Client-captured ISO instant; falls back to server UTC now. */
   checkedAtIso?: string | null;
   capturedAtIso?: string | null;
@@ -1789,24 +1839,30 @@ export async function updateTravelOrderLocationVisit(input: {
   const atIso = at.toISOString();
   const lat = input.latitude ?? null;
   const lng = input.longitude ?? null;
+  const gpsUnavailable = input.gpsUnavailable === true;
+  if (!gpsUnavailable && (lat == null || lng == null)) throw new Error("GPS is required, or explicitly mark it unavailable.");
+  const gpsNote = typeof input.gpsNote === "string" ? input.gpsNote.trim().slice(0, 1000) || null : null;
 
   if (action === "start") {
-    await prisma.$executeRaw`
+    const updatedRows = await prisma.$executeRaw`
       UPDATE travel_order_locations
       SET
         started_at = ${atIso}::timestamptz,
         started_latitude = ${lat},
         started_longitude = ${lng},
+        started_gps_unavailable = ${gpsUnavailable},
+        started_gps_note = ${gpsNote},
         updated_at = NOW()
       WHERE id = ${input.locationId}
         AND travel_order_id = ${input.travelOrderId}
         AND started_at IS NULL
     `;
+    if (updatedRows === 0) throw new Error("Location Start was already captured or the location is no longer eligible.");
     return;
   }
 
   if (action === "end") {
-    await prisma.$executeRaw`
+    const updatedRows = await prisma.$executeRaw`
       UPDATE travel_order_locations
       SET
         ended_at = ${atIso}::timestamptz,
@@ -1815,13 +1871,17 @@ export async function updateTravelOrderLocationVisit(input: {
         checked_at = ${atIso}::timestamptz,
         latitude = ${lat},
         longitude = ${lng},
+        ended_gps_unavailable = ${gpsUnavailable},
+        ended_gps_note = ${gpsNote},
         updated_at = NOW()
       WHERE id = ${input.locationId}
         AND travel_order_id = ${input.travelOrderId}
         AND ended_at IS NULL
         AND checked_at IS NULL
         AND started_at IS NOT NULL
+        AND ${atIso}::timestamptz >= started_at
     `;
+    if (updatedRows === 0) throw new Error("Location End was already captured, Start is missing, or the end time precedes Start.");
     return;
   }
 
@@ -1832,9 +1892,13 @@ export async function updateTravelOrderLocationVisit(input: {
       started_at = NULL,
       started_latitude = NULL,
       started_longitude = NULL,
+      started_gps_unavailable = false,
+      started_gps_note = NULL,
       ended_at = NULL,
       ended_latitude = NULL,
       ended_longitude = NULL,
+      ended_gps_unavailable = false,
+      ended_gps_note = NULL,
       checked_at = NULL,
       latitude = NULL,
       longitude = NULL,
@@ -2080,7 +2144,7 @@ export async function travelOrderBoardSummariesByKpiIds(
   );
 }
 
-export function serializeTravelOrder(row: TravelOrderRow) {
+export function serializeTravelOrder(row: TravelOrderRow, options: { includePhotoEvents?: boolean } = {}) {
   return {
     id: row.id,
     kpiMaintenanceId: row.kpiMaintenanceId,
@@ -2115,12 +2179,16 @@ export function serializeTravelOrder(row: TravelOrderRow) {
       : null,
     actualDepartureStartedLatitude: row.actualDepartureStartedLatitude,
     actualDepartureStartedLongitude: row.actualDepartureStartedLongitude,
+    actualDepartureStartedGpsUnavailable: row.actualDepartureStartedGpsUnavailable,
+    actualDepartureStartedGpsNote: row.actualDepartureStartedGpsNote,
     gatePassStartGuardOnDuty: row.gatePassStartGuardOnDuty,
     actualDepartureEndedAt: row.actualDepartureEndedAt
       ? row.actualDepartureEndedAt.toISOString()
       : null,
     actualDepartureEndedLatitude: row.actualDepartureEndedLatitude,
     actualDepartureEndedLongitude: row.actualDepartureEndedLongitude,
+    actualDepartureEndedGpsUnavailable: row.actualDepartureEndedGpsUnavailable,
+    actualDepartureEndedGpsNote: row.actualDepartureEndedGpsNote,
     gatePassEndGuardOnDuty: row.gatePassEndGuardOnDuty,
     rejectionReason: row.rejectionReason ?? null,
     rejectedByAgentId: row.rejectedByAgentId ?? null,
@@ -2145,12 +2213,17 @@ export function serializeTravelOrder(row: TravelOrderRow) {
       startedAt: loc.startedAt ? loc.startedAt.toISOString() : null,
       startedLatitude: loc.startedLatitude,
       startedLongitude: loc.startedLongitude,
+      startedGpsUnavailable: loc.startedGpsUnavailable,
+      startedGpsNote: loc.startedGpsNote,
       endedAt: loc.endedAt ? loc.endedAt.toISOString() : null,
       endedLatitude: loc.endedLatitude,
       endedLongitude: loc.endedLongitude,
+      endedGpsUnavailable: loc.endedGpsUnavailable,
+      endedGpsNote: loc.endedGpsNote,
       remarks: loc.remarks,
       attachments: loc.attachments,
       sortOrder: loc.sortOrder,
     })),
+    events: (row.events ?? []).filter((event) => options.includePhotoEvents || !event.kind.startsWith("location_photo_")).map((event) => ({ ...event, createdAt: event.createdAt.toISOString() })),
   };
 }

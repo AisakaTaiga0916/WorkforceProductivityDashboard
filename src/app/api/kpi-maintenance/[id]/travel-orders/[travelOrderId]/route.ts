@@ -40,6 +40,7 @@ import {
   sessionCanCaptureGatePass,
 } from "@/modules/work-plans/work-plan-gate-pass-access";
 import { triggerTravelOrderConfirmedSideEffects } from "@/lib/sync/travel-order-confirm-side-effects";
+import { logWorkPlanActivity } from "@/modules/work-plans/work-plan-activity";
 
 /**
  * PATCH /api/kpi-maintenance/:id/travel-orders/:travelOrderId
@@ -62,8 +63,7 @@ export async function PATCH(
   const { id, travelOrderId } = await ctx.params;
   // Kiosk accounts stay Start/End-only; permission unlocks capture for non-kiosk roles.
   const isKioskGuard = isPersonnelGuardPortalRole(session.user.role);
-  const canCaptureGatePass =
-    isKioskGuard || (await sessionCanCaptureGatePass(session));
+  const canCaptureGatePass = await sessionCanCaptureGatePass(session);
 
   const kpi = await prisma.kpiMaintenance.findUnique({
     where: { id },
@@ -90,6 +90,8 @@ export async function PATCH(
       latitude?: number;
       longitude?: number;
       capturedAt?: string;
+      gpsUnavailable?: boolean;
+      gpsNote?: string;
     };
   };
   const action =
@@ -115,9 +117,20 @@ export async function PATCH(
     );
   }
 
+  if (workPlan && action === "gate-pass") {
+    return NextResponse.json({ error: "Work Plan Gate Pass definition is frozen after submit; only the Employee Guard kiosk can record actuals." }, { status: 403 });
+  }
+
   if (isKioskGuard && action !== "gate-pass-visit") {
     return NextResponse.json(
       { error: "Employee Guard can only record Gate Pass Start/End." },
+      { status: 403 },
+    );
+  }
+
+  if (action === "gate-pass-visit" && (!isKioskGuard || !canCaptureGatePass)) {
+    return NextResponse.json(
+      { error: "Gate Pass actuals are restricted to Employee Guard sessions with work_plans.gate_pass." },
       { status: 403 },
     );
   }
@@ -176,7 +189,8 @@ export async function PATCH(
         Number.isFinite(body.gatePass.longitude)
           ? body.gatePass.longitude
           : null;
-      if (!isValidLatLng(lat, lng)) {
+      const gpsUnavailable = body.gatePass?.gpsUnavailable === true;
+      if (!gpsUnavailable && !isValidLatLng(lat, lng)) {
         return NextResponse.json(
           {
             error:
@@ -194,6 +208,9 @@ export async function PATCH(
           ? body.gatePass.endGuardOnDuty
           : undefined;
       try {
+        if (visitAction === "end" && order.actualDepartureStartedAt && capturedAt < order.actualDepartureStartedAt) {
+          return NextResponse.json({ error: "Gate Pass end must be at or after its start." }, { status: 400 });
+        }
         const updated = await updateTravelOrderGatePass({
           travelOrderId,
           kpiMaintenanceId: id,
@@ -205,6 +222,8 @@ export async function PATCH(
             visitAction === "start" ? lat : undefined,
           actualDepartureStartedLongitude:
             visitAction === "start" ? lng : undefined,
+          actualDepartureStartedGpsUnavailable: visitAction === "start" ? gpsUnavailable : undefined,
+          actualDepartureStartedGpsNote: visitAction === "start" && gpsUnavailable ? body.gatePass?.gpsNote ?? null : undefined,
           gatePassStartGuardOnDuty:
             visitAction === "start" ? startGuardOnDuty : undefined,
           actualDepartureEndedAt:
@@ -212,6 +231,8 @@ export async function PATCH(
           actualDepartureEndedLatitude: visitAction === "end" ? lat : undefined,
           actualDepartureEndedLongitude:
             visitAction === "end" ? lng : undefined,
+          actualDepartureEndedGpsUnavailable: visitAction === "end" ? gpsUnavailable : undefined,
+          actualDepartureEndedGpsNote: visitAction === "end" && gpsUnavailable ? body.gatePass?.gpsNote ?? null : undefined,
           gatePassEndGuardOnDuty:
             visitAction === "end" ? endGuardOnDuty : undefined,
         });
@@ -221,6 +242,14 @@ export async function PATCH(
             { status: 500 },
           );
         }
+        await logWorkPlanActivity({
+          orderId: travelOrderId,
+          kind: visitAction === "start" ? "gate_start" : "gate_end",
+          summary: `Gate ${visitAction === "start" ? "OUT" : "IN"} recorded`,
+          actorAgentId: operatorId,
+          actorLabel: session.user.name,
+          detail: { at: capturedAt.toISOString(), latitude: gpsUnavailable ? null : lat, longitude: gpsUnavailable ? null : lng, gpsUnavailable, gpsNote: gpsUnavailable ? body.gatePass?.gpsNote ?? null : null },
+        });
         return NextResponse.json({
           travelOrder: serializeTravelOrder(updated),
         });
@@ -325,6 +354,14 @@ export async function PATCH(
         operatorAgentId: operatorId,
         canAssignWork,
         remarks,
+      });
+      await logWorkPlanActivity({
+        orderId: travelOrderId,
+        kind: "approve",
+        summary: "Approval seat recorded",
+        actorAgentId: operatorId,
+        actorLabel: session.user.name,
+        detail: { approvalSeatAgentIds: order.approvalLevels.map((level) => level.agentId), requestingPartySectionId: order.workPlanMeta?.requestingPartySectionId ?? null, status: updated.status },
       });
       // Classic Travel Orders may still release a held linked RFP. Work Plans (Phase 1A)
       // no longer create or release RFPs — releaseRfpAfterTravelOrderApproved no-ops for them.
@@ -478,19 +515,24 @@ export async function PATCH(
 
   try {
     if (statusRaw === TRAVEL_ORDER_STATUS.CONFIRMED) {
+      const permissionError = await permissionDenied(session, "work_plans.approve");
+      if (permissionError) return permissionError;
       if (order.status !== TRAVEL_ORDER_STATUS.APPROVED) {
+        await logWorkPlanActivity({ orderId: travelOrderId, kind: "confirm_blocked", summary: "Confirmation blocked", actorAgentId: operatorId, actorLabel: session.user.name, detail: { reason: "Only an approved running Work Plan can be confirmed.", currentStatus: order.status } });
         return NextResponse.json(
           { error: "Only a running (approved) travel order can be confirmed." },
           { status: 400 },
         );
       }
       if (!order.confirmationByAgentId) {
+        await logWorkPlanActivity({ orderId: travelOrderId, kind: "confirm_blocked", summary: "Confirmation blocked", actorAgentId: operatorId, actorLabel: session.user.name, detail: { reason: "No confirmer is assigned." } });
         return NextResponse.json(
           { error: "This travel order has no confirmation person assigned." },
           { status: 400 },
         );
       }
       if (!isTravelOrderDesignatedConfirmer(operatorId, order)) {
+        await logWorkPlanActivity({ orderId: travelOrderId, kind: "confirm_blocked", summary: "Confirmation blocked", actorAgentId: operatorId, actorLabel: session.user.name, detail: { reason: "Actor is not the designated confirmer." } });
         return NextResponse.json(
           {
             error:
@@ -501,6 +543,7 @@ export async function PATCH(
       }
       const blockReason = travelOrderConfirmBlockReason(order);
       if (blockReason) {
+        await logWorkPlanActivity({ orderId: travelOrderId, kind: "confirm_blocked", summary: "Confirmation blocked", actorAgentId: operatorId, actorLabel: session.user.name, detail: { reason: blockReason } });
         return NextResponse.json({ error: blockReason }, { status: 409 });
       }
     }
@@ -517,6 +560,7 @@ export async function PATCH(
       );
     }
     if (statusRaw === TRAVEL_ORDER_STATUS.CONFIRMED) {
+      await logWorkPlanActivity({ orderId: travelOrderId, kind: "confirm", summary: "Work Plan confirmed", actorAgentId: operatorId, actorLabel: session.user.name, detail: { confirmationByAgentId: order.confirmationByAgentId } });
       triggerTravelOrderConfirmedSideEffects(updated);
     }
     return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });

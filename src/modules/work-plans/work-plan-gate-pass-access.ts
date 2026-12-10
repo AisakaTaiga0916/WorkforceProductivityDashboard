@@ -187,7 +187,6 @@ export async function sessionCanCaptureGatePass(
   session: Session | null | undefined,
 ): Promise<boolean> {
   if (!session?.user) return false;
-  if (isPersonnelGuardPortalRole(session.user.role)) return true;
   return hasGatePassPermission(permissionSubjectFromSession(session));
 }
 
@@ -199,6 +198,5 @@ export function isGatePassKioskSession(session: Session | null | undefined): boo
 export async function gatePassPermissionDenied(
   session: Session,
 ): Promise<NextResponse | null> {
-  if (isPersonnelGuardPortalRole(session.user.role)) return null;
   return permissionDenied(session, GATE_PASS_PERMISSION);
 }

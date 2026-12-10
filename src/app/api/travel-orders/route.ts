@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { hasPermission, permissionDenied, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { prisma } from "@/modules/platform/db/prisma";
@@ -43,13 +44,18 @@ export async function GET() {
     "Personnel-Guard",
   ]);
   if (unauthorized || !session) return unauthorized;
+  await ensureEmployeeGuardSeeded();
+  const readDenied = await permissionDenied(session, "work_plans.read");
+  if (readDenied) return readDenied;
 
   try {
-    await ensureEmployeeGuardSeeded();
     await ensureWorkPlanMetaColumn();
     const perms = await resolveOpsPermissions(session);
     // Kiosk list only for Employee Guard / Personnel-Guard (not every gate_pass grant).
     const gatePassOnly = isPersonnelGuardPortalRole(session.user.role);
+    if (gatePassOnly && !(await hasPermission(permissionSubjectFromSession(session), "work_plans.gate_pass"))) {
+      return NextResponse.json({ error: "Missing work_plans.gate_pass permission." }, { status: 403 });
+    }
 
     const operatorId = perms.operator?.id ?? null;
     // SuperAdmin / HighAdmin have no agent row and no company scope — give them the
@@ -83,7 +89,15 @@ export async function GET() {
     return NextResponse.json(
       {
         companyTeamId,
-        travelOrders: rows.map(serializeTravelOrder),
+        travelOrders: rows.map((order) => {
+          const isPhotoViewer = session.user.role === "SuperAdmin" || Boolean(operatorId && (
+            order.createdByAgentId === operatorId ||
+            order.confirmationByAgentId === operatorId ||
+            order.approvedByAgentIds.includes(operatorId) ||
+            order.approvalLevels.some((seat) => seat.agentId === operatorId || seat.approvedByAgentId === operatorId || seat.alternateAgentIds?.includes(operatorId))
+          ));
+          return serializeTravelOrder(order, { includePhotoEvents: isPhotoViewer });
+        }),
       },
       {
         headers: {

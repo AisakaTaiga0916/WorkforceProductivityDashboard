@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { canAccessCompany, getCompanyAccess } from "@/modules/platform/scope/company-access";
@@ -29,6 +30,8 @@ import {
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { session, unauthorized } = await requireRole(["Admin", "Personnel"]);
   if (unauthorized || !session) return unauthorized;
+  const readDenied = await permissionDenied(session, "work_plans.read");
+  if (readDenied) return readDenied;
   const perms = await resolveOpsPermissions(session);
   const { id } = await ctx.params;
 
@@ -61,7 +64,17 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     sameCompany;
   if (!canAccess) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  return NextResponse.json({ travelOrders: rows.map(serializeTravelOrder) });
+  return NextResponse.json({
+    travelOrders: rows.map((row) => {
+      const includePhotoEvents = session.user.role === "SuperAdmin" || Boolean(operatorId && (
+        row.createdByAgentId === operatorId ||
+        row.confirmationByAgentId === operatorId ||
+        row.approvedByAgentIds.includes(operatorId) ||
+        row.approvalLevels.some((seat) => seat.agentId === operatorId || seat.approvedByAgentId === operatorId || seat.alternateAgentIds?.includes(operatorId))
+      ));
+      return serializeTravelOrder(row, { includePhotoEvents });
+    }),
+  });
 }
 
 type LocationBody = {
