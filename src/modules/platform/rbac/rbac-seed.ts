@@ -8,10 +8,7 @@
  * Custom roles are created in SuperAdmin Settings → Roles.
  */
 
-import {
-  ALL_PERMISSION_KEYS,
-  type PermissionKey,
-} from "./permission-catalog";
+import { ALL_PERMISSION_KEYS, type PermissionKey } from "./permission-catalog";
 
 export const SUPER_ADMIN_ROLE_KEY = "super_admin";
 export const ADMIN_ROLE_KEY = "admin";
@@ -85,6 +82,7 @@ const ADMIN_GRANTS: readonly PermissionKey[] = [
   // Workforce nav + View Chart (Employees do not get hierarchy.* by default).
   "hierarchy.read",
   "hierarchy.manage",
+  "workforce.multi_team_scope",
 ];
 
 /** Gate-pass kiosk only — no requests/tasks/dashboard. */
@@ -125,7 +123,8 @@ export const RBAC_ROLE_DEFINITIONS: readonly RbacRoleDefinition[] = [
   {
     key: EMPLOYEE_ROLE_KEY,
     name: "Employee",
-    description: "Standard employee: create and work on requests, tasks, and work plans.",
+    description:
+      "Standard employee: create and work on requests, tasks, and work plans.",
     isSystem: true,
     grants: EMPLOYEE_GRANTS,
   },
@@ -143,16 +142,22 @@ const ROLE_DEFINITION_BY_KEY = new Map<string, RbacRoleDefinition>(
   RBAC_ROLE_DEFINITIONS.map((r) => [r.key, r]),
 );
 
-export function roleDefinitionForKey(key: string): RbacRoleDefinition | undefined {
+export function roleDefinitionForKey(
+  key: string,
+): RbacRoleDefinition | undefined {
   return ROLE_DEFINITION_BY_KEY.get(key);
 }
 
-export function isSystemRoleKey(key: string | null | undefined): key is SystemRoleKey {
+export function isSystemRoleKey(
+  key: string | null | undefined,
+): key is SystemRoleKey {
   return Boolean(key) && ROLE_DEFINITION_BY_KEY.has(key!);
 }
 
 /** Expand a role definition into its permission keys (fresh array, de-duped). */
-export function grantsForRoleDefinition(def: RbacRoleDefinition): PermissionKey[] {
+export function grantsForRoleDefinition(
+  def: RbacRoleDefinition,
+): PermissionKey[] {
   if (def.grantAllPermissions) return [...ALL_PERMISSION_KEYS];
   return [...new Set(def.grants)];
 }
@@ -168,7 +173,10 @@ export function defaultGrantsForRoleKey(key: string): PermissionKey[] | null {
 // ---------------------------------------------------------------------------
 
 function normalizeLegacyRoleToken(role: string | null | undefined): string {
-  return (role ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  return (role ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 }
 
 /**
@@ -200,7 +208,9 @@ export function resolveLegacyRoleToRbacRoleKey(
   }
 }
 
-export function isCustomerLegacyRole(legacyRole: string | null | undefined): boolean {
+export function isCustomerLegacyRole(
+  legacyRole: string | null | undefined,
+): boolean {
   return normalizeLegacyRoleToken(legacyRole) === "customer";
 }
 
@@ -253,11 +263,16 @@ export function parseIdentifierList(raw: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
-function subjectMatches(subject: SeedRoleSubject, list: readonly string[]): boolean {
+function subjectMatches(
+  subject: SeedRoleSubject,
+  list: readonly string[],
+): boolean {
   if (list.length === 0) return false;
   const email = subject.email.trim().toLowerCase();
   const username = subject.username?.trim().toLowerCase() ?? "";
-  return list.some((id) => id === email || (username !== "" && id === username));
+  return list.some(
+    (id) => id === email || (username !== "" && id === username),
+  );
 }
 
 /**
@@ -272,8 +287,11 @@ export function planSeedRoleKey(
   promotions: RolePromotions,
 ): SystemRoleKey | null {
   if (subject.accountStatus === "LEGACY_CONFLICT") return null;
-  if (subjectMatches(subject, promotions.superAdmins)) return SUPER_ADMIN_ROLE_KEY;
+  if (subjectMatches(subject, promotions.superAdmins))
+    return SUPER_ADMIN_ROLE_KEY;
   if (subjectMatches(subject, promotions.admins)) return ADMIN_ROLE_KEY;
   if (isCustomerLegacyRole(subject.legacyRole)) return null;
-  return resolveLegacyRoleToRbacRoleKey(subject.legacyRole) ?? EMPLOYEE_ROLE_KEY;
+  return (
+    resolveLegacyRoleToRbacRoleKey(subject.legacyRole) ?? EMPLOYEE_ROLE_KEY
+  );
 }

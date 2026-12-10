@@ -5,17 +5,20 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
-  loadClientPermissions,
   permissionAllows,
   usePermissions,
 } from "@/modules/platform/rbac/permissions-client";
 import { useSystemModules } from "@/modules/platform/settings/system-modules-client";
 import type { CasesFeatureFlags } from "@/modules/platform/settings/cases-feature-flags";
-import type { WorkforceCaseDto, WorkforceCaseType } from "@/modules/workforce/cases/types";
+import type {
+  WorkforceCaseDto,
+  WorkforceCaseType,
+} from "@/modules/workforce/cases/types";
 
 type Props = {
   recipientAgentId: string | null;
   recipientName: string;
+  workforceTeamId?: string;
 };
 
 const CASES_ACCESS_KEYS = [
@@ -32,31 +35,22 @@ const CASES_ACCESS_KEYS = [
   "cases.assign",
 ] as const;
 
-function clientCanAccessCases(state: ReturnType<typeof usePermissions>): boolean {
+function clientCanAccessCases(
+  state: ReturnType<typeof usePermissions>,
+): boolean {
   return CASES_ACCESS_KEYS.some((key) => permissionAllows(state, key));
 }
 
-export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) {
+export function PersonnelCasesPanel({
+  recipientAgentId,
+  recipientName,
+  workforceTeamId,
+}: Props) {
   const router = useRouter();
   const modules = useSystemModules();
   const permissions = usePermissions();
-  const [canAccess, setCanAccess] = useState(() => clientCanAccessCases(permissions));
-  const [canCreate, setCanCreate] = useState(() =>
-    permissionAllows(permissions, "cases.create"),
-  );
-
-  useEffect(() => {
-    // Refresh permissions so newly seeded cases.* keys appear after IAM updates.
-    void loadClientPermissions(true).then((next) => {
-      setCanAccess(clientCanAccessCases(next));
-      setCanCreate(permissionAllows(next, "cases.create"));
-    });
-  }, []);
-
-  useEffect(() => {
-    setCanAccess(clientCanAccessCases(permissions));
-    setCanCreate(permissionAllows(permissions, "cases.create"));
-  }, [permissions]);
+  const canAccess = clientCanAccessCases(permissions);
+  const canCreate = permissionAllows(permissions, "cases.create");
 
   const [flags, setFlags] = useState<CasesFeatureFlags | null>(null);
   const [cases, setCases] = useState<WorkforceCaseDto[]>([]);
@@ -76,7 +70,7 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
       const [flagsRes, casesRes] = await Promise.all([
         fetch("/api/system-settings/cases", { cache: "no-store" }),
         fetch(
-          `/api/workforce/cases?scope=scoped&recipientAgentId=${encodeURIComponent(recipientAgentId)}`,
+          `/api/workforce/cases?scope=scoped&recipientAgentId=${encodeURIComponent(recipientAgentId)}${workforceTeamId ? `&teamId=${encodeURIComponent(workforceTeamId)}` : ""}`,
           { cache: "no-store" },
         ),
       ]);
@@ -86,14 +80,19 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
       }
       if (!casesRes.ok) {
         // Fall back to issued-by-me filtered client-side if scoped is forbidden.
-        const issuedRes = await fetch(`/api/workforce/cases?scope=issued`, { cache: "no-store" });
+        const issuedRes = await fetch(`/api/workforce/cases?scope=issued`, {
+          cache: "no-store",
+        });
         const issuedBody = (await issuedRes.json().catch(() => ({}))) as {
           cases?: WorkforceCaseDto[];
           error?: string;
         };
-        if (!issuedRes.ok) throw new Error(issuedBody.error || "Could not load cases.");
+        if (!issuedRes.ok)
+          throw new Error(issuedBody.error || "Could not load cases.");
         setCases(
-          (issuedBody.cases ?? []).filter((c) => c.recipientAgentId === recipientAgentId),
+          (issuedBody.cases ?? []).filter(
+            (c) => c.recipientAgentId === recipientAgentId,
+          ),
         );
       } else {
         const body = (await casesRes.json()) as { cases?: WorkforceCaseDto[] };
@@ -105,10 +104,16 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
     } finally {
       setLoading(false);
     }
-  }, [recipientAgentId, canAccess, modules.cases]);
+  }, [recipientAgentId, workforceTeamId, canAccess, modules.cases]);
 
   useEffect(() => {
-    void load();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function issue(type: WorkforceCaseType) {
@@ -128,6 +133,7 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
           type,
           title: `${label} — ${recipientName}`,
           recipientAgentId,
+          workforceTeamId,
           caseBody,
         }),
       });
@@ -135,7 +141,8 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
         case?: { id: string };
         error?: string;
       };
-      if (!res.ok || !body.case?.id) throw new Error(body.error || "Could not create case.");
+      if (!res.ok || !body.case?.id)
+        throw new Error(body.error || "Could not create case.");
       router.push(`/cases/${body.case.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create case.");
@@ -162,7 +169,8 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
   if (!recipientAgentId) {
     return (
       <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
-        This person is not linked to a staff agent profile, so Cases cannot be issued here.
+        This person is not linked to a staff agent profile, so Cases cannot be
+        issued here.
       </p>
     );
   }
@@ -177,7 +185,11 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
           <button
             type="button"
             disabled={busyType !== null || !irOn}
-            title={irOn ? "Issue Incident Report" : "IR is disabled in Cases settings"}
+            title={
+              irOn
+                ? "Issue Incident Report"
+                : "IR is disabled in Cases settings"
+            }
             onClick={() => void issue("IR")}
             className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -192,7 +204,11 @@ export function PersonnelCasesPanel({ recipientAgentId, recipientName }: Props) 
           <button
             type="button"
             disabled={busyType !== null || !nteOn}
-            title={nteOn ? "Issue Notice to Explain" : "NTE is disabled in Cases settings"}
+            title={
+              nteOn
+                ? "Issue Notice to Explain"
+                : "NTE is disabled in Cases settings"
+            }
             onClick={() => void issue("NTE")}
             className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-50"
           >

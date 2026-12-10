@@ -1,6 +1,9 @@
 "use client";
 
-import { isElevatedPlatformRole, portalRoleDisplayLabel } from "@/lib/staff-role";
+import {
+  isElevatedPlatformRole,
+  portalRoleDisplayLabel,
+} from "@/lib/staff-role";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -9,7 +12,6 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import {
   Building2,
   CheckSquare,
-  ClipboardList,
   LayoutDashboard,
   LogOut,
   PanelLeftClose,
@@ -26,12 +28,18 @@ import { navLinkActive } from "@/lib/nav-link-active";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SidebarCreate } from "@/components/SidebarCreate";
 import { SidebarOpsWidget } from "@/components/SidebarOpsWidget";
-import { closeStaffMobileNav, subscribeStaffMobileNav } from "@/lib/staff-mobile-nav";
+import {
+  closeStaffMobileNav,
+  subscribeStaffMobileNav,
+} from "@/lib/staff-mobile-nav";
 import { SESSION_PROFILE_IMAGE_ROUTE } from "@/lib/session-profile-image";
 import { useSidebarSummary } from "@/lib/sidebar-summary-client";
 import { cn } from "@/lib/cn";
 import { useSystemModules } from "@/modules/platform/settings/system-modules-client";
-import { isHrefVisibleForModules, type SystemModuleVisibility } from "@/modules/platform/settings/system-modules";
+import {
+  isHrefVisibleForModules,
+  type SystemModuleVisibility,
+} from "@/modules/platform/settings/system-modules";
 import { usePermissions } from "@/modules/platform/rbac/permissions-client";
 import { hasAnyDashboardPermission } from "@/modules/dashboard/dashboard-tabs";
 
@@ -45,18 +53,20 @@ type NavEntry = {
   /** Shows the viewer's pending-approval count. */
   approvalsBadge?: boolean;
 };
-type NavSection = { id: "operate" | "people" | "admin"; label: string; items: NavEntry[] };
+type NavSection = {
+  id: "operate" | "people" | "admin";
+  label: string;
+  items: NavEntry[];
+};
 
 function sectionsForRole(
   role: string | undefined,
   showWorkforce: boolean,
-  showCases: boolean,
 ): NavSection[] {
   if (role === "Personnel-Guard") {
     const items: NavEntry[] = [
       { href: "/travel-orders", label: "Travel Orders", icon: Ticket },
     ];
-    if (showCases) items.push({ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList });
     return [
       {
         id: "operate",
@@ -65,10 +75,12 @@ function sectionsForRole(
       },
     ];
   }
-  const isStaff = isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
+  const isStaff =
+    isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
   if (!isStaff) {
-    const items: NavEntry[] = [{ href: "/", label: "Home", icon: LayoutDashboard }];
-    if (showCases) items.push({ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList });
+    const items: NavEntry[] = [
+      { href: "/", label: "Home", icon: LayoutDashboard },
+    ];
     return [{ id: "operate", label: "Operate", items }];
   }
   const sections: NavSection[] = [
@@ -76,12 +88,14 @@ function sectionsForRole(
       id: "operate",
       label: "Operate",
       items: [
-        { href: "/", label: "Dashboard", icon: LayoutDashboard, approvalsBadge: true },
+        {
+          href: "/",
+          label: "Dashboard",
+          icon: LayoutDashboard,
+          approvalsBadge: true,
+        },
         { href: "/agent", label: "Requests", icon: Ticket },
         { href: "/work", label: "Work", icon: CheckSquare },
-        ...(showCases
-          ? [{ href: "/admin/workforce/cases", label: "Cases", icon: ClipboardList }]
-          : []),
       ],
     },
   ];
@@ -96,7 +110,13 @@ function sectionsForRole(
     sections.push({
       id: "admin",
       label: "Admin",
-      items: [{ href: "/admin/superadmin-settings", label: "SuperAdmin Settings", icon: Shield }],
+      items: [
+        {
+          href: "/admin/superadmin-settings",
+          label: "SuperAdmin Settings",
+          icon: Shield,
+        },
+      ],
     });
   }
   return sections;
@@ -108,7 +128,9 @@ function filterSectionsByModules(
   modules: SystemModuleVisibility,
 ): NavSection[] {
   return sections.flatMap((section) => {
-    const items = section.items.filter((item) => isHrefVisibleForModules(item.href, modules));
+    const items = section.items.filter((item) =>
+      isHrefVisibleForModules(item.href, modules),
+    );
     return items.length > 0 ? [{ ...section, items }] : [];
   });
 }
@@ -132,7 +154,8 @@ function BadgeCount({ value, dot }: { value: number; dot?: boolean }) {
     <span
       className={cn(
         "inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-[18px] text-white tabular-nums",
-        dot && "absolute -right-1 -top-1 ring-2 ring-zinc-50 dark:ring-zinc-950",
+        dot &&
+          "absolute -right-1 -top-1 ring-2 ring-zinc-50 dark:ring-zinc-950",
       )}
     >
       {value > 99 ? "99+" : value}
@@ -154,12 +177,18 @@ function SidebarNav({
   onNavigate?: () => void;
 }) {
   return (
-    <nav aria-label="Primary" className={cn("py-3", collapsed ? "px-2" : "px-2.5")}>
+    <nav
+      aria-label="Primary"
+      className={cn("py-3", collapsed ? "px-2" : "px-2.5")}
+    >
       {sections.map((section, index) => (
         <div key={section.id} className={cn(index > 0 && "mt-3")}>
           {collapsed ? (
             index > 0 ? (
-              <div className="mx-2 mb-3 border-t border-zinc-200 dark:border-zinc-800" aria-hidden />
+              <div
+                className="mx-2 mb-3 border-t border-zinc-200 dark:border-zinc-800"
+                aria-hidden
+              />
             ) : null
           ) : (
             <p className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400 dark:text-zinc-500">
@@ -172,7 +201,9 @@ function SidebarNav({
               const Icon = item.icon;
               const badge = item.approvalsBadge ? pendingApprovals : 0;
               const title =
-                badge > 0 ? `${item.label} · ${badge} waiting on your approval` : item.label;
+                badge > 0
+                  ? `${item.label} · ${badge} waiting on your approval`
+                  : item.label;
               return (
                 <li key={item.href}>
                   <Link
@@ -183,7 +214,9 @@ function SidebarNav({
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "group flex items-center rounded-xl text-sm font-semibold transition",
-                      collapsed ? "justify-center p-1.5" : "gap-3 px-2.5 py-1.5",
+                      collapsed
+                        ? "justify-center p-1.5"
+                        : "gap-3 px-2.5 py-1.5",
                       active
                         ? "bg-orange-500/15 text-orange-800 ring-1 ring-inset ring-orange-500/25 dark:text-orange-200 dark:ring-orange-400/20"
                         : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100",
@@ -202,7 +235,9 @@ function SidebarNav({
                     </span>
                     {collapsed ? null : (
                       <>
-                        <span className="min-w-0 flex-1 truncate whitespace-nowrap">{item.label}</span>
+                        <span className="min-w-0 flex-1 truncate whitespace-nowrap">
+                          {item.label}
+                        </span>
                         <BadgeCount value={badge} />
                       </>
                     )}
@@ -278,7 +313,9 @@ function AccountFooter({
     <div
       className={cn(
         "flex shrink-0 border-t border-zinc-200/80 py-2.5 dark:border-zinc-800",
-        collapsed ? "flex-col items-center gap-2 px-2" : "items-center gap-2 px-3",
+        collapsed
+          ? "flex-col items-center gap-2 px-2"
+          : "items-center gap-2 px-3",
       )}
     >
       <Link
@@ -324,7 +361,8 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
   const { data } = useSession();
   const role = data?.user?.role ?? initialRole;
   const modules = useSystemModules(Boolean(role) && role !== "Customer");
-  const isStaff = isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
+  const isStaff =
+    isElevatedPlatformRole(role) || role === "Admin" || role === "Personnel";
   const { data: summary } = useSidebarSummary(isStaff);
   const permissionState = usePermissions();
   const roleLabel = portalRoleDisplayLabel(role) || "Staff";
@@ -351,7 +389,8 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
 
   useEffect(() => {
     return () => {
-      if (mobileCloseTimer.current != null) window.clearTimeout(mobileCloseTimer.current);
+      if (mobileCloseTimer.current != null)
+        window.clearTimeout(mobileCloseTimer.current);
     };
   }, []);
 
@@ -368,7 +407,8 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
 
   function closeMobile() {
     setMobileEntered(false);
-    if (mobileCloseTimer.current != null) window.clearTimeout(mobileCloseTimer.current);
+    if (mobileCloseTimer.current != null)
+      window.clearTimeout(mobileCloseTimer.current);
     mobileCloseTimer.current = window.setTimeout(() => {
       setMobilePresent(false);
       mobileCloseTimer.current = null;
@@ -415,7 +455,9 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
   }
 
   const showDashboard =
-    !isStaff || !permissionState.loaded || hasAnyDashboardPermission(permissionState.permissions);
+    !isStaff ||
+    !permissionState.loaded ||
+    hasAnyDashboardPermission(permissionState.permissions);
   // Workforce is Admin / Super Admin by default (hierarchy.read|manage). Employees lack both.
   const showWorkforce =
     isElevatedPlatformRole(role) ||
@@ -423,27 +465,13 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
     (permissionState.loaded &&
       (permissionState.permissions.has("hierarchy.read") ||
         permissionState.permissions.has("hierarchy.manage")));
-  const casesAccessKeys = [
-    "cases.create",
-    "cases.read",
-    "cases.update",
-    "cases.delete",
-    "cases.respond",
-    "cases.submit",
-    "cases.review",
-    "cases.approve",
-    "cases.close",
-    "cases.manage",
-    "cases.assign",
-  ];
-  const showCases =
-    permissionState.loaded &&
-    casesAccessKeys.some((key) => permissionState.permissions.has(key));
   const sections = filterSectionsByModules(
-    sectionsForRole(role, showWorkforce, showCases),
+    sectionsForRole(role, showWorkforce),
     modules,
   ).flatMap((section) => {
-    const items = section.items.filter((item) => showDashboard || !item.approvalsBadge);
+    const items = section.items.filter(
+      (item) => showDashboard || !item.approvalsBadge,
+    );
     return items.length > 0 ? [{ ...section, items }] : [];
   });
   const pendingApprovals = summary?.pendingApprovals ?? 0;
@@ -565,7 +593,12 @@ function GlobalSidebarInner({ initialRole }: { initialRole?: string }) {
             pendingApprovals={pendingApprovals}
           />
           {isStaff ? (
-            <div className={cn("pb-3", collapsed ? "flex justify-center px-2" : "px-2.5")}>
+            <div
+              className={cn(
+                "pb-3",
+                collapsed ? "flex justify-center px-2" : "px-2.5",
+              )}
+            >
               <SidebarCreate collapsed={collapsed} />
             </div>
           ) : null}

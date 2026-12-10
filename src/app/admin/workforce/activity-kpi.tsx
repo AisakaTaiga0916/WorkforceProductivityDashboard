@@ -38,6 +38,10 @@ import {
   type PersonnelKpiTaskStatus,
 } from "@/modules/workforce/personnel-kpi";
 import { PersonnelCasesPanel } from "@/app/admin/workforce/personnel-cases-panel";
+import {
+  permissionAllows,
+  usePermissions,
+} from "@/modules/platform/rbac/permissions-client";
 
 type RangeQuery = {
   range?: string | null;
@@ -71,7 +75,7 @@ export function findActivityKpi(
   const byId = lookup.byAgentId.get(agent.id);
   if (byId) return byId;
   const email = agent.email?.trim().toLowerCase();
-  return email ? lookup.byEmail.get(email) ?? null : null;
+  return email ? (lookup.byEmail.get(email) ?? null) : null;
 }
 
 const TONE_TEXT = {
@@ -90,8 +94,10 @@ const TONE_BAR = {
 
 const STATUS_BADGE: Record<PersonnelKpiTaskStatus, string> = {
   DONE: "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900",
-  DELAYED: "bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900",
-  CURRENT: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900",
+  DELAYED:
+    "bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900",
+  CURRENT:
+    "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900",
   PENDING_VERIFICATION:
     "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900",
 };
@@ -144,7 +150,9 @@ export function useActivityKpi(args: {
   initialError?: string | null;
   initialRange: PersonnelKpiRange;
 }) {
-  const [overview, setOverview] = useState<PersonnelKpiOverview | null>(args.initialOverview);
+  const [overview, setOverview] = useState<PersonnelKpiOverview | null>(
+    args.initialOverview,
+  );
   const [range, setRange] = useState<PersonnelKpiRange>(
     args.initialOverview?.range ?? args.initialRange,
   );
@@ -165,9 +173,12 @@ export function useActivityKpi(args: {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/admin/workforce-kpi?${rangeParams(query).toString()}`, {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        `/api/admin/workforce-kpi?${rangeParams(query).toString()}`,
+        {
+          cache: "no-store",
+        },
+      );
       if (!res.ok) throw new Error(`KPI summary failed (${res.status})`);
       const data = (await res.json()) as PersonnelKpiOverview;
       if (summaryRequestRef.current !== requestId) return;
@@ -185,7 +196,10 @@ export function useActivityKpi(args: {
 
   useEffect(() => {
     function onPopState() {
-      if (new URLSearchParams(window.location.search).get("view") === "sections") return;
+      if (
+        new URLSearchParams(window.location.search).get("view") === "sections"
+      )
+        return;
       void fetchSummary(rangeQueryFromUrl());
     }
     window.addEventListener("popstate", onPopState);
@@ -211,16 +225,24 @@ export function useActivityKpi(args: {
     void fetchSummary(query);
   }
 
-  function openPerson(person: PersonnelKpiSummary) {
+  function openPerson(
+    person: PersonnelKpiSummary,
+    options: { loadDetail?: boolean } = {},
+  ) {
     setSelected(person);
     setDetail(null);
     setDetailError(null);
-    setDetailLoading(true);
+    const shouldLoadDetail =
+      options.loadDetail !== false && Boolean(person.sourceUserId);
+    setDetailLoading(shouldLoadDetail);
+    if (!shouldLoadDetail) return;
     const requestId = ++detailRequestRef.current;
     const params = rangeParams(rangeQueryFromRange(range));
     params.set("mode", "detail");
     params.set("user", person.sourceUserId);
-    void fetch(`/api/admin/workforce-kpi?${params.toString()}`, { cache: "no-store" })
+    void fetch(`/api/admin/workforce-kpi?${params.toString()}`, {
+      cache: "no-store",
+    })
       .then(async (res) => {
         if (!res.ok) throw new Error(`KPI detail failed (${res.status})`);
         return (await res.json()) as PersonnelKpiDetail;
@@ -230,7 +252,11 @@ export function useActivityKpi(args: {
       })
       .catch((e: unknown) => {
         if (detailRequestRef.current === requestId) {
-          setDetailError(e instanceof Error ? e.message : "Could not load this person's KPI detail");
+          setDetailError(
+            e instanceof Error
+              ? e.message
+              : "Could not load this person's KPI detail",
+          );
         }
       })
       .finally(() => {
@@ -340,7 +366,9 @@ export function ActivityKpiControls({ state }: { state: ActivityKpiState }) {
         <span className="ml-auto flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
           <ShieldCheck className="size-3.5" aria-hidden />
           {state.range.label} · {state.range.fromYmd} → {state.range.toYmd}
-          {state.loading ? <Loader2 className="size-3 animate-spin" aria-label="Loading KPI" /> : null}
+          {state.loading ? (
+            <Loader2 className="size-3 animate-spin" aria-label="Loading KPI" />
+          ) : null}
         </span>
       </div>
 
@@ -398,11 +426,29 @@ function KpiAvatar({
 
 export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
   const selected = state.selected;
-  const [panelTab, setPanelTab] = useState<"kpis" | "cases">("kpis");
-
-  useEffect(() => {
-    setPanelTab("kpis");
-  }, [selected?.sourceUserId]);
+  const permissions = usePermissions();
+  const canOpenCases = [
+    "cases.create",
+    "cases.read",
+    "cases.update",
+    "cases.delete",
+    "cases.respond",
+    "cases.submit",
+    "cases.review",
+    "cases.approve",
+    "cases.close",
+    "cases.manage",
+    "cases.assign",
+  ].some((key) => permissionAllows(permissions, key));
+  const [panelTabState, setPanelTabState] = useState<{
+    personId: string;
+    tab: "kpis" | "cases";
+  } | null>(null);
+  const panelTab = canOpenCases
+    ? panelTabState?.personId === selected?.sourceUserId
+      ? (panelTabState?.tab ?? "cases")
+      : "cases"
+    : "kpis";
 
   return (
     <Dialog
@@ -440,13 +486,19 @@ export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
                   {(
                     [
                       ["kpis", "KPIs"],
-                      ["cases", "Cases"],
+                      ...(canOpenCases ? [["cases", "Cases"] as const] : []),
                     ] as const
                   ).map(([id, label]) => (
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setPanelTab(id)}
+                      onClick={() => {
+                        if (selected)
+                          setPanelTabState({
+                            personId: selected.sourceUserId,
+                            tab: id,
+                          });
+                      }}
                       className={cn(
                         "rounded-md px-3 py-1 text-xs font-semibold transition",
                         panelTab === id
@@ -466,6 +518,7 @@ export function ActivityKpiModal({ state }: { state: ActivityKpiState }) {
                 <PersonnelCasesPanel
                   recipientAgentId={selected.agentId}
                   recipientName={selected.name}
+                  workforceTeamId={selected.workforceTeamId}
                 />
               ) : state.detailLoading ? (
                 <div className="flex items-center justify-center gap-2 py-16 text-sm text-zinc-500 dark:text-zinc-400">
@@ -524,26 +577,35 @@ function DetailBody({ detail }: { detail: PersonnelKpiDetail }) {
       </div>
 
       <p className="rounded-lg bg-zinc-50 p-3 text-[11px] text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-        Read-only — Work and the Request Board own these records; Workforce only summarizes them.
-        Overall KPI is the equal-weight average of the task KPI and the request resolution rate
-        (a part with no data is left out). It differs from Work → Reports &ldquo;Avg
-        efficiency&rdquo;, which applies delay penalties and a 50% floor.
+        Read-only — Work and the Request Board own these records; Workforce only
+        summarizes them. Overall KPI is the equal-weight average of the task KPI
+        and the request resolution rate (a part with no data is left out). It
+        differs from Work → Reports &ldquo;Avg efficiency&rdquo;, which applies
+        delay penalties and a 50% floor.
       </p>
     </div>
   );
 }
 
 function OverallBlend({ person }: { person: PersonnelKpiSummary }) {
-  const blend = blendPersonnelKpi(person.kpiPercent, person.requests.resolutionPercent);
+  const blend = blendPersonnelKpi(
+    person.kpiPercent,
+    person.requests.resolutionPercent,
+  );
   if (blend.parts.length === 0) {
     return (
       <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-        No task checklist items or assigned requests in this period, so there is no overall KPI.
+        No task checklist items or assigned requests in this period, so there is
+        no overall KPI.
       </p>
     );
   }
   const missing =
-    person.kpiPercent == null ? "tasks" : person.requests.resolutionPercent == null ? "requests" : null;
+    person.kpiPercent == null
+      ? "tasks"
+      : person.requests.resolutionPercent == null
+        ? "requests"
+        : null;
   return (
     <section aria-label="Overall KPI breakdown" className="space-y-2">
       <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -555,9 +617,16 @@ function OverallBlend({ person }: { person: PersonnelKpiSummary }) {
             key={part.key}
             className="flex items-center justify-between gap-3 border-b border-zinc-100 px-3 py-2 text-xs last:border-b-0 dark:border-zinc-800"
           >
-            <span className="font-medium text-zinc-800 dark:text-zinc-200">{part.label}</span>
+            <span className="font-medium text-zinc-800 dark:text-zinc-200">
+              {part.label}
+            </span>
             <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
-              <span className={cn("font-semibold", TONE_TEXT[kpiTone(part.percent)])}>
+              <span
+                className={cn(
+                  "font-semibold",
+                  TONE_TEXT[kpiTone(part.percent)],
+                )}
+              >
                 {part.percent}%
               </span>{" "}
               × {points(part.weightPercent)}% weight ={" "}
@@ -568,7 +637,9 @@ function OverallBlend({ person }: { person: PersonnelKpiSummary }) {
           </div>
         ))}
         <div className="flex items-center justify-between gap-3 bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-900">
-          <span className="font-semibold text-zinc-900 dark:text-zinc-100">Overall KPI</span>
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Overall KPI
+          </span>
           <span
             className={cn(
               "text-sm font-bold tabular-nums",
@@ -581,8 +652,10 @@ function OverallBlend({ person }: { person: PersonnelKpiSummary }) {
       </div>
       {missing ? (
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-          No {missing === "tasks" ? "task checklist items" : "requests assigned"} in this period,
-          so the overall KPI uses {missing === "tasks" ? "requests" : "tasks"} only.
+          No{" "}
+          {missing === "tasks" ? "task checklist items" : "requests assigned"}{" "}
+          in this period, so the overall KPI uses{" "}
+          {missing === "tasks" ? "requests" : "tasks"} only.
         </p>
       ) : null}
     </section>
@@ -606,7 +679,12 @@ function RequestBreakdown({ person }: { person: PersonnelKpiSummary }) {
                 {r.resolved} of {r.assigned}
               </span>{" "}
               requests assigned in this period are resolved ={" "}
-              <span className={cn("font-bold tabular-nums", TONE_TEXT[kpiTone(r.resolutionPercent)])}>
+              <span
+                className={cn(
+                  "font-bold tabular-nums",
+                  TONE_TEXT[kpiTone(r.resolutionPercent)],
+                )}
+              >
                 {displayKpiPercent(r.resolutionPercent)}
               </span>
               . Resolved = For confirmation, Resolved, or Closed.
@@ -642,17 +720,24 @@ function RequestBreakdown({ person }: { person: PersonnelKpiSummary }) {
               value={String(r.resolved)}
               className="text-emerald-600 dark:text-emerald-400"
             />
-            <DetailStat label="Still open" value={String(r.open)} className="text-sky-600 dark:text-sky-400" />
+            <DetailStat
+              label="Still open"
+              value={String(r.open)}
+              className="text-sky-600 dark:text-sky-400"
+            />
             <DetailStat
               label="Overdue"
               value={String(r.overdue)}
-              className={r.overdue > 0 ? "text-rose-600 dark:text-rose-400" : undefined}
+              className={
+                r.overdue > 0 ? "text-rose-600 dark:text-rose-400" : undefined
+              }
             />
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            Counts requests created in the period and currently assigned to this person, within
-            this company. Overdue = still open and past the Request Board&apos;s 24-hour lane limit
-            right now (same rule as Requests → Reports). Payment, requisition, and fund-transfer
+            Counts requests created in the period and currently assigned to this
+            person, within this company. Overdue = still open and past the
+            Request Board&apos;s 24-hour lane limit right now (same rule as
+            Requests → Reports). Payment, requisition, and fund-transfer
             requests are excluded.
           </p>
         </>
@@ -742,7 +827,8 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
   const contributions = useMemo(
     () =>
       buildPersonnelKpiContributions(detail.tasks).sort(
-        (a, b) => b.weightPercent - a.weightPercent || a.title.localeCompare(b.title),
+        (a, b) =>
+          b.weightPercent - a.weightPercent || a.title.localeCompare(b.title),
       ),
     [detail.tasks],
   );
@@ -754,12 +840,17 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
   const activeId = hoveredId ?? pinnedId;
 
   const frequencies = useMemo(
-    () => [...new Set(contributions.map((task) => frequencyKey(task.frequency)))],
+    () => [
+      ...new Set(contributions.map((task) => frequencyKey(task.frequency))),
+    ],
     [contributions],
   );
   const inFilter = (task: { frequency: string }) =>
     frequency === "ALL" || frequencyKey(task.frequency) === frequency;
-  const compareRows = (a: (typeof contributions)[number], b: (typeof contributions)[number]) => {
+  const compareRows = (
+    a: (typeof contributions)[number],
+    b: (typeof contributions)[number],
+  ) => {
     if (sort === "weight") return b.weightPercent - a.weightPercent;
     if (sort === "name") return a.title.localeCompare(b.title);
     return b.lostPoints - a.lostPoints || b.weightPercent - a.weightPercent;
@@ -767,7 +858,10 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
   const rows = contributions.filter(inFilter).sort(compareRows);
   const pageCount = Math.max(1, Math.ceil(rows.length / TASK_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
-  const pageRows = rows.slice(currentPage * TASK_PAGE_SIZE, (currentPage + 1) * TASK_PAGE_SIZE);
+  const pageRows = rows.slice(
+    currentPage * TASK_PAGE_SIZE,
+    (currentPage + 1) * TASK_PAGE_SIZE,
+  );
   const shown = rows.reduce(
     (sum, task) => ({
       weight: sum.weight + task.weightPercent,
@@ -780,8 +874,8 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
   if (contributions.length === 0) {
     return (
       <p className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-        No KPI checklist items are attributed to this person in the selected range, so there is no
-        task KPI.
+        No KPI checklist items are attributed to this person in the selected
+        range, so there is no task KPI.
       </p>
     );
   }
@@ -797,18 +891,27 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
             {person.doneItems} of {person.totalItems}
           </span>{" "}
           checklist items done ={" "}
-          <span className={cn("font-bold tabular-nums", TONE_TEXT[kpiTone(person.kpiPercent)])}>
+          <span
+            className={cn(
+              "font-bold tabular-nums",
+              TONE_TEXT[kpiTone(person.kpiPercent)],
+            )}
+          >
             {displayKpiPercent(person.kpiPercent)}
           </span>
-          . Each task weighs as much as its share of the items, so bigger tasks move the average
-          more. Click a bar segment or hover a row to match them up.
+          . Each task weighs as much as its share of the items, so bigger tasks
+          move the average more. Click a bar segment or hover a row to match
+          them up.
         </p>
       </div>
 
       <div>
         <div className="flex h-5 w-full overflow-hidden rounded-md bg-zinc-100 dark:bg-zinc-800">
           {contributions.map((task) => {
-            const donePart = task.weightPercent > 0 ? (task.earnedPoints / task.weightPercent) * 100 : 0;
+            const donePart =
+              task.weightPercent > 0
+                ? (task.earnedPoints / task.weightPercent) * 100
+                : 0;
             const dimmed =
               !inFilter(task) || (activeId != null && activeId !== task.kpiId);
             return (
@@ -820,9 +923,13 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
                   setPinnedId(pinning ? task.kpiId : null);
                   if (!pinning) return;
                   // Bring the pinned task into view: show all frequencies if it is filtered out.
-                  const list = inFilter(task) ? rows : [...contributions].sort(compareRows);
+                  const list = inFilter(task)
+                    ? rows
+                    : [...contributions].sort(compareRows);
                   if (!inFilter(task)) setFrequency("ALL");
-                  const index = list.findIndex((row) => row.kpiId === task.kpiId);
+                  const index = list.findIndex(
+                    (row) => row.kpiId === task.kpiId,
+                  );
                   if (index >= 0) setPage(Math.floor(index / TASK_PAGE_SIZE));
                 }}
                 onMouseEnter={() => setHoveredId(task.kpiId)}
@@ -834,10 +941,14 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
                 className={cn(
                   "relative h-full min-w-[3px] border-r border-white transition-opacity last:border-r-0 dark:border-zinc-950",
                   dimmed ? "opacity-30" : "opacity-100",
-                  activeId === task.kpiId && "ring-2 ring-inset ring-orange-500",
+                  activeId === task.kpiId &&
+                    "ring-2 ring-inset ring-orange-500",
                 )}
               >
-                <span className="absolute inset-0 bg-rose-300/70 dark:bg-rose-900/70" aria-hidden />
+                <span
+                  className="absolute inset-0 bg-rose-300/70 dark:bg-rose-900/70"
+                  aria-hidden
+                />
                 <span
                   className="absolute inset-y-0 left-0 bg-emerald-500"
                   style={{ width: `${donePart}%` }}
@@ -853,7 +964,10 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
             Earned points
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 rounded-sm bg-rose-300 dark:bg-rose-900" aria-hidden />
+            <span
+              className="size-2.5 rounded-sm bg-rose-300 dark:bg-rose-900"
+              aria-hidden
+            />
             Lost to incomplete items
           </span>
           <span>Segment width = task weight</span>
@@ -861,7 +975,11 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by frequency">
+        <div
+          className="flex flex-wrap gap-1"
+          role="group"
+          aria-label="Filter by frequency"
+        >
           {["ALL", ...frequencies].map((key) => (
             <button
               key={key}
@@ -923,7 +1041,9 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
                   {[task.pillar, personnelKpiFrequencyLabel(task.frequency)]
                     .filter(Boolean)
                     .join(" · ")}
-                  {task.lastPeriodKey ? ` · Latest: ${personnelKpiPeriodLabel(task.lastPeriodKey)}` : ""}
+                  {task.lastPeriodKey
+                    ? ` · Latest: ${personnelKpiPeriodLabel(task.lastPeriodKey)}`
+                    : ""}
                 </p>
               </div>
               <span
@@ -937,7 +1057,10 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
             </div>
             <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-5">
               <Metric label="Weight" value={`${points(task.weightPercent)}%`} />
-              <Metric label="Items" value={`${task.doneItems}/${task.totalItems}`} />
+              <Metric
+                label="Items"
+                value={`${task.doneItems}/${task.totalItems}`}
+              />
               <Metric
                 label="Task KPI"
                 value={displayKpiPercent(task.kpiPercent)}
@@ -950,8 +1073,16 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
               />
               <Metric
                 label="Lost"
-                value={task.lostPoints > 0 ? `−${points(task.lostPoints)} pts` : "0 pts"}
-                className={task.lostPoints > 0 ? "text-rose-600 dark:text-rose-400" : undefined}
+                value={
+                  task.lostPoints > 0
+                    ? `−${points(task.lostPoints)} pts`
+                    : "0 pts"
+                }
+                className={
+                  task.lostPoints > 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : undefined
+                }
               />
             </div>
             <div className="mt-1.5 flex justify-end">
@@ -976,8 +1107,12 @@ function WeightedAverageBreakdown({ detail }: { detail: PersonnelKpiDetail }) {
       />
 
       <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-        {frequency === "ALL" ? "All" : personnelKpiFrequencyLabel(frequency)} tasks: weight{" "}
-        <span className="font-semibold tabular-nums">{points(shown.weight)}%</span>, earned{" "}
+        {frequency === "ALL" ? "All" : personnelKpiFrequencyLabel(frequency)}{" "}
+        tasks: weight{" "}
+        <span className="font-semibold tabular-nums">
+          {points(shown.weight)}%
+        </span>
+        , earned{" "}
         <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
           {points(shown.earned)} pts
         </span>
@@ -1005,7 +1140,12 @@ function Metric({
       <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
         {label}
       </p>
-      <p className={cn("font-semibold tabular-nums text-zinc-800 dark:text-zinc-200", className)}>
+      <p
+        className={cn(
+          "font-semibold tabular-nums text-zinc-800 dark:text-zinc-200",
+          className,
+        )}
+      >
         {value}
       </p>
     </div>
@@ -1026,7 +1166,12 @@ function DetailStat({
       <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400">
         {label}
       </p>
-      <p className={cn("mt-1 text-lg font-bold tabular-nums", className ?? "text-zinc-900 dark:text-white")}>
+      <p
+        className={cn(
+          "mt-1 text-lg font-bold tabular-nums",
+          className ?? "text-zinc-900 dark:text-white",
+        )}
+      >
         {value}
       </p>
     </div>
@@ -1049,7 +1194,9 @@ function BreakdownTable({
   );
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+        {title}
+      </h3>
       {rows.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
           <table className="w-full text-left text-xs">
@@ -1063,7 +1210,9 @@ function BreakdownTable({
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {pageRows.map((row) => (
                 <tr key={row.key}>
-                  <td className="px-3 py-2 text-zinc-700 dark:text-zinc-300">{row.label}</td>
+                  <td className="px-3 py-2 text-zinc-700 dark:text-zinc-300">
+                    {row.label}
+                  </td>
                   <td
                     className={cn(
                       "px-3 py-2 text-right font-semibold tabular-nums",

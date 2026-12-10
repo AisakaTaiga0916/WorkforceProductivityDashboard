@@ -72,6 +72,10 @@ export type OnDutyAgentSnapshot = {
   companyName: string;
   /** Every company the person belongs to (company filters match any of these). */
   companyNames?: string[];
+  /** Active Org Chart team IDs this person belongs to. */
+  teamIds?: string[];
+  /** Names for the person's active Org Chart teams. */
+  teamNames?: string[];
   /** @deprecated Prefer `dutyStatus` / `isOnDuty` — kept for older clients. */
   isOnline: boolean;
   dutyStatus: DutyStatus;
@@ -100,6 +104,8 @@ type LoadOnDutyOptions = {
   page?: number;
   pageSize?: number;
   companyFilter?: string;
+  /** Exact active Org Chart team section ID. */
+  teamFilterId?: string;
   /** Case-insensitive name or email substring. */
   searchQuery?: string;
   /** Normalized portal role (e.g. "Admin", "Personnel") to restrict to. */
@@ -111,7 +117,10 @@ type LoadOnDutyOptions = {
   emails?: readonly string[];
 };
 
-function formatLastActivity(clockInAt: Date | null, dutyStatus: DutyStatus): string {
+function formatLastActivity(
+  clockInAt: Date | null,
+  dutyStatus: DutyStatus,
+): string {
   if (!clockInAt || dutyStatus === "OFFLINE") return "No clock-in today";
   // HRIS stores UTC; show Asia/Taipei (GMT+8) local time.
   return `Clocked in ${formatClockInLocalTime(clockInAt, DEFAULT_TIME_ZONE)}`;
@@ -146,14 +155,19 @@ type MergedRosterRow = {
  * Load the active merge-DB HRIS roster with today's clock-in status (PHT).
  * Primary portals/agents are used only to attach a stable agent id per person.
  */
-export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promise<OnDutySnapshot> {
+export async function loadOnDutySnapshot(
+  options: LoadOnDutyOptions = {},
+): Promise<OnDutySnapshot> {
   const pageSize = Math.min(48, Math.max(1, options.pageSize ?? 6));
   const pageRaw = Math.max(1, options.page ?? 1);
   const directory = await loadCompanyDirectory();
   const companyFilter = options.companyFilter?.trim()
-    ? (directory.resolveLabel(options.companyFilter)?.name ?? options.companyFilter.trim())
+    ? (directory.resolveLabel(options.companyFilter)?.name ??
+      options.companyFilter.trim())
     : "";
-  const companyLabel = (mergedCompanyName: string | null | undefined): string => {
+  const companyLabel = (
+    mergedCompanyName: string | null | undefined,
+  ): string => {
     const merged = mergedCompanyName?.trim();
     if (merged) return directory.resolveLabel(merged)?.name ?? merged;
     return "Unassigned";
@@ -198,11 +212,22 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
     (r) => sourceTags.has(r.source_database) && r.role !== "super_admin",
   );
   if (rosterRows.length === 0) {
-    return { agents: [], page: 1, totalPages: 1, total: 0, companies: [], onDutyCount: 0 };
+    return {
+      agents: [],
+      page: 1,
+      totalPages: 1,
+      total: 0,
+      companies: [],
+      onDutyCount: 0,
+    };
   }
 
   const canonicalMap = buildCanonicalMergedIdMap(
-    mergedRows.map((r) => ({ sourceUserId: r.source_user_id, name: r.name, email: r.email })),
+    mergedRows.map((r) => ({
+      sourceUserId: r.source_user_id,
+      name: r.name,
+      email: r.email,
+    })),
   );
   const portalsByCanonicalId = new Map<string, PortalProfileRow[]>();
   const profileByEmail = new Map<string, PortalProfileRow>();
@@ -229,12 +254,16 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
       const existing = profileByEmail.get(emailKey);
       if (
         !existing ||
-        (existing.accountStatus === "LEGACY_CONFLICT" && p.accountStatus !== "LEGACY_CONFLICT")
+        (existing.accountStatus === "LEGACY_CONFLICT" &&
+          p.accountStatus !== "LEGACY_CONFLICT")
       ) {
         profileByEmail.set(emailKey, profile);
       }
     }
-    const key = canonicalMergedId(p.mergedSourceUserId, canonicalMap).toString();
+    const key = canonicalMergedId(
+      p.mergedSourceUserId,
+      canonicalMap,
+    ).toString();
     const list = portalsByCanonicalId.get(key) ?? [];
     list.push(profile);
     portalsByCanonicalId.set(key, list);
@@ -264,7 +293,9 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
 
     /** Attach a primary agent id when one exists (by merged email, portal emails, or name). */
     const candidates = [
-      ...(row.email?.trim() ? [{ email: row.email.trim().toLowerCase(), name: row.name }] : []),
+      ...(row.email?.trim()
+        ? [{ email: row.email.trim().toLowerCase(), name: row.name }]
+        : []),
       ...(portalsByCanonicalId.get(sourceKey) ?? []),
     ];
     let canon: { id: string } | null = null;
@@ -273,7 +304,10 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
       if (canon) break;
     }
     if (!canon) {
-      canon = pickCanonicalAgentForPortal({ email: `${sourceKey}@hris.merged`, name: row.name }, agents);
+      canon = pickCanonicalAgentForPortal(
+        { email: `${sourceKey}@hris.merged`, name: row.name },
+        agents,
+      );
     }
 
     const id = canon?.id ?? `merged:${sourceKey}`;
@@ -287,7 +321,9 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
     /** Attach the avatar: prefer the primary agent's email → portal profile, then the HRIS-linked portal profile. */
     const agentRow = canon ? agents.find((a) => a.id === canon.id) : null;
     const portalProfile =
-      (agentRow?.email ? profileByEmail.get(agentRow.email.trim().toLowerCase()) : null) ??
+      (agentRow?.email
+        ? profileByEmail.get(agentRow.email.trim().toLowerCase())
+        : null) ??
       portalsByCanonicalId.get(sourceKey)?.[0] ??
       null;
 
@@ -308,7 +344,9 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
       "";
 
     const membershipCompanies =
-      portalsByCanonicalId.get(sourceKey)?.[0]?.companyNames ?? portalProfile?.companyNames ?? [];
+      portalsByCanonicalId.get(sourceKey)?.[0]?.companyNames ??
+      portalProfile?.companyNames ??
+      [];
 
     allAgents.push({
       id,
@@ -331,6 +369,61 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
     });
   }
 
+  const teamRows =
+    options.teamFilterId && options.teamFilterId !== "__none__"
+      ? await prisma.orgChartSection.findMany({
+          where: {
+            isActive: true,
+          },
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+          select: {
+            id: true,
+            name: true,
+            memberships: {
+              select: { node: { select: { mergedSourceUserId: true } } },
+            },
+            nodes: {
+              select: { mergedSourceUserId: true },
+            },
+            headNode: { select: { mergedSourceUserId: true } },
+          },
+        })
+      : [];
+  const teamIdsByMergedUser = new Map<string, Set<string>>();
+  const teamNamesById = new Map<string, string>();
+  for (const team of teamRows) {
+    const name = team.name.trim() || team.id;
+    teamNamesById.set(team.id, name);
+    const users = new Set<string>();
+    for (const membership of team.memberships) {
+      const id = membership.node.mergedSourceUserId;
+      if (id) users.add(canonicalMergedId(BigInt(id), canonicalMap).toString());
+    }
+    for (const node of team.nodes) {
+      const id = node.mergedSourceUserId;
+      if (id) users.add(canonicalMergedId(BigInt(id), canonicalMap).toString());
+    }
+    const headId = team.headNode?.mergedSourceUserId;
+    if (headId)
+      users.add(canonicalMergedId(BigInt(headId), canonicalMap).toString());
+    for (const id of users) {
+      const ids = teamIdsByMergedUser.get(id) ?? new Set<string>();
+      ids.add(team.id);
+      teamIdsByMergedUser.set(id, ids);
+    }
+  }
+  for (const agent of allAgents) {
+    const mergedId = agent.mergedSourceUserId;
+    const canonicalId = mergedId
+      ? canonicalMergedId(BigInt(mergedId), canonicalMap).toString()
+      : "";
+    const teams = teamIdsByMergedUser.get(canonicalId);
+    agent.teamIds = teams ? [...teams] : [];
+    agent.teamNames = (agent.teamIds ?? [])
+      .map((id) => teamNamesById.get(id))
+      .filter((name): name is string => Boolean(name));
+  }
+
   allAgents.sort((a, b) => {
     if (a.isOnDuty !== b.isOnDuty) return a.isOnDuty ? -1 : 1;
     return a.name.localeCompare(b.name);
@@ -339,27 +432,42 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
   let filtered = companyFilter
     ? allAgents.filter(
         (agent) =>
-          agent.companyName === companyFilter || (agent.companyNames ?? []).includes(companyFilter),
+          agent.companyName === companyFilter ||
+          (agent.companyNames ?? []).includes(companyFilter),
       )
     : allAgents;
 
+  if (options.teamFilterId) {
+    filtered =
+      options.teamFilterId === "__none__"
+        ? []
+        : filtered.filter((agent) =>
+            agent.teamIds?.includes(options.teamFilterId!),
+          );
+  }
+
   const scopeMergedIds = new Set(
-    (options.mergedSourceUserIds ?? []).map((id) => String(id ?? "").trim()).filter(Boolean),
+    (options.mergedSourceUserIds ?? [])
+      .map((id) => String(id ?? "").trim())
+      .filter(Boolean),
   );
   const scopeEmails = new Set(
-    (options.emails ?? []).map((email) => email.trim().toLowerCase()).filter(Boolean),
+    (options.emails ?? [])
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   );
   if (scopeMergedIds.size > 0 || scopeEmails.size > 0) {
     filtered = filtered.filter(
       (agent) =>
-        (agent.mergedSourceUserId != null && scopeMergedIds.has(agent.mergedSourceUserId)) ||
+        (agent.mergedSourceUserId != null &&
+          scopeMergedIds.has(agent.mergedSourceUserId)) ||
         (agent.email != null && scopeEmails.has(agent.email.toLowerCase())),
     );
   }
 
-  const companies = [...new Set(filtered.map((agent) => agent.companyName))].sort((a, b) =>
-    a.localeCompare(b),
-  );
+  const companies = [
+    ...new Set(filtered.map((agent) => agent.companyName)),
+  ].sort((a, b) => a.localeCompare(b));
 
   if (searchQuery) {
     filtered = filtered.filter(
@@ -371,7 +479,9 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
   }
 
   if (roleFilter) {
-    filtered = filtered.filter((agent) => normalizePortalRole(agent.role) === roleFilter);
+    filtered = filtered.filter(
+      (agent) => normalizePortalRole(agent.role) === roleFilter,
+    );
   }
 
   if (options.onDutyOnly) {
@@ -385,7 +495,14 @@ export async function loadOnDutySnapshot(options: LoadOnDutyOptions = {}): Promi
   const start = (page - 1) * pageSize;
   const pageAgents = filtered.slice(start, start + pageSize);
 
-  return { agents: pageAgents, page, totalPages, total, companies, onDutyCount };
+  return {
+    agents: pageAgents,
+    page,
+    totalPages,
+    total,
+    companies,
+    onDutyCount,
+  };
 }
 
 /**
@@ -411,7 +528,9 @@ export async function loadOnDutyAgentIdSet(
     },
   });
 
-  const staff = portals.filter((p) => isStaffPortalRole(p.role) && p.mergedSourceUserId != null);
+  const staff = portals.filter(
+    (p) => isStaffPortalRole(p.role) && p.mergedSourceUserId != null,
+  );
   if (staff.length === 0) return new Set();
 
   const [agents, canonicalMap] = await Promise.all([
@@ -421,7 +540,9 @@ export async function loadOnDutyAgentIdSet(
           ? { id: { in: [...agentIds] } }
           : {
               email: {
-                in: staff.map((p) => p.email.trim().toLowerCase()).filter(Boolean),
+                in: staff
+                  .map((p) => p.email.trim().toLowerCase())
+                  .filter(Boolean),
               },
             },
       select: { id: true, email: true, name: true, createdAt: true },
@@ -440,7 +561,10 @@ export async function loadOnDutyAgentIdSet(
   const onDuty = new Set<string>();
 
   for (const portal of staff) {
-    if (!hasClockInForSourceId(clockIns, portal.mergedSourceUserId!, canonicalMap)) continue;
+    if (
+      !hasClockInForSourceId(clockIns, portal.mergedSourceUserId!, canonicalMap)
+    )
+      continue;
     const canon = pickCanonicalAgentForPortal(portal, agents);
     if (canon) onDuty.add(canon.id);
   }
@@ -448,7 +572,9 @@ export async function loadOnDutyAgentIdSet(
 }
 
 /** True when the agent is linked to HRIS and has a clock-in today in the merged DB. */
-export async function isAgentOnDutyFromMergedDb(agentId: string): Promise<boolean> {
+export async function isAgentOnDutyFromMergedDb(
+  agentId: string,
+): Promise<boolean> {
   const agent = await prisma.agent.findUnique({
     where: { id: agentId },
     select: { email: true, name: true, createdAt: true, id: true },
@@ -465,7 +591,8 @@ export async function isAgentOnDutyFromMergedDb(agentId: string): Promise<boolea
   });
 
   const match = portals.find((p) => {
-    if (!isStaffPortalRole(p.role) || p.mergedSourceUserId == null) return false;
+    if (!isStaffPortalRole(p.role) || p.mergedSourceUserId == null)
+      return false;
     return pickCanonicalAgentForPortal(p, [agent])?.id === agent.id;
   });
   if (!match?.mergedSourceUserId) return false;

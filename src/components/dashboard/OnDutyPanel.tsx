@@ -29,6 +29,10 @@ type Props = {
    *  replaces the panel's own company dropdown (hidden) and drives the API
    *  `company` param instead. */
   externalCompanyFilter?: string;
+  /** Org-chart team id for a Workforce folder; the API validates this scope. */
+  externalTeamIdFilter?: string;
+  /** Workforce folder scope; multi-team requests require their RBAC permission. */
+  workforceScope?: "own" | "multi";
   /** Role filter chip from the parent Workforce search bar (normalized role,
    *  e.g. "Admin"). Drives the API `role` param. */
   externalRoleFilter?: string;
@@ -36,6 +40,7 @@ type Props = {
   kpiByEmail?: ReadonlyMap<string, PersonnelKpiSummary>;
   kpiPeriodLabel?: string;
   onOpenKpi?: (person: PersonnelKpiSummary) => void;
+  onOpenPerson?: (agent: OnDutyAgentSnapshot) => void;
   kpiControls?: ReactNode;
 };
 
@@ -126,17 +131,13 @@ function AgentKpiBlock({
   kpi: PersonnelKpiSummary | null;
   periodLabel?: string;
 }) {
-  if (!kpi) {
-    return (
-      <div className="mt-3 border-t border-zinc-200 pt-2.5 text-[11px] text-zinc-400 dark:border-zinc-700 dark:text-zinc-500">
-        No KPI data{periodLabel ? ` · ${periodLabel}` : ""}
-      </div>
-    );
-  }
+  const overallPercent = kpi?.overallPercent ?? null;
+  const taskPercent = kpi?.kpiPercent ?? null;
+  const requestPercent = kpi?.requests.resolutionPercent ?? null;
   return (
     <div
       className="mt-3 w-full border-t border-zinc-200 pt-2.5 text-left dark:border-zinc-700"
-      title={`${OVERALL_KPI_HINT} Click the card for the breakdown.`}
+      title={`${OVERALL_KPI_HINT}${kpi ? " Click the card for the breakdown." : " No KPI data is available for this period."}`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
@@ -147,35 +148,51 @@ function AgentKpiBlock({
             </span>
           ) : null}
         </span>
-        <span className={cn("text-sm font-bold tabular-nums", kpiTextClass(kpi.overallPercent))}>
-          {kpiPercentText(kpi.overallPercent)}
+        <span
+          className={cn(
+            "text-sm font-bold tabular-nums",
+            kpiTextClass(overallPercent),
+          )}
+        >
+          {kpiPercentText(overallPercent)}
         </span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
         <div
-          className={cn("h-full rounded-full", kpiBarClass(kpi.overallPercent))}
-          style={{ width: `${kpi.overallPercent ?? 0}%` }}
+          className={cn("h-full rounded-full", kpiBarClass(overallPercent))}
+          style={{ width: `${overallPercent ?? 0}%` }}
         />
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
-        <span title={`${kpi.doneItems}/${kpi.totalItems} checklist items`}>
+        <span
+          title={`${kpi?.doneItems ?? 0}/${kpi?.totalItems ?? 0} checklist items`}
+        >
           Tasks{" "}
-          <span className={cn("font-semibold tabular-nums", kpiTextClass(kpi.kpiPercent))}>
-            {kpiPercentText(kpi.kpiPercent)}
+          <span
+            className={cn(
+              "font-semibold tabular-nums",
+              kpiTextClass(taskPercent),
+            )}
+          >
+            {kpiPercentText(taskPercent)}
           </span>
         </span>
-        <span title={`${kpi.requests.resolved}/${kpi.requests.assigned} requests resolved`}>
+        <span
+          title={`${kpi?.requests.resolved ?? 0}/${kpi?.requests.assigned ?? 0} requests resolved`}
+        >
           Requests{" "}
           <span
             className={cn(
               "font-semibold tabular-nums",
-              kpiTextClass(kpi.requests.resolutionPercent),
+              kpiTextClass(requestPercent),
             )}
           >
-            {kpiPercentText(kpi.requests.resolutionPercent)}
+            {kpiPercentText(requestPercent)}
           </span>
-          {kpi.requests.overdue > 0 ? (
-            <span className="ml-1 font-semibold text-rose-500">· {kpi.requests.overdue} overdue</span>
+          {(kpi?.requests.overdue ?? 0) > 0 ? (
+            <span className="ml-1 font-semibold text-rose-500">
+              · {kpi?.requests.overdue} overdue
+            </span>
           ) : null}
         </span>
       </div>
@@ -200,11 +217,14 @@ export function OnDutyPanel({
   className,
   externalSearchQuery,
   externalCompanyFilter,
+  externalTeamIdFilter,
+  workforceScope,
   externalRoleFilter,
   kpiByAgentId,
   kpiByEmail,
   kpiPeriodLabel,
   onOpenKpi,
+  onOpenPerson,
   kpiControls,
 }: Props) {
   const lockedCompany = lockedCompanyFilter?.trim() || "";
@@ -224,8 +244,12 @@ export function OnDutyPanel({
   // Parent-level company chip wins; the panel's own dropdown (hidden) and the
   // admin lock are only used when no external filter drives this view.
   const effectiveCompanyFilter =
-    externalCompanyFilter !== undefined ? externalCompanyFilter : lockedCompany || companyFilter;
-  const showFilters = (showCompanyFilter || Boolean(lockedCompany)) && externalCompanyFilter === undefined;
+    externalCompanyFilter !== undefined
+      ? externalCompanyFilter
+      : lockedCompany || companyFilter;
+  const showFilters =
+    (showCompanyFilter || Boolean(lockedCompany)) &&
+    externalCompanyFilter === undefined;
 
   useEffect(() => {
     const next = searchInput.trim();
@@ -263,10 +287,20 @@ export function OnDutyPanel({
       pageSize: String(pageSize),
     });
     if (effectiveCompanyFilter) params.set("company", effectiveCompanyFilter);
+    if (externalTeamIdFilter) params.set("teamId", externalTeamIdFilter);
+    if (workforceScope) params.set("scope", workforceScope);
     if (searchQuery) params.set("q", searchQuery);
     if (externalRoleFilter) params.set("role", externalRoleFilter);
     return `/api/dashboard/on-duty?${params.toString()}`;
-  }, [page, pageSize, effectiveCompanyFilter, searchQuery, externalRoleFilter]);
+  }, [
+    page,
+    pageSize,
+    effectiveCompanyFilter,
+    externalTeamIdFilter,
+    workforceScope,
+    searchQuery,
+    externalRoleFilter,
+  ]);
 
   useEffect(() => {
     let stopped = false;
@@ -316,14 +350,18 @@ export function OnDutyPanel({
   }
 
   const showKpi = Boolean(kpiByAgentId || kpiByEmail);
-  const resolveKpi = (agent: OnDutyAgentSnapshot): PersonnelKpiSummary | null => {
+  const resolveKpi = (
+    agent: OnDutyAgentSnapshot,
+  ): PersonnelKpiSummary | null => {
     const byId = kpiByAgentId?.get(agent.id);
     if (byId) return byId;
     const email = agent.email?.trim().toLowerCase();
-    return email ? kpiByEmail?.get(email) ?? null : null;
+    return email ? (kpiByEmail?.get(email) ?? null) : null;
   };
 
-  const filtersActive = Boolean(effectiveCompanyFilter || searchQuery || externalRoleFilter);
+  const filtersActive = Boolean(
+    effectiveCompanyFilter || searchQuery || externalRoleFilter,
+  );
   const emptyMessage = filtersActive
     ? "No personnel match the current filters."
     : "No personnel linked from the merge database.";
@@ -352,7 +390,9 @@ export function OnDutyPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-500">
-          <span className="text-emerald-700 dark:text-emerald-400">{onDutyCount} on duty</span>
+          <span className="text-emerald-700 dark:text-emerald-400">
+            {onDutyCount} on duty
+          </span>
           <span>{total} staff</span>
           <span>
             {page}/{pages}
@@ -399,7 +439,8 @@ export function OnDutyPanel({
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
             {filtersActive
               ? `Showing ${agents.length} of ${total}${
-                  effectiveCompanyFilter && effectiveCompanyFilter !== "__none__"
+                  effectiveCompanyFilter &&
+                  effectiveCompanyFilter !== "__none__"
                     ? ` in ${effectiveCompanyFilter}`
                     : ""
                 }`
@@ -411,33 +452,42 @@ export function OnDutyPanel({
       {variant === "cards" ? (
         <div className={cardGridClass}>
           {agents.length === 0 ? (
-            <p className="col-span-full text-sm text-zinc-600 dark:text-zinc-500">{emptyMessage}</p>
+            <p className="col-span-full text-sm text-zinc-600 dark:text-zinc-500">
+              {emptyMessage}
+            </p>
           ) : (
             agents.map((agent) => {
               const onDuty = isAgentOnDuty(agent);
               const label = dutyLabel(agent);
               const cardKpi = showKpi ? resolveKpi(agent) : null;
-              const openCardKpi = cardKpi && onOpenKpi ? () => onOpenKpi(cardKpi) : null;
+              const openCard = onOpenPerson
+                ? () => onOpenPerson(agent)
+                : cardKpi && onOpenKpi
+                  ? () => onOpenKpi(cardKpi)
+                  : null;
               return (
                 <div
                   key={agent.id}
-                  {...(openCardKpi
+                  {...(openCard
                     ? {
                         role: "button",
                         tabIndex: 0,
-                        "aria-label": `Open KPI breakdown for ${agent.name}`,
-                        onClick: openCardKpi,
-                        onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+                        "aria-label": `Open employee card for ${agent.name}`,
+                        onClick: openCard,
+                        onKeyDown: (e: {
+                          key: string;
+                          preventDefault: () => void;
+                        }) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            openCardKpi();
+                            openCard();
                           }
                         },
                       }
                     : {})}
                   className={cn(
                     "group flex flex-col rounded-xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-700 dark:bg-zinc-900",
-                    openCardKpi &&
+                    openCard &&
                       "cursor-pointer transition hover:border-orange-400/70 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 dark:hover:border-orange-500/60",
                   )}
                 >
@@ -449,7 +499,9 @@ export function OnDutyPanel({
                         <span
                           className={cn(
                             "inline-block size-2 shrink-0 rounded-full",
-                            onDuty ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600",
+                            onDuty
+                              ? "bg-emerald-500"
+                              : "bg-zinc-400 dark:bg-zinc-600",
                           )}
                           title={label}
                         />
@@ -458,7 +510,9 @@ export function OnDutyPanel({
                         {agent.companyName || "General Queue"}
                       </p>
                       {agent.email ? (
-                        <p className="mt-0.5 truncate text-[11px] text-zinc-500 dark:text-zinc-500">{agent.email}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-500 dark:text-zinc-500">
+                          {agent.email}
+                        </p>
                       ) : null}
                     </div>
                   </div>
@@ -486,9 +540,12 @@ export function OnDutyPanel({
                     </span>
                   </div>
                   <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {agent.lastActivity ?? (onDuty ? "Clocked in today" : "No clock-in today")}
+                    {agent.lastActivity ??
+                      (onDuty ? "Clocked in today" : "No clock-in today")}
                   </p>
-                  {showKpi ? <AgentKpiBlock kpi={cardKpi} periodLabel={kpiPeriodLabel} /> : null}
+                  {showKpi ? (
+                    <AgentKpiBlock kpi={cardKpi} periodLabel={kpiPeriodLabel} />
+                  ) : null}
                 </div>
               );
             })
@@ -497,7 +554,9 @@ export function OnDutyPanel({
       ) : (
         <div className={cardGridClass}>
           {agents.length === 0 ? (
-            <p className="text-sm text-zinc-600 dark:text-zinc-500">{emptyMessage}</p>
+            <p className="text-sm text-zinc-600 dark:text-zinc-500">
+              {emptyMessage}
+            </p>
           ) : (
             agents.map((agent) => {
               const onDuty = isAgentOnDuty(agent);
@@ -509,12 +568,15 @@ export function OnDutyPanel({
                   className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-900"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{agent.name}</p>
+                    <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      {agent.name}
+                    </p>
                     <p className="truncate text-xs text-zinc-600 dark:text-zinc-500">
                       {agent.companyName || "General Queue"}
                       {agent.role ? ` · ${roleLabel}` : ""}
                       {" · "}
-                      {agent.lastActivity ?? (onDuty ? "Clocked in today" : "No clock-in today")}
+                      {agent.lastActivity ??
+                        (onDuty ? "Clocked in today" : "No clock-in today")}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">

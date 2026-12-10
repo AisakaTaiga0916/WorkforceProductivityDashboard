@@ -12,7 +12,10 @@ import { NextResponse } from "next/server";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
 import { PERMISSION_CATALOG } from "@/modules/platform/rbac/permission-catalog";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
-import { ADMIN_ROLE_KEY, EMPLOYEE_ROLE_KEY } from "@/modules/platform/rbac/rbac-seed";
+import {
+  ADMIN_ROLE_KEY,
+  EMPLOYEE_ROLE_KEY,
+} from "@/modules/platform/rbac/rbac-seed";
 import { getCompanyAccess } from "@/modules/platform/scope/company-access";
 import {
   chartOnlyOrgMutationAllowed,
@@ -53,6 +56,45 @@ export function ensureHierarchyManageSeeded(): Promise<void> {
       permissionIds.push(permission.id);
     }
     if (permissionIds.length === 0) return;
+
+    // Create the multi-team permission once and grant it to the default Admin
+    // role only on first creation, so later role-matrix changes persist.
+    const scopeKey = "workforce.multi_team_scope";
+    const existingScopePermission = await prismaPrimary.permission.findUnique({
+      where: { key: scopeKey },
+      select: { id: true },
+    });
+    if (!existingScopePermission) {
+      const def = PERMISSION_CATALOG.find(
+        (permission) => permission.key === scopeKey,
+      );
+      if (def) {
+        const scopePermission = await prismaPrimary.permission.create({
+          data: {
+            key: def.key,
+            resource: def.resource,
+            action: def.action,
+            description: def.description,
+          },
+        });
+        const admin = await prismaPrimary.role.findUnique({
+          where: { key: ADMIN_ROLE_KEY },
+          select: { id: true },
+        });
+        if (admin) {
+          await prismaPrimary.rolePermission.upsert({
+            where: {
+              roleId_permissionId: {
+                roleId: admin.id,
+                permissionId: scopePermission.id,
+              },
+            },
+            create: { roleId: admin.id, permissionId: scopePermission.id },
+            update: {},
+          });
+        }
+      }
+    }
 
     const [admin, employee] = await Promise.all([
       prismaPrimary.role.findUnique({
@@ -114,7 +156,9 @@ export async function hierarchyChartReadDenied(
   return readDenied;
 }
 
-export async function hierarchyManageDenied(session: Session): Promise<NextResponse | null> {
+export async function hierarchyManageDenied(
+  session: Session,
+): Promise<NextResponse | null> {
   await ensureHierarchyManageSeeded();
   return permissionDenied(session, MANAGE_KEY);
 }
@@ -124,7 +168,8 @@ export async function denyUnlessCompanyMutable(
   companyTeamId: string | null | undefined,
 ): Promise<NextResponse | null> {
   const access = await getCompanyAccess(session);
-  if (!orgChartMutationCompanyAllowed(access, companyTeamId)) return outsideCompany();
+  if (!orgChartMutationCompanyAllowed(access, companyTeamId))
+    return outsideCompany();
   return null;
 }
 
@@ -142,7 +187,10 @@ export async function denyUnlessSectionsMutable(
     return NextResponse.json({ error: "Team not found." }, { status: 404 });
   }
   for (const section of sections) {
-    const denied = await denyUnlessCompanyMutable(session, section.companyTeamId);
+    const denied = await denyUnlessCompanyMutable(
+      session,
+      section.companyTeamId,
+    );
     if (denied) return denied;
   }
   return null;
@@ -159,10 +207,11 @@ export async function denyUnlessNodesMutable(
   const ids = [...new Set(nodeIds.map((id) => id.trim()).filter(Boolean))];
   if (ids.length === 0) return outsideCompany();
   const access = await getCompanyAccess(session);
-  const memberships = await prismaPrimary.orgChartNodeSectionMembership.findMany({
-    where: { nodeId: { in: ids } },
-    select: { nodeId: true, section: { select: { companyTeamId: true } } },
-  });
+  const memberships =
+    await prismaPrimary.orgChartNodeSectionMembership.findMany({
+      where: { nodeId: { in: ids } },
+      select: { nodeId: true, section: { select: { companyTeamId: true } } },
+    });
   const companiesByNode = new Map<string, string[]>();
   for (const membership of memberships) {
     const companyId = membership.section.companyTeamId;
@@ -177,14 +226,20 @@ export async function denyUnlessNodesMutable(
       if (!chartOnlyOrgMutationAllowed(access)) return outsideCompany();
       continue;
     }
-    if (!companies.every((companyId) => orgChartMutationCompanyAllowed(access, companyId))) {
+    if (
+      !companies.every((companyId) =>
+        orgChartMutationCompanyAllowed(access, companyId),
+      )
+    ) {
       return outsideCompany();
     }
   }
   return null;
 }
 
-export async function denyChartOnlyMutation(session: Session): Promise<NextResponse | null> {
+export async function denyChartOnlyMutation(
+  session: Session,
+): Promise<NextResponse | null> {
   const access = await getCompanyAccess(session);
   if (!chartOnlyOrgMutationAllowed(access)) {
     return NextResponse.json(

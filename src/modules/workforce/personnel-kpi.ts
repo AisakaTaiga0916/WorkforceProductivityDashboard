@@ -40,10 +40,7 @@ export type PersonnelKpiRange = {
 };
 
 export type PersonnelKpiTaskStatus =
-  | "DONE"
-  | "DELAYED"
-  | "CURRENT"
-  | "PENDING_VERIFICATION";
+  "DONE" | "DELAYED" | "CURRENT" | "PENDING_VERIFICATION";
 
 export type PersonnelKpiItemRow = {
   kpiId: string;
@@ -108,6 +105,8 @@ export type PersonnelKpiSummary = PersonnelKpiTotals &
     teamName: string;
     staffRole: string;
     staffAssignmentColor: string | null;
+    /** Org Chart team whose roster card opened this employee detail. */
+    workforceTeamId?: string;
     requests: PersonnelRequestKpi;
     /** Blend of task KPI (`kpiPercent`) and request resolution; null when neither exists. */
     overallPercent: number | null;
@@ -185,7 +184,9 @@ export function personnelKpiFrequencyLabel(frequency: string): string {
   return FREQUENCY_LABELS[frequency.trim().toUpperCase()] ?? "One-off";
 }
 
-export function personnelKpiStatusLabel(status: PersonnelKpiTaskStatus): string {
+export function personnelKpiStatusLabel(
+  status: PersonnelKpiTaskStatus,
+): string {
   switch (status) {
     case "DONE":
       return "Done";
@@ -249,7 +250,8 @@ export function personnelRequestKpi(counts: {
     resolved,
     open,
     overdue: Math.min(open, Math.max(0, Math.round(counts.overdue))),
-    resolutionPercent: assigned > 0 ? Math.round((resolved / assigned) * 100) : null,
+    resolutionPercent:
+      assigned > 0 ? Math.round((resolved / assigned) * 100) : null,
   };
 }
 
@@ -258,10 +260,19 @@ export function blendPersonnelKpi(
   taskPercent: number | null,
   requestPercent: number | null,
 ): { overallPercent: number | null; parts: PersonnelKpiBlendPart[] } {
-  const present: Array<{ key: PersonnelKpiBlendPart["key"]; label: string; percent: number }> = [];
-  if (taskPercent != null) present.push({ key: "tasks", label: "Tasks", percent: taskPercent });
+  const present: Array<{
+    key: PersonnelKpiBlendPart["key"];
+    label: string;
+    percent: number;
+  }> = [];
+  if (taskPercent != null)
+    present.push({ key: "tasks", label: "Tasks", percent: taskPercent });
   if (requestPercent != null) {
-    present.push({ key: "requests", label: "Requests", percent: requestPercent });
+    present.push({
+      key: "requests",
+      label: "Requests",
+      percent: requestPercent,
+    });
   }
   if (present.length === 0) return { overallPercent: null, parts: [] };
   const weightPercent = 100 / present.length;
@@ -271,7 +282,9 @@ export function blendPersonnelKpi(
     points: (part.percent * weightPercent) / 100,
   }));
   return {
-    overallPercent: Math.round(parts.reduce((sum, part) => sum + part.points, 0)),
+    overallPercent: Math.round(
+      parts.reduce((sum, part) => sum + part.points, 0),
+    ),
     parts,
   };
 }
@@ -358,7 +371,9 @@ export function buildPersonnelKpiFrequencyBreakdown(
       label: personnelKpiFrequencyLabel(frequency),
       ...aggregatePersonnelKpi(group),
     }))
-    .sort((a, b) => b.totalItems - a.totalItems || a.label.localeCompare(b.label));
+    .sort(
+      (a, b) => b.totalItems - a.totalItems || a.label.localeCompare(b.label),
+    );
 }
 
 /** Most recent recorded periods first, for the detail drawer. */
@@ -400,7 +415,10 @@ export type PersonnelKpiContribution = PersonnelKpiTaskRow & {
 export function buildPersonnelKpiContributions(
   tasks: readonly PersonnelKpiTaskRow[],
 ): PersonnelKpiContribution[] {
-  const totalItems = tasks.reduce((sum, task) => sum + Math.max(0, task.totalItems), 0);
+  const totalItems = tasks.reduce(
+    (sum, task) => sum + Math.max(0, task.totalItems),
+    0,
+  );
   if (totalItems <= 0) return [];
   return tasks
     .filter((task) => task.totalItems > 0)

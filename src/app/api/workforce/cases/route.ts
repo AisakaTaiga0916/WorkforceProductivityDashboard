@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { findSessionAgentId } from "@/lib/session-agent";
+import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import {
+  hasPermission,
   permissionSubjectFromSession,
   requirePermission,
 } from "@/modules/platform/rbac/permissions";
@@ -23,7 +25,10 @@ import {
   hasCasesPermission,
   requireCasesAccess,
 } from "@/modules/workforce/cases/cases-permissions";
-import { isWorkforceCaseStatus, isWorkforceCaseType } from "@/modules/workforce/cases/types";
+import {
+  isWorkforceCaseStatus,
+  isWorkforceCaseType,
+} from "@/modules/workforce/cases/types";
 
 /**
  * GET /api/workforce/cases?scope=mine|issued|scoped&type=&status=&recipientAgentId=
@@ -43,16 +48,25 @@ export async function GET(req: Request) {
   });
   const agentId = sessionAgent?.id ?? null;
   if (!agentId) {
-    return NextResponse.json({ error: "No staff agent profile linked to this account." }, { status: 400 });
+    return NextResponse.json(
+      { error: "No staff agent profile linked to this account." },
+      { status: 400 },
+    );
   }
 
   const url = new URL(req.url);
-  const scopeRaw = (url.searchParams.get("scope") ?? "mine").trim().toLowerCase();
+  const scopeRaw = (url.searchParams.get("scope") ?? "mine")
+    .trim()
+    .toLowerCase();
   const scope =
-    scopeRaw === "issued" || scopeRaw === "scoped" || scopeRaw === "mine" ? scopeRaw : "mine";
+    scopeRaw === "issued" || scopeRaw === "scoped" || scopeRaw === "mine"
+      ? scopeRaw
+      : "mine";
   const typeRaw = url.searchParams.get("type");
   const statusRaw = url.searchParams.get("status");
-  const recipientAgentId = url.searchParams.get("recipientAgentId")?.trim() || undefined;
+  const recipientAgentId =
+    url.searchParams.get("recipientAgentId")?.trim() || undefined;
+  const workforceTeamId = url.searchParams.get("teamId")?.trim() || "";
 
   const subject = permissionSubjectFromSession(session);
   if (scope === "scoped") {
@@ -62,7 +76,10 @@ export async function GET(req: Request) {
       (await hasCasesPermission(subject, "review"));
     if (!canScoped) {
       return NextResponse.json(
-        { error: "Scoped case list requires cases.manage, cases.create, or cases.review." },
+        {
+          error:
+            "Scoped case list requires cases.manage, cases.create, or cases.review.",
+        },
         { status: 403 },
       );
     }
@@ -76,6 +93,45 @@ export async function GET(req: Request) {
       select: { teamId: true },
     });
     if (viewer?.teamId) companyTeamIds = [viewer.teamId];
+  }
+  if (scope === "scoped" && recipientAgentId && workforceTeamId) {
+    if (!(await hasPermission(subject, "workforce.multi_team_scope"))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    const recipient = await prismaPrimary.agent.findUnique({
+      where: { id: recipientAgentId },
+      select: { email: true, teamId: true },
+    });
+    const mergedId = await resolveMergedSourceUserIdForSessionEmail(
+      recipient?.email ?? null,
+    );
+    const section = mergedId
+      ? await prismaPrimary.orgChartSection.findFirst({
+          where: {
+            id: workforceTeamId,
+            isActive: true,
+            OR: [
+              {
+                memberships: {
+                  some: { node: { mergedSourceUserId: mergedId } },
+                },
+              },
+              { nodes: { some: { mergedSourceUserId: mergedId } } },
+              { headNode: { mergedSourceUserId: mergedId } },
+            ],
+          },
+          select: { companyTeamId: true },
+        })
+      : null;
+    if (!section) {
+      return NextResponse.json(
+        { error: "Employee is outside the selected team." },
+        { status: 403 },
+      );
+    }
+    companyTeamIds = [section.companyTeamId ?? recipient?.teamId ?? ""].filter(
+      Boolean,
+    );
   }
 
   const cases = await listWorkforceCases({
@@ -102,7 +158,10 @@ export async function POST(req: Request) {
   });
   const agentId = sessionAgent?.id ?? null;
   if (!agentId) {
-    return NextResponse.json({ error: "No staff agent profile linked to this account." }, { status: 400 });
+    return NextResponse.json(
+      { error: "No staff agent profile linked to this account." },
+      { status: 400 },
+    );
   }
 
   const body = (await req.json().catch(() => ({}))) as {
@@ -110,32 +169,79 @@ export async function POST(req: Request) {
     title?: string;
     recipientAgentId?: string;
     companyTeamId?: string | null;
+    workforceTeamId?: string;
     linkedIrCaseId?: string | null;
     caseBody?: unknown;
   };
 
   if (!isWorkforceCaseType(body.type)) {
-    return NextResponse.json({ error: "type must be IR or NTE." }, { status: 400 });
+    return NextResponse.json(
+      { error: "type must be IR or NTE." },
+      { status: 400 },
+    );
   }
   const typeOff = await casesTypeDisabledResponse(body.type);
   if (typeOff) return typeOff;
 
   const recipientAgentId = String(body.recipientAgentId ?? "").trim();
   if (!recipientAgentId) {
-    return NextResponse.json({ error: "recipientAgentId is required." }, { status: 400 });
+    return NextResponse.json(
+      { error: "recipientAgentId is required." },
+      { status: 400 },
+    );
   }
 
   const recipient = await prismaPrimary.agent.findUnique({
     where: { id: recipientAgentId },
-    select: { id: true, teamId: true },
+    select: { id: true, teamId: true, email: true },
   });
   if (!recipient) {
-    return NextResponse.json({ error: "Recipient not found." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Recipient not found." },
+      { status: 404 },
+    );
   }
 
-  const canManage = await hasCasesPermission(permissionSubjectFromSession(session), "manage");
+  const subject = permissionSubjectFromSession(session);
+  const canManage = await hasCasesPermission(subject, "manage");
+  let crossTeamAllowed = false;
+  if (body.workforceTeamId?.trim()) {
+    if (!(await hasPermission(subject, "workforce.multi_team_scope"))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    const mergedId = await resolveMergedSourceUserIdForSessionEmail(
+      recipient.email,
+    );
+    const section = mergedId
+      ? await prismaPrimary.orgChartSection.findFirst({
+          where: {
+            id: body.workforceTeamId.trim(),
+            isActive: true,
+            OR: [
+              {
+                memberships: {
+                  some: { node: { mergedSourceUserId: mergedId } },
+                },
+              },
+              { nodes: { some: { mergedSourceUserId: mergedId } } },
+              { headNode: { mergedSourceUserId: mergedId } },
+            ],
+          },
+          select: { companyTeamId: true },
+        })
+      : null;
+    if (!section) {
+      return NextResponse.json(
+        { error: "Employee is outside the selected team." },
+        { status: 403 },
+      );
+    }
+    crossTeamAllowed = true;
+  }
   try {
-    await assertIssuerMayTarget(agentId, recipient.id, { canManage });
+    await assertIssuerMayTarget(agentId, recipient.id, {
+      canManage: canManage || crossTeamAllowed,
+    });
   } catch (err) {
     return caseTransitionErrorResponse(err);
   }
@@ -151,7 +257,8 @@ export async function POST(req: Request) {
       issuerAgentId: agentId,
       companyTeamId: body.companyTeamId?.trim() || recipient.teamId,
       linkedIrCaseId: body.linkedIrCaseId,
-      createdBy: session.user.email?.trim() || session.user.name?.trim() || agentId,
+      createdBy:
+        session.user.email?.trim() || session.user.name?.trim() || agentId,
     });
     return NextResponse.json({ case: draft }, { status: 201 });
   } catch (err) {

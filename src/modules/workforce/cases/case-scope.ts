@@ -11,6 +11,7 @@
  * In this schema Agent.teamId is the roster company/team id used as the shared team.
  */
 import { prismaPrimary as prisma } from "@/modules/platform/db/prisma";
+import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import { CasePolicyError } from "@/modules/workforce/cases/case-policy";
 
 export type CaseScopeRow = {
@@ -33,7 +34,10 @@ export async function agentsShareTeam(
   agentIdB: string,
 ): Promise<boolean> {
   if (agentIdA === agentIdB) return true;
-  const [a, b] = await Promise.all([agentTeamId(agentIdA), agentTeamId(agentIdB)]);
+  const [a, b] = await Promise.all([
+    agentTeamId(agentIdA),
+    agentTeamId(agentIdB),
+  ]);
   return Boolean(a && b && a === b);
 }
 
@@ -44,12 +48,40 @@ export async function agentsShareTeam(
 export async function viewerCanAccessCase(
   viewerAgentId: string | null,
   caseRow: CaseScopeRow,
-  opts?: { canManage?: boolean },
+  opts?: { canManage?: boolean; canMultiTeamScope?: boolean },
 ): Promise<boolean> {
   if (!viewerAgentId) return false;
   if (caseRow.issuerAgentId === viewerAgentId) return true;
   if (caseRow.recipientAgentId === viewerAgentId) return true;
   if (opts?.canManage) return true;
+  if (opts?.canMultiTeamScope) {
+    const recipient = await prisma.agent.findUnique({
+      where: { id: caseRow.recipientAgentId },
+      select: { email: true },
+    });
+    const mergedId = await resolveMergedSourceUserIdForSessionEmail(
+      recipient?.email ?? null,
+    );
+    if (mergedId) {
+      const section = await prisma.orgChartSection.findFirst({
+        where: {
+          isActive: true,
+          ...(caseRow.companyTeamId
+            ? { companyTeamId: caseRow.companyTeamId }
+            : {}),
+          OR: [
+            {
+              memberships: { some: { node: { mergedSourceUserId: mergedId } } },
+            },
+            { nodes: { some: { mergedSourceUserId: mergedId } } },
+            { headNode: { mergedSourceUserId: mergedId } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (section) return true;
+    }
+  }
 
   const [viewerTeam, issuerTeam, recipientTeam] = await Promise.all([
     agentTeamId(viewerAgentId),
@@ -60,7 +92,8 @@ export async function viewerCanAccessCase(
   if (issuerTeam && viewerTeam === issuerTeam) return true;
   if (recipientTeam && viewerTeam === recipientTeam) return true;
   // Optional soft match on stored companyTeamId when present.
-  if (caseRow.companyTeamId && caseRow.companyTeamId === viewerTeam) return true;
+  if (caseRow.companyTeamId && caseRow.companyTeamId === viewerTeam)
+    return true;
   return false;
 }
 
@@ -78,7 +111,7 @@ export async function issuerMayTarget(
 export async function assertViewerCanAccessCase(
   viewerAgentId: string | null,
   caseRow: CaseScopeRow,
-  opts?: { canManage?: boolean },
+  opts?: { canManage?: boolean; canMultiTeamScope?: boolean },
 ): Promise<void> {
   const ok = await viewerCanAccessCase(viewerAgentId, caseRow, opts);
   if (!ok) {

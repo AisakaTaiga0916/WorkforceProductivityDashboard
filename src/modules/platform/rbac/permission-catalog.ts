@@ -20,6 +20,7 @@ export const PERMISSION_RESOURCES = [
   "projects",
   "work_plans",
   "cases",
+  "workforce",
   "hierarchy",
   "users",
   "companies",
@@ -36,6 +37,7 @@ export const PERMISSION_RESOURCE_LABELS: Record<PermissionResource, string> = {
   projects: "Projects",
   work_plans: "Work Plans",
   cases: "Cases (IR / NTE)",
+  workforce: "Workforce",
   hierarchy: "Hierarchy / Org Chart",
   users: "Users",
   companies: "Companies",
@@ -71,6 +73,7 @@ export const PERMISSION_ACTIONS = [
   "tasks_assigned_to_me",
   "team_queue",
   "recent_activity",
+  "multi_team_scope",
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -87,7 +90,8 @@ const CATALOG = [
     key: "dashboard.needs_action",
     resource: "dashboard",
     action: "needs_action",
-    description: "Dashboard tab: approvals, confirmations, and verifications waiting on you.",
+    description:
+      "Dashboard tab: approvals, confirmations, and verifications waiting on you.",
   },
   {
     key: "dashboard.assigned_to_me",
@@ -105,7 +109,8 @@ const CATALOG = [
     key: "dashboard.team_queue",
     resource: "dashboard",
     action: "team_queue",
-    description: "Dashboard tab: active requests across your company / team scope.",
+    description:
+      "Dashboard tab: active requests across your company / team scope.",
   },
   {
     key: "dashboard.recent_activity",
@@ -137,7 +142,8 @@ const CATALOG = [
     key: "requests.delete",
     resource: "requests",
     action: "delete",
-    description: "Delete a request. Reserved; not granted by default templates.",
+    description:
+      "Delete a request. Reserved; not granted by default templates.",
   },
   {
     key: "requests.assign",
@@ -201,7 +207,8 @@ const CATALOG = [
     key: "tasks.submit",
     resource: "tasks",
     action: "submit",
-    description: "Mark assigned task work complete and submit it for verification.",
+    description:
+      "Mark assigned task work complete and submit it for verification.",
   },
 
   // Projects (finite delivery with phases; no schedule, recurrence, or verification)
@@ -227,13 +234,15 @@ const CATALOG = [
     key: "projects.delete",
     resource: "projects",
     action: "delete",
-    description: "Delete a project. Reserved; not granted by default templates.",
+    description:
+      "Delete a project. Reserved; not granted by default templates.",
   },
   {
     key: "projects.assign",
     resource: "projects",
     action: "assign",
-    description: "Assign or reassign a project, its phases, or items to an eligible employee.",
+    description:
+      "Assign or reassign a project, its phases, or items to an eligible employee.",
   },
 
   // Work Plans / Terms of Order
@@ -247,7 +256,8 @@ const CATALOG = [
     key: "work_plans.read",
     resource: "work_plans",
     action: "read",
-    description: "View Work Plans / Travel Orders the user is authorized to access.",
+    description:
+      "View Work Plans / Travel Orders the user is authorized to access.",
   },
   {
     key: "work_plans.update",
@@ -259,7 +269,8 @@ const CATALOG = [
     key: "work_plans.delete",
     resource: "work_plans",
     action: "delete",
-    description: "Delete a Work Plan. Reserved; not granted by default templates.",
+    description:
+      "Delete a Work Plan. Reserved; not granted by default templates.",
   },
   {
     key: "work_plans.assign",
@@ -278,7 +289,8 @@ const CATALOG = [
     key: "work_plans.submit",
     resource: "work_plans",
     action: "submit",
-    description: "Submit a Work Plan / Travel Order for approval or record field progress.",
+    description:
+      "Submit a Work Plan / Travel Order for approval or record field progress.",
   },
   {
     key: "work_plans.gate_pass",
@@ -294,13 +306,15 @@ const CATALOG = [
     key: "cases.create",
     resource: "cases",
     action: "create",
-    description: "Create and issue Incident Reports / Notices to Explain (feature flags still apply).",
+    description:
+      "Create and issue Incident Reports / Notices to Explain (feature flags still apply).",
   },
   {
     key: "cases.read",
     resource: "cases",
     action: "read",
-    description: "View Cases in team scope (issuer, recipient, shared team, or manage).",
+    description:
+      "View Cases in team scope (issuer, recipient, shared team, or manage).",
   },
   {
     key: "cases.update",
@@ -318,7 +332,8 @@ const CATALOG = [
     key: "cases.respond",
     resource: "cases",
     action: "respond",
-    description: "Acknowledge an issued Case or submit a recipient response (actor must be recipient).",
+    description:
+      "Acknowledge an issued Case or submit a recipient response (actor must be recipient).",
   },
   {
     key: "cases.review",
@@ -336,14 +351,16 @@ const CATALOG = [
     key: "cases.manage",
     resource: "cases",
     action: "manage",
-    description: "View/manage Cases across the team hierarchy (HR-wide / manage scope).",
+    description:
+      "View/manage Cases across the team hierarchy (HR-wide / manage scope).",
   },
   // Legacy aliases — kept so existing role grants keep working until roles are re-seeded.
   {
     key: "cases.submit",
     resource: "cases",
     action: "submit",
-    description: "Legacy alias of cases.respond (acknowledge / submit response).",
+    description:
+      "Legacy alias of cases.respond (acknowledge / submit response).",
   },
   {
     key: "cases.approve",
@@ -360,6 +377,13 @@ const CATALOG = [
 
   // Hierarchy / org chart
   {
+    key: "workforce.multi_team_scope",
+    resource: "workforce",
+    action: "multi_team_scope",
+    description:
+      "Switch Workforce from the user's own team to folders for all teams in their authorized scope.",
+  },
+  {
     key: "hierarchy.read",
     resource: "hierarchy",
     action: "read",
@@ -370,7 +394,8 @@ const CATALOG = [
     key: "hierarchy.update",
     resource: "hierarchy",
     action: "update",
-    description: "Edit organization-chart nodes, sections, and reporting lines.",
+    description:
+      "Edit organization-chart nodes, sections, and reporting lines.",
   },
   {
     key: "hierarchy.manage",
@@ -410,7 +435,8 @@ const CATALOG = [
     key: "users.assign",
     resource: "users",
     action: "assign",
-    description: "Assign a primary role to a user within the user's permitted scope.",
+    description:
+      "Assign a primary role to a user within the user's permitted scope.",
   },
 
   // Company directory (SuperAdmin Settings → Companies)
@@ -531,8 +557,10 @@ export function permissionCatalogByResource(): Array<{
     list.push(permission);
     byResource.set(permission.resource, list);
   }
-  return PERMISSION_RESOURCES.filter((r) => byResource.has(r)).map((resource) => ({
-    resource,
-    permissions: byResource.get(resource)!,
-  }));
+  return PERMISSION_RESOURCES.filter((r) => byResource.has(r)).map(
+    (resource) => ({
+      resource,
+      permissions: byResource.get(resource)!,
+    }),
+  );
 }

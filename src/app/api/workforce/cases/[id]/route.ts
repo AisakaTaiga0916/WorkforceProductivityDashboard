@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { findSessionAgentId } from "@/lib/session-agent";
 import {
+  hasPermission,
   permissionSubjectFromSession,
   requirePermission,
 } from "@/modules/platform/rbac/permissions";
@@ -56,14 +57,22 @@ export async function GET(
   }
 
   const row = await findWorkforceCaseById(id, { withEvents: true });
-  if (!row) return NextResponse.json({ error: "Case not found." }, { status: 404 });
+  if (!row)
+    return NextResponse.json({ error: "Case not found." }, { status: 404 });
 
   const canManage = await hasCasesPermission(
     permissionSubjectFromSession(session),
     "manage",
   );
+  const canMultiTeamScope = await hasPermission(
+    permissionSubjectFromSession(session),
+    "workforce.multi_team_scope",
+  );
   try {
-    await assertViewerCanAccessCase(agentId, row, { canManage });
+    await assertViewerCanAccessCase(agentId, row, {
+      canManage,
+      canMultiTeamScope,
+    });
   } catch (err) {
     return caseTransitionErrorResponse(err);
   }
@@ -103,10 +112,14 @@ export async function PATCH(
   }
 
   const existing = await findWorkforceCaseById(id);
-  if (!existing) return NextResponse.json({ error: "Case not found." }, { status: 404 });
+  if (!existing)
+    return NextResponse.json({ error: "Case not found." }, { status: 404 });
   if (!canEditWorkforceCaseDraft(agentId, existing)) {
     return NextResponse.json(
-      { error: "Only the issuer can edit a draft case. Issued content is locked." },
+      {
+        error:
+          "Only the issuer can edit a draft case. Issued content is locked.",
+      },
       { status: 403 },
     );
   }
