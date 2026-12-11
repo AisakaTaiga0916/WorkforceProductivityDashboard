@@ -52,11 +52,20 @@ export async function handleSetJobOrderExecutionAssignee(args: {
   ticketId: string;
   ticket: JobOrderExecutionTicket;
   body: Record<string, unknown>;
+  operatorAgentId: string | null;
   canStaffMutateTicket: boolean;
   roleIsAdmin: boolean;
   roleIsCompanyAdmin: boolean;
 }): Promise<NextResponse | JobOrderExecutionOutcome> {
-  const { ticketId: id, ticket, body, canStaffMutateTicket, roleIsAdmin, roleIsCompanyAdmin } = args;
+  const {
+    ticketId: id,
+    ticket,
+    body,
+    operatorAgentId,
+    canStaffMutateTicket,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  } = args;
   if (!canStaffMutateTicket) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -77,9 +86,12 @@ export async function handleSetJobOrderExecutionAssignee(args: {
       { status: 400 },
     );
   }
-  if (!(roleIsAdmin || roleIsCompanyAdmin)) {
+  const isSendToTeamLead = Boolean(
+    operatorAgentId && operatorAgentId === joMeta.approvedByAgentId,
+  );
+  if (!(roleIsAdmin || roleIsCompanyAdmin || isSendToTeamLead)) {
     return NextResponse.json(
-      { error: "Only Admin can assign the Job Order execution assignee." },
+      { error: "Only Admin or the approved Send Request To team lead can assign execution personnel." },
       { status: 403 },
     );
   }
@@ -96,24 +108,6 @@ export async function handleSetJobOrderExecutionAssignee(args: {
   });
   if (!agent) {
     return NextResponse.json({ error: "Selected personnel was not found." }, { status: 400 });
-  }
-
-  // While approvals are still in progress, only stage the pick — do not steal the
-  // current procedural board assignee.
-  if (!isJobOrderProcedureGreenLit(joMeta)) {
-    const pendingMeta = setJobOrderPendingExecutionAssignee(joMeta, agent.id);
-    await saveJobOrderApprovalMeta(id, pendingMeta);
-    await logActivity(
-      id,
-      "AGENT",
-      "Job order execution assignee staged",
-      `${agent.name} selected for execution (applies when approvals finish).`,
-    );
-    const current = await prisma.ticket.findUnique({
-      where: { id },
-      include: { team: true, assignedAgent: true },
-    });
-    return { ticket: current, meta: pendingMeta };
   }
 
   const updated = await prisma.ticket.update({
@@ -135,9 +129,7 @@ export async function handleSetJobOrderExecutionAssignee(args: {
     "Job order execution assignee set",
     `${agent.name} assigned as execution assignee.`,
   );
-  const markedMeta = markJobOrderExecutionAssigned(
-    setJobOrderPendingExecutionAssignee(joMeta, null),
-  );
+  const markedMeta = markJobOrderExecutionAssigned(setJobOrderPendingExecutionAssignee(joMeta, null));
   await saveJobOrderApprovalMeta(id, markedMeta);
   return { ticket: updated, meta: markedMeta };
 }
@@ -576,10 +568,10 @@ export async function handleCompleteJobOrderExecution(args: {
   await logActivity(
     id,
     "SYSTEM",
-    "Awaiting final Approved By",
+    "Awaiting Confirmation Seat",
     pending
       ? `Job Done recorded. ${pending}`
-      : "Job Done recorded. Waiting on the final Approved By before customer confirmation.",
+      : "Job Done recorded. Waiting on the Send Request To team lead's Confirmation Seat before requestor confirmation.",
   );
   return { ticket: updated, meta: stampedMeta };
 }

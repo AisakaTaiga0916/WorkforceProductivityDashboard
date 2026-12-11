@@ -183,6 +183,11 @@ export function itemRequisitionAssigneeIdForStep(
 /** Board assignment is a routing hint only; approval authority comes from saved seats. */
 export function currentItemRequisitionStepBoardAssigneeId(meta: ItemRequisitionApprovalMeta): string | null {
   if (meta.proceduralStep === "DONE") return null;
+  // The requestor's team lead approves before canvass. Once that first seat is
+  // complete, route through the canvasser before continuing to seat #2.
+  if (meta.completed.APPROVED_BY_1 && !meta.canvassedAt) {
+    return meta.canvassedByAgentId;
+  }
   return itemRequisitionAssigneeIdForStep(meta, meta.proceduralStep);
 }
 

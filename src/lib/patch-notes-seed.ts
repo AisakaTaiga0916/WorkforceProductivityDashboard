@@ -212,7 +212,7 @@ export const PATCH_NOTE_SEEDS: PatchNoteSeed[] = [
         {
           title: "Request-type intake",
           description:
-            "Choose Issue/Concern Ticket, Request for Payment (R.F.P.), Item Requisition Slip (R.S.), Fund Transfer Request (F.T.R.), or Job Order (J.O.) before filling out the create form.",
+            "Choose General Ticket, Request for Payment (R.F.P.), Item Requisition Slip (R.S.), Fund Transfer Request (F.T.R.), or Job Order (J.O.) before filling out the create form.",
         },
         {
           title: "Request for Payment procedural routing",

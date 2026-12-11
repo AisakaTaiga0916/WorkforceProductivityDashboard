@@ -60,7 +60,7 @@ export function RequestTypeSelection({
           What type of request are you creating?
         </h2>
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Choose one option to continue. ISSUE/CONCERN TICKET is selected by default.
+          Choose one option to continue. GENERAL TICKET is selected by default.
         </p>
       </div>
 

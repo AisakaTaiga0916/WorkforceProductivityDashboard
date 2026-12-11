@@ -2,9 +2,9 @@
 export const REQUEST_TYPES = [
   {
     id: "ISSUE_CONCERN_TICKET",
-    label: "ISSUE/CONCERN TICKET",
+    label: "GENERAL TICKET",
     acronym: "TICKET",
-    description: "Report an issue or concern using the standard ticketing form.",
+    description: "Submit a general ticket for review and routing.",
   },
   {
     id: "REQUEST_FOR_PAYMENT",
@@ -74,7 +74,7 @@ export function recommendedSendToDepartmentName(
 
 export function requestTypeLabel(id: string | null | undefined): string {
   const found = REQUEST_TYPES.find((t) => t.id === id);
-  return found?.label ?? (id?.trim() || "ISSUE/CONCERN TICKET");
+  return found?.label ?? (id?.trim() || "GENERAL TICKET");
 }
 
 /** Short badge text for boards (TICKET, R.F.P., R.S., F.T.R., J.O.). */

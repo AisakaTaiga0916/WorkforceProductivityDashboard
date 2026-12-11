@@ -597,6 +597,8 @@ model Ticket {
   fundTransferApprovalMeta Json?       @map("fund_transfer_approval_meta")
   /// Job Order approval assignees + procedural step (JSON).
   jobOrderApprovalMeta Json?           @map("job_order_approval_meta")
+  /// General Ticket requestor team-lead approval gate.
+  teamLeadApprovalMeta Json?           @map("team_lead_approval_meta")
   /// Job Order (J.O.) → Task Board project link (`KpiMaintenance` with isProject).
   linkedKpiMaintenanceId String?       @map("linked_kpi_maintenance_id")
   linkedKpiMaintenance   KpiMaintenance? @relation("JobOrderProject", fields: [linkedKpiMaintenanceId], references: [id], onDelete: SetNull)

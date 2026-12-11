@@ -40,6 +40,7 @@ import { resolveAgentIdsForOrgChartSection } from "@/modules/hierarchy/org-chart
 import { ensureTicketLinkedTravelOrderColumn } from "@/lib/ensure-ticket-linked-travel-order-column";
 import { findTravelOrderById } from "@/modules/work-plans/travel-order-db";
 import { ensureLinkedRfpAccountingDefaults } from "@/modules/work-plans/travel-order-rfp";
+import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
 
 export const dynamic = "force-dynamic";
 
@@ -163,6 +164,18 @@ export default async function AgentTicketPage({
   const isJobOrderRequest =
     requestTypeId === "JOB_ORDER" ||
     (requestTypeActivity?.detail?.trim().toUpperCase() ?? "").includes("JOB ORDER");
+  const isGeneralTicketRequest =
+    requestTypeId === "ISSUE_CONCERN_TICKET" ||
+    (requestTypeActivity?.detail?.trim().toUpperCase() ?? "").includes("GENERAL TICKET");
+  const teamLeadApprovalMeta = isGeneralTicketRequest
+    ? await loadTeamLeadApprovalMeta(ticketForWorkspace.id)
+    : null;
+  const teamLeadAgent = teamLeadApprovalMeta
+    ? await prisma.agent.findUnique({
+        where: { id: teamLeadApprovalMeta.approverAgentId },
+        select: { name: true },
+      })
+    : null;
   let paymentApprovalMeta = isPaymentRequest
     ? ((await loadPaymentApprovalMeta(ticketForWorkspace.id)) ??
       (await initPaymentApprovalMetaIfNeeded(ticketForWorkspace.id)))
@@ -558,6 +571,8 @@ export default async function AgentTicketPage({
             fundTransferApprovalUi={fundTransferApprovalUi}
             fundTransferApprovalAgentNames={fundTransferApprovalAgentNames}
             isJobOrderApprovalRequest={isJobOrderRequest}
+            teamLeadApprovalMeta={teamLeadApprovalMeta}
+            teamLeadApprovalAgentName={teamLeadAgent?.name ?? null}
             jobOrderApprovalMeta={jobOrderApprovalMeta}
             jobOrderApprovalUi={jobOrderApprovalUi}
             jobOrderApprovalAgentNames={jobOrderApprovalAgentNames}

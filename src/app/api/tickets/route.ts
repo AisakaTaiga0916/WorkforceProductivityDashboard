@@ -65,6 +65,7 @@ import {
 } from "@/modules/requests/payment-approval-db";
 import {
   applyItemRequisitionApprovalAssignees,
+  currentItemRequisitionStepBoardAssigneeId,
   itemRequisitionProceduralStatusLabel,
   normalizeItemRequisitionApprovedBySeats,
   type ItemRequisitionApprovalAssignees,
@@ -98,7 +99,6 @@ import {
 import {
   applyJobOrderApprovalAssignees,
   currentJobOrderStepBoardAssigneeId,
-  jobOrderApprovalStartStep,
   jobOrderProceduralStatusLabel,
   type JobOrderApprovalAssignees,
 } from "@/modules/requests/job-order-approval";
@@ -110,6 +110,8 @@ import {
   resolveFtrAssigneesFromPositions,
   resolveMergedSourceUserIdForSessionEmail,
 } from "@/modules/platform/approvals/approval-position-resolver";
+import { resolveRequestorTeamLeadAgentId } from "@/modules/requests/intake-approval-recommendations";
+import { saveTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
 
 function pickAgentId(v: unknown): string | null {
   if (v === null || v === "") return null;
@@ -285,8 +287,6 @@ export async function POST(req: Request) {
     let skipApprovedByRaw: string | boolean | undefined;
     let skipPaymentNotedByRaw: string | boolean | undefined;
     let skipPaymentApprovedByRaw: string | boolean | undefined;
-    let skipJobOrderNotedByRaw: string | boolean | undefined;
-    let skipJobOrderApprovedByRaw: string | boolean | undefined;
     let requisitionItemsRaw: unknown;
     let purposeOfRequestRaw: string | undefined;
     let fundTransferAmountRaw: string | undefined;
@@ -364,10 +364,6 @@ export async function POST(req: Request) {
       skipPaymentNotedByRaw = skipNoted != null ? String(skipNoted) : undefined;
       const skipApproved = fd.get("skipPaymentApprovedBy");
       skipPaymentApprovedByRaw = skipApproved != null ? String(skipApproved) : undefined;
-      const skipJoNoted = fd.get("skipJobOrderNotedBy");
-      skipJobOrderNotedByRaw = skipJoNoted != null ? String(skipJoNoted) : undefined;
-      const skipJoApproved = fd.get("skipJobOrderApprovedBy");
-      skipJobOrderApprovedByRaw = skipJoApproved != null ? String(skipJoApproved) : undefined;
       const ri = fd.get("requisitionItems");
       if (typeof ri === "string" && ri.trim()) {
         try {
@@ -483,16 +479,6 @@ export async function POST(req: Request) {
         typeof body.skipPaymentApprovedBy === "string"
           ? body.skipPaymentApprovedBy
           : undefined;
-      skipJobOrderNotedByRaw =
-        typeof body.skipJobOrderNotedBy === "boolean" ||
-        typeof body.skipJobOrderNotedBy === "string"
-          ? body.skipJobOrderNotedBy
-          : undefined;
-      skipJobOrderApprovedByRaw =
-        typeof body.skipJobOrderApprovedBy === "boolean" ||
-        typeof body.skipJobOrderApprovedBy === "string"
-          ? body.skipJobOrderApprovedBy
-          : undefined;
       requisitionItemsRaw = body.requisitionItems;
       purposeOfRequestRaw =
         typeof body.purposeOfRequest === "string" ? body.purposeOfRequest : undefined;
@@ -603,6 +589,19 @@ export async function POST(req: Request) {
       requestingCompanyName = requestingCompany.name;
     }
     const requestType = parseRequestTypeId(requestTypeRaw);
+    if (requestType === "ISSUE_CONCERN_TICKET") {
+      const blocking = await requestorHasIntakeBlockingTicket(identityEmails);
+      if (blocking) {
+        return NextResponse.json(
+          {
+            error: issueConcernIntakeLockMessage(blocking.ticketNumber),
+            pendingTicketId: blocking.id,
+            pendingTicketNumber: blocking.ticketNumber,
+          },
+          { status: 409 },
+        );
+      }
+    }
     const intakeVisibility = await getIntakeRequestTypeVisibility();
     if (isRequestTypeHiddenFromIntake(requestType, intakeVisibility.hiddenTypeIds)) {
       return NextResponse.json(
@@ -613,14 +612,28 @@ export async function POST(req: Request) {
     const skipPaymentNotedBy = isFormFlag(skipPaymentNotedByRaw);
     const skipApprovedBy =
       isFormFlag(skipApprovedByRaw) || isFormFlag(skipPaymentApprovedByRaw);
-    const skipJobOrderNotedBy = isFormFlag(skipJobOrderNotedByRaw);
-    const skipJobOrderApprovedBy = isFormFlag(skipJobOrderApprovedByRaw);
 
-    const requestorMergedSourceUserId = await resolveMergedSourceUserIdForSessionEmail(accountEmail);
+    const requestorMergedSourceUserId = await resolveMergedSourceUserIdForSessionEmail(effectiveRequestorEmail);
     const requestorCompanyTeamId =
       (await resolveViewerCompanyId(session)) ?? (await resolveStaffCompanyTeamId(session.user.email));
     const sendToOrgChartSectionId = (orgChartSectionIdRaw ?? "").trim();
     const requestorOrgChartSectionId = (requestorOrgChartSectionIdRaw ?? "").trim();
+    const requiresTeamLeadApproval =
+      requestType === "ISSUE_CONCERN_TICKET" ||
+      requestType === "JOB_ORDER" ||
+      requestType === "ITEM_REQUISITION_SLIP";
+    const requestorTeamLeadAgentId = requiresTeamLeadApproval
+      ? await resolveRequestorTeamLeadAgentId({
+          requestorSectionId: requestorOrgChartSectionId,
+          requestorMergedSourceUserId,
+        })
+      : null;
+    if (requiresTeamLeadApproval && !requestorTeamLeadAgentId) {
+      return NextResponse.json(
+        { error: "Could not resolve the requestor's team lead. Contact an administrator to complete the Org Chart setup." },
+        { status: 400 },
+      );
+    }
     const staffSendToMode = sendToModeRaw === "company" ? "company" : "department";
     const sendToCompanyTeamId = (sendToCompanyTeamIdRaw ?? "").trim();
     let intakeCompanyTeamId = (companyTeamIdRaw ?? "").trim() || requestorCompanyTeamId;
@@ -667,7 +680,10 @@ export async function POST(req: Request) {
       const recommendedByKey = new Map(guide.seats.map((seat) => [seat.key, seat.agentId]));
       const submitted = intakeApprovalAssignees ?? {};
       const approvedBy1AgentId =
-        pickAgentId(submitted.approvedBy1AgentId) ?? recommendedByKey.get("approvedBy1AgentId") ?? null;
+        requestorTeamLeadAgentId ??
+        pickAgentId(submitted.approvedBy1AgentId) ??
+        recommendedByKey.get("approvedBy1AgentId") ??
+        null;
       const approvedBy2AgentId =
         pickAgentId(submitted.approvedBy2AgentId) ?? recommendedByKey.get("approvedBy2AgentId") ?? null;
       const approvedBy3AgentId =
@@ -690,6 +706,13 @@ export async function POST(req: Request) {
         approvedBy1AgentId: approvedBy1AgentId as string,
         approvedBy2AgentId: approvedBy2AgentId as string,
         approvedBy3AgentId: approvedBy3AgentId as string,
+      };
+    }
+
+    if (requestType === "JOB_ORDER") {
+      intakeApprovalAssignees = {
+        ...(intakeApprovalAssignees ?? {}),
+        notedByAgentId: requestorTeamLeadAgentId as string,
       };
     }
 
@@ -716,11 +739,8 @@ export async function POST(req: Request) {
           { key: "approvedByAgentId", label: "Approved By" },
         ],
         JOB_ORDER: [
-          ...(skipJobOrderNotedBy ? [] : [{ key: "notedByAgentId", label: "Noted By" }]),
-          ...(skipJobOrderApprovedBy
-            ? []
-            : [{ key: "approvedByAgentId", label: "Approved By" }]),
-          { key: "approvedBy2AgentId", label: "Approved By" },
+          { key: "notedByAgentId", label: "1st Seat — Requestor Team Lead" },
+          { key: "approvedByAgentId", label: "2nd Seat — Send Request To Team Lead" },
         ],
       };
       const requiredRoles = requiredByType[requestType] ?? [];
@@ -735,21 +755,6 @@ export async function POST(req: Request) {
             } required.`,
           },
           { status: 400 },
-        );
-      }
-    }
-
-    // Intake lock applies only to Issue/Concern tickets.
-    if (requestType === "ISSUE_CONCERN_TICKET") {
-      const blocking = await requestorHasIntakeBlockingTicket(identityEmails);
-      if (blocking) {
-        return NextResponse.json(
-          {
-            error: issueConcernIntakeLockMessage(blocking.ticketNumber),
-            pendingTicketId: blocking.id,
-            pendingTicketNumber: blocking.ticketNumber,
-          },
-          { status: 409 },
         );
       }
     }
@@ -1194,6 +1199,9 @@ export async function POST(req: Request) {
       contactEmail: effectiveContactEmail,
       contactPhone: contactPhone || null,
       team: team ? { connect: { id: team.id } } : undefined,
+      ...(requestType === "ISSUE_CONCERN_TICKET" && requestorTeamLeadAgentId
+        ? { assignedAgent: { connect: { id: requestorTeamLeadAgentId } } }
+        : {}),
       firstResponseDueAt,
       resolutionDueAt,
     };
@@ -1215,6 +1223,20 @@ export async function POST(req: Request) {
           org_chart_section_id = ${intakeSendToSectionId}
         WHERE id = ${ticket.id}
       `;
+    }
+    if (requestType === "ISSUE_CONCERN_TICKET" && requestorTeamLeadAgentId) {
+      await saveTeamLeadApprovalMeta(ticket.id, {
+        approverAgentId: requestorTeamLeadAgentId,
+        status: "PENDING",
+        approvedAt: null,
+        approvedByAgentId: null,
+      });
+      await logActivity(
+        ticket.id,
+        "SYSTEM",
+        "General Ticket team-lead approval requested",
+        "The request is waiting for the requestor's team lead before entering the normal ticket workflow.",
+      );
     }
     if (intakeRequestorSectionId) {
       const requestorSection = await prisma.orgChartSection.findUnique({
@@ -1380,11 +1402,12 @@ export async function POST(req: Request) {
         approvedBy,
       });
       await saveItemRequisitionApprovalMeta(ticket.id, updatedMeta);
-      if (updatedMeta.canvassedByAgentId) {
+      const initialAssigneeId = currentItemRequisitionStepBoardAssigneeId(updatedMeta);
+      if (initialAssigneeId) {
         await prisma.ticket.update({
           where: { id: ticket.id },
           data: {
-            assignedAgent: { connect: { id: updatedMeta.canvassedByAgentId } },
+            assignedAgent: { connect: { id: initialAssigneeId } },
             status: "IN_PROGRESS",
           },
         });
@@ -1464,27 +1487,11 @@ export async function POST(req: Request) {
         name: session.user.name ?? effectiveName,
         teamId: team?.id ?? null,
       });
-      if (skipJobOrderNotedBy || skipJobOrderApprovedBy) {
-        meta = {
-          ...meta,
-          proceduralStep: jobOrderApprovalStartStep(
-            skipJobOrderNotedBy,
-            skipJobOrderApprovedBy,
-          ),
-          ...(skipJobOrderNotedBy ? { skipNotedBy: true, notedByAgentId: null } : {}),
-          ...(skipJobOrderApprovedBy ? { skipApprovedBy: true, approvedByAgentId: null } : {}),
-        };
-        await saveJobOrderApprovalMeta(ticket.id, meta);
-      }
       if (intakeApprovalAssignees) {
         const nextAssignees: Partial<JobOrderApprovalAssignees> = {
-          notedByAgentId: skipJobOrderNotedBy
-            ? null
-            : pickAgentId(intakeApprovalAssignees.notedByAgentId),
-          approvedByAgentId: skipJobOrderApprovedBy
-            ? null
-            : pickAgentId(intakeApprovalAssignees.approvedByAgentId),
-          approvedBy2AgentId: pickAgentId(intakeApprovalAssignees.approvedBy2AgentId),
+          notedByAgentId: pickAgentId(intakeApprovalAssignees.notedByAgentId),
+          approvedByAgentId: pickAgentId(intakeApprovalAssignees.approvedByAgentId),
+          approvedBy2AgentId: pickAgentId(intakeApprovalAssignees.approvedByAgentId),
         };
         const agentIds = Object.values(nextAssignees).filter((v): v is string => Boolean(v));
         if (agentIds.length > 0) {
@@ -1500,12 +1507,6 @@ export async function POST(req: Request) {
           }
         }
         meta = applyJobOrderApprovalAssignees(meta, nextAssignees);
-        if (skipJobOrderNotedBy) {
-          meta = { ...meta, skipNotedBy: true, notedByAgentId: null };
-        }
-        if (skipJobOrderApprovedBy) {
-          meta = { ...meta, skipApprovedBy: true, approvedByAgentId: null };
-        }
         await saveJobOrderApprovalMeta(ticket.id, meta);
         const boardAssigneeId = currentJobOrderStepBoardAssigneeId(meta);
         if (boardAssigneeId) {
@@ -1523,17 +1524,6 @@ export async function POST(req: Request) {
           "AGENT",
           "Job order approval assignees set at intake",
           "Procedural roles assigned when the request was created.",
-        );
-      }
-      if (skipJobOrderNotedBy || skipJobOrderApprovedBy) {
-        const skipped: string[] = [];
-        if (skipJobOrderNotedBy) skipped.push("Noted By");
-        if (skipJobOrderApprovedBy) skipped.push("Approved By (Send-to)");
-        await logActivity(
-          ticket.id,
-          "SYSTEM",
-          "Job order approval seats skipped",
-          `${skipped.join(" and ")} skipped at intake.`,
         );
       }
       await logActivity(

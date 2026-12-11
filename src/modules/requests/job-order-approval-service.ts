@@ -16,8 +16,10 @@ import {
   clearJobOrderExecutionAssignment,
   completeJobOrderApprovalStep,
   currentJobOrderStepBoardAssigneeId,
+  isJobOrderCurrentStepLastApprover,
   isJobOrderJobDone,
   isJobOrderReadyForConfirmation,
+  markJobOrderJobDone,
   jobOrderAssigneeFieldForStep,
   JOB_ORDER_APPROVAL_FIELD_LABELS,
   JOB_ORDER_APPROVAL_STEP_LABELS,
@@ -83,6 +85,15 @@ export async function handleSetJobOrderApprovalAssignees(args: {
   if ("approvedByAgentId" in body) nextAssignees.approvedByAgentId = pickId(body.approvedByAgentId);
   if ("approvedBy2AgentId" in body) nextAssignees.approvedBy2AgentId = pickId(body.approvedBy2AgentId);
   if ("preparedByAgentId" in body) nextAssignees.preparedByAgentId = pickId(body.preparedByAgentId);
+  if (
+    "notedByAgentId" in nextAssignees &&
+    nextAssignees.notedByAgentId !== meta.notedByAgentId
+  ) {
+    return NextResponse.json(
+      { error: "The requestor's team lead is the required first approver and cannot be changed." },
+      { status: 403 },
+    );
+  }
   const agentIds = Object.values(nextAssignees).filter((v): v is string => Boolean(v));
   if (agentIds.length > 0) {
     const found = await prisma.agent.findMany({
@@ -216,6 +227,13 @@ export async function handleRequestJobOrderApproval(args: {
     return NextResponse.json({ error: "Selected user was not found." }, { status: 400 });
   }
   const field = jobOrderAssigneeFieldForStep(step);
+  const configuredApproverId = meta[field]?.trim() || null;
+  if (configuredApproverId && configuredApproverId !== approverId) {
+    return NextResponse.json(
+      { error: `This seat is assigned to ${JOB_ORDER_APPROVAL_STEP_LABELS[step]}; choose its configured assignee.` },
+      { status: 403 },
+    );
+  }
   const updatedMeta = applyJobOrderApprovalAssignees(meta, { [field]: approver.id });
   await saveJobOrderApprovalMeta(id, updatedMeta);
   const updated = await prisma.ticket.update({
@@ -274,7 +292,8 @@ export async function handleCompleteJobOrderApprovalStep(args: {
   if (!gate.ok) {
     return NextResponse.json({ error: gate.error }, { status: 403 });
   }
-  if (!ticket.assignedAgentId) {
+  const isConfirmationSeat = isJobOrderCurrentStepLastApprover(meta);
+  if (!ticket.assignedAgentId && !isConfirmationSeat) {
     return NextResponse.json(
       { error: "A ticket must be assigned to personnel before approval can advance." },
       { status: 400 },
@@ -288,15 +307,26 @@ export async function handleCompleteJobOrderApprovalStep(args: {
     );
   }
   const stepField = jobOrderAssigneeFieldForStep(previousStep);
-  const stamped = applyJobOrderApprovalAssignees(meta, {
-    [stepField]: ticket.assignedAgentId,
-  });
+  const stamped = isConfirmationSeat
+    ? markJobOrderJobDone(meta)
+    : applyJobOrderApprovalAssignees(meta, {
+        [stepField]: ticket.assignedAgentId,
+      });
   let advanced = clearJobOrderExecutionAssignment(
     completeJobOrderApprovalStep(stamped),
   );
 
   const allDone = advanced.proceduralStep === "DONE";
   let boardAssigneeId = currentJobOrderStepBoardAssigneeId(advanced);
+  if (
+    !allDone &&
+    advanced.proceduralStep === "APPROVED_BY_2" &&
+    !advanced.executionAssignedAt
+  ) {
+    // The second seat unlocks execution. Clear the approval lead from the board
+    // until the execution team completes and the confirmation seat is ready.
+    boardAssigneeId = null;
+  }
   let promotedExecutionAgentId: string | null = null;
   if (allDone) {
     const promoted = promoteJobOrderPendingExecutionAssignee(advanced);
@@ -351,7 +381,7 @@ export async function handleCompleteJobOrderApprovalStep(args: {
   }
 
   if (sendForConfirmation) {
-    await logActivity(id, "AGENT", "Status → FOR_CONFIRMATION", "Approved By complete after Job Done.");
+    await logActivity(id, "AGENT", "Status → FOR_CONFIRMATION", "Confirmation Seat complete after Job Done and Job Output.");
     await (
       await import("@/modules/requests/request-board-columns")
     ).stampForConfirmationBoardLane(id);

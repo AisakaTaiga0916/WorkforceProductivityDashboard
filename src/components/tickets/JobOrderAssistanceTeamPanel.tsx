@@ -510,7 +510,8 @@ export function JobOrderAssistanceTeamPanel({
             </div>
           ) : (
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Only Admin, the execution team, or assistance team can mark this Job Order done.
+              Submit the Job Output when execution work is complete. The Send Request To team lead will confirm the
+              result and mark the Job Order done.
             </p>
           )}
         </div>

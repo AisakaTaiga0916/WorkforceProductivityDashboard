@@ -21,7 +21,7 @@ export type JobOrderApprovalAssignees = {
   preparedByAgentId: string | null;
   notedByAgentId: string | null;
   approvedByAgentId: string | null;
-  /** Second Approved By seat (same display label; General roster). */
+  /** Final confirmation seat, held by the Send Request To team lead. */
   approvedBy2AgentId: string | null;
 };
 
@@ -43,7 +43,7 @@ export type JobOrderApprovalMeta = JobOrderApprovalAssignees & {
   completed: Partial<Record<JobOrderApprovalStep, string>>;
   /** Intake: skip Noted By (requestor head) and start at Approved By. */
   skipNotedBy?: boolean;
-  /** Intake: skip first Approved By (send-to head); final Approved By still required. */
+  /** Legacy metadata only: skip first Approved By (send-to head). */
   skipApprovedBy?: boolean;
   /**
    * Chosen after prior seats green-lit, before the chain is fully DONE.
@@ -61,7 +61,7 @@ export type JobOrderApprovalMeta = JobOrderApprovalAssignees & {
   assistanceTeam?: JobOrderAssistanceTeam | null;
   /**
    * ISO timestamp when execution/assistance marked Job Done.
-   * Final Approved By (and customer confirmation) wait for this.
+   * The Confirmation Seat and subsequent requestor confirmation wait for this.
    */
   jobDoneAt?: string | null;
 };
@@ -107,15 +107,15 @@ export function parseJobOrderAssistanceTeam(raw: unknown): JobOrderAssistanceTea
 export const JOB_ORDER_APPROVAL_STEP_LABELS: Record<JobOrderApprovalStep, string> = {
   NOTED_BY: "NOTED BY",
   APPROVED_BY: "APPROVED BY",
-  APPROVED_BY_2: "APPROVED BY",
+  APPROVED_BY_2: "CONFIRMATION SEAT",
 };
 
 /** Form / ticket-control labels. */
 export const JOB_ORDER_APPROVAL_FIELD_LABELS: Record<keyof JobOrderApprovalAssignees, string> = {
   preparedByAgentId: "Submitted By",
-  notedByAgentId: "Noted By",
-  approvedByAgentId: "Approved By",
-  approvedBy2AgentId: "Approved By",
+  notedByAgentId: "1st Seat — Requestor Team Lead",
+  approvedByAgentId: "2nd Seat — Send Request To Team Lead",
+  approvedBy2AgentId: "3rd Seat — Confirmation by Send Request To Team Lead",
 };
 
 const LEGACY_STEP_ALIASES: Record<string, JobOrderProceduralStep> = {
@@ -187,7 +187,10 @@ export function parseJobOrderApprovalMeta(raw: unknown): JobOrderApprovalMeta | 
     preparedByAgentId: typeof o.preparedByAgentId === "string" ? o.preparedByAgentId : null,
     notedByAgentId: typeof o.notedByAgentId === "string" ? o.notedByAgentId : null,
     approvedByAgentId: typeof o.approvedByAgentId === "string" ? o.approvedByAgentId : null,
-    approvedBy2AgentId: typeof o.approvedBy2AgentId === "string" ? o.approvedBy2AgentId : null,
+    // The third seat is always the same Send Request To team lead as seat two.
+    // Legacy metadata may contain an independent approvedBy2AgentId; normalize it.
+    approvedBy2AgentId:
+      typeof o.approvedByAgentId === "string" ? o.approvedByAgentId : null,
     proceduralStep: normalizeProceduralStep(o.proceduralStep),
     completed,
     skipNotedBy: o.skipNotedBy === true,
@@ -226,7 +229,7 @@ export function hasJobOrderFirstApprovalCompleted(
   return JOB_ORDER_APPROVAL_STEPS.some((step) => Boolean(meta.completed[step]));
 }
 
-/** Final remaining procedural seat (the last Approver). */
+/** Final remaining procedural seat (the Confirmation Seat). */
 export function jobOrderLastApprovalStep(
   meta: Pick<JobOrderApprovalMeta, "skipNotedBy" | "skipApprovedBy"> | null | undefined,
 ): JobOrderApprovalStep | null {
@@ -268,11 +271,11 @@ export function isJobOrderCurrentStepLastApprover(
   return jobOrderLastApprovalStep(meta) === meta.proceduralStep;
 }
 
-/** True when Noted By and both Approved By seats are complete (green-lit). */
+/** First two seats are green-lit; execution can now be assigned before the confirmation seat. */
 export function isJobOrderProcedureGreenLit(
   meta: JobOrderApprovalMeta | null | undefined,
 ): boolean {
-  return meta?.proceduralStep === "DONE";
+  return isJobOrderExecutionWorkspaceOpen(meta);
 }
 
 export function jobOrderAssigneeFieldForStep(
@@ -315,43 +318,42 @@ export function nextJobOrderApprovalStep(
   return chain[idx + 1]!;
 }
 
-/** Only the ticket’s Assignment Board assignee may complete the current procedural step. */
+/** First two seats use the Assignment Board assignee; the final seat belongs to the configured send-to lead. */
 export function canCompleteJobOrderApprovalStep(opts: {
   meta: JobOrderApprovalMeta;
   actorAgentId: string | null;
   ticketAssignedAgentId: string | null;
   /** Required when completing the last Approver seat. */
   hasJobOutput?: boolean;
-  /** Required when completing the last Approver seat (Job Done first). */
+  /** Required when completing the Confirmation Seat. */
   hasJobDone?: boolean;
 }): { ok: true } | { ok: false; error: string } {
   const { meta, actorAgentId, ticketAssignedAgentId } = opts;
   if (meta.proceduralStep === "DONE") {
     return { ok: false, error: "All job order approval steps are already complete." };
   }
-  if (!ticketAssignedAgentId) {
-    return {
-      ok: false,
-      error: "Assign this request on the Assignment Board before completing the approval step.",
-    };
-  }
-  if (!actorAgentId || actorAgentId !== ticketAssignedAgentId) {
-    return {
-      ok: false,
-      error: "Only the assigned personnel can complete this approval step.",
-    };
-  }
-  if (isJobOrderCurrentStepLastApprover(meta)) {
-    if (!(opts.hasJobDone === true || isJobOrderJobDone(meta))) {
-      return {
-        ok: false,
-        error: "Mark Job Done before completing the final Approved By.",
-      };
+  const confirmationSeat = isJobOrderCurrentStepLastApprover(meta);
+  if (confirmationSeat) {
+    if (!actorAgentId || actorAgentId !== meta.approvedBy2AgentId) {
+      return { ok: false, error: "Only the Send Request To team lead can complete the Confirmation Seat." };
     }
     if (!opts.hasJobOutput) {
       return {
         ok: false,
-        error: "Upload Job Output before completing the final approval.",
+        error: "Upload Job Output before completing the Confirmation Seat.",
+      };
+    }
+  } else {
+    if (!ticketAssignedAgentId) {
+      return {
+        ok: false,
+        error: "Assign this request on the Assignment Board before completing the approval step.",
+      };
+    }
+    if (!actorAgentId || actorAgentId !== ticketAssignedAgentId) {
+      return {
+        ok: false,
+        error: "Only the assigned personnel can complete this approval step.",
       };
     }
   }
@@ -368,7 +370,7 @@ export function markJobOrderJobDone(meta: JobOrderApprovalMeta, atIso?: string):
   return { ...meta, jobDoneAt: atIso?.trim() || new Date().toISOString() };
 }
 
-/** Ready for customer confirmation: Job Done + full approval chain. */
+/** Ready for requestor confirmation after the Confirmation Seat marks Job Done. */
 export function isJobOrderReadyForConfirmation(
   meta: JobOrderApprovalMeta | null | undefined,
 ): boolean {
@@ -405,9 +407,9 @@ export function applyJobOrderApprovalAssignees(
         ? assignees.approvedByAgentId
         : meta.approvedByAgentId,
     approvedBy2AgentId:
-      assignees.approvedBy2AgentId !== undefined
-        ? assignees.approvedBy2AgentId
-        : meta.approvedBy2AgentId,
+      assignees.approvedByAgentId !== undefined
+        ? assignees.approvedByAgentId
+        : meta.approvedByAgentId,
   };
 }
 
@@ -501,7 +503,7 @@ export function isJobOrderAssistanceMember(
   return meta.assistanceTeam.workerAgentIds.includes(id);
 }
 
-/** Execution / Assistance team (or Admin) marks work complete → then final Approved By → confirmation. */
+/** Execution / Assistance team (or Admin) marks work complete → then the send-to lead confirms. */
 export function canMarkJobOrderDone(opts: {
   meta: JobOrderApprovalMeta | null | undefined;
   ticketStatus: string;
@@ -524,7 +526,7 @@ export function canMarkJobOrderDone(opts: {
       ok: false,
       error: isJobOrderReadyForConfirmation(opts.meta)
         ? "This Job Order is already marked done and awaiting customer confirmation."
-        : "Job Done is already recorded. Waiting on the final Approved By.",
+        : "Job Done is already recorded. Waiting on the Confirmation Seat.",
     };
   }
   if (

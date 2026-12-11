@@ -28,7 +28,7 @@ describe("RFP procedural approval chain", () => {
       "APPROVED_BY_FINANCE",
     ]);
     expect(defaultPaymentApprovalMeta().proceduralStep).toBe("NOTED_BY");
-    expect(paymentProceduralStatusLabel("NOTED_BY")).toBe("NOTED BY IS MISSING");
+    expect(paymentProceduralStatusLabel("NOTED_BY")).toBe("TO BE NOTED BY");
     expect(assigneeFieldForStep("NOTED_BY")).toBe("notedByAgentId");
     expect(assigneeFieldForStep("APPROVED_BY")).toBe("approvedByAgentId");
     expect(assigneeFieldForStep("APPROVED_BY_ACCOUNTING")).toBe("accountingAgentId");

@@ -25,7 +25,6 @@ import { listPendingTravelApprovalsForAgent } from "@/modules/work-plans/travel-
 import { AgentTicketDeepLink } from "@/components/AgentTicketDeepLink";
 import { AssigneeColorHighlight } from "@/components/ticket/AssigneeColorHighlight";
 import { OrchestrationQueueNav } from "@/components/OrchestrationQueueNav";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BRAND_TITLE } from "@/lib/brand";
 import { formatTicketPriorityLabel } from "@/modules/requests/ticket-priority-label";
 import { isRequestTypeId } from "@/modules/requests/request-types";
@@ -36,7 +35,6 @@ import {
   resolveAgentIdsForOrgChartSection,
 } from "@/modules/hierarchy/org-chart-section-roster";
 import {
-  roleUsesOrgChartSectionBoardScope,
   sectionScopedTicketWhere,
   resolveViewerOrgChartSectionScope,
   resolveOrgChartDownlineScopeForMergedUser,
@@ -84,6 +82,8 @@ import {
   loadJobOrderApprovalMetaMap,
   reconcileJobOrdersAwaitingExecutionAssignee,
 } from "@/modules/requests/job-order-approval-db";
+import { loadTeamLeadApprovalMetaMap } from "@/modules/requests/team-lead-approval-db";
+import type { TeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval";
 import { CompanyKanban } from "./company-kanban";
 import { RequestKanbanFlowToggle } from "./request-kanban-flow-toggle";
 import { AgentKpiKanbanFlow } from "./kpi-kanban-flow";
@@ -650,6 +650,7 @@ export default async function AgentHome({
   let boardRequisitionMetaById = new Map<string, ItemRequisitionApprovalMeta>();
   let boardFundTransferMetaById = new Map<string, FundTransferApprovalMeta>();
   let boardJobOrderMetaById = new Map<string, JobOrderApprovalMeta>();
+  let boardTeamLeadApprovalMetaById = new Map<string, TeamLeadApprovalMeta>();
   if (isBoard && ticketsBoardEnriched.length > 0) {
     const ids = ticketsBoardEnriched.map((t) => t.id);
     const rows = await prisma.$queryRaw<Array<{ id: string; request_type: string | null }>>`
@@ -662,6 +663,7 @@ export default async function AgentHome({
     boardRequisitionMetaById = await loadItemRequisitionApprovalMetaMap(ids);
     boardFundTransferMetaById = await loadFundTransferApprovalMetaMap(ids);
     boardJobOrderMetaById = await loadJobOrderApprovalMetaMap(ids);
+    boardTeamLeadApprovalMetaById = await loadTeamLeadApprovalMetaMap(ids);
 
     const joAwaitingExecutionIds = ids.filter((ticketId) => {
       if (boardRequestTypeById.get(ticketId) !== "JOB_ORDER") return false;
@@ -907,6 +909,12 @@ export default async function AgentHome({
             return jobOrderProceduralStatusLabel(
               boardJobOrderMetaById.get(t.id)?.proceduralStep ?? "NOTED_BY",
             );
+          }
+          if (
+            rt === "ISSUE_CONCERN_TICKET" &&
+            boardTeamLeadApprovalMetaById.get(t.id)?.status === "PENDING"
+          ) {
+            return "TO BE APPROVED BY";
           }
           return null;
         })(),

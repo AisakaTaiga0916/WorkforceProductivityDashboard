@@ -113,6 +113,16 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
     nextAssignees.approvedByAgentId = pickId(body.approvedByAgentId);
   }
 
+  const lockedFirstApprover = meta.approvedBy.find((seat) => seat.level === 1)?.agentId ?? null;
+  const proposedFirstApprover = nextAssignees.approvedBy?.find((seat) => seat.level === 1)?.agentId
+    ?? nextAssignees.approvedByAgentId;
+  if (proposedFirstApprover !== undefined && proposedFirstApprover !== lockedFirstApprover) {
+    return NextResponse.json(
+      { error: "The requestor's team lead is the required first approver and cannot be changed." },
+      { status: 403 },
+    );
+  }
+
   const agentIds = [
     nextAssignees.canvassedByAgentId,
     ...(nextAssignees.approvedBy ?? []).map((seat) => seat.agentId),
@@ -306,6 +316,13 @@ export async function handleUpdateItemRequisitionPricing(args: {
       { status: 400 },
     );
   }
+  const approvalMeta = await initItemRequisitionApprovalMetaIfNeeded(id);
+  if (!approvalMeta.completed.APPROVED_BY_1) {
+    return NextResponse.json(
+      { error: "The requestor's team lead must approve this requisition before canvass work starts." },
+      { status: 403 },
+    );
+  }
   if (!ticket.assignedAgentId || operatorAgentId !== ticket.assignedAgentId) {
     return NextResponse.json(
       { error: "Only the assigned personnel can fill price quotation, unit price, and total." },
@@ -346,7 +363,7 @@ export async function handleUpdateItemRequisitionPricing(args: {
     purposeOfRequest: existing.purposeOfRequest,
   });
 
-  const meta = await initItemRequisitionApprovalMetaIfNeeded(id);
+  const meta = approvalMeta;
 
   const updated = await prisma.ticket.update({
     where: { id },
@@ -364,8 +381,20 @@ export async function handleUpdateItemRequisitionPricing(args: {
   });
   canvassMeta.canvassedAt = new Date().toISOString();
   await saveItemRequisitionApprovalMeta(id, canvassMeta);
+  const nextApproverId = currentItemRequisitionStepBoardAssigneeId(canvassMeta);
+  const routing = proceduralBoardAssigneeWrite(nextApproverId, updated.assignedAgentId);
+  const routed = Object.keys(routing).length
+    ? await prisma.ticket.update({
+        where: { id },
+        data: { ...routing, status: "IN_PROGRESS", resolvedAt: null },
+        include: { team: true, assignedAgent: true },
+      })
+    : updated;
   await logActivity(id, "AGENT", "Canvass work recorded", "Pricing, supplier, terms, unit price, and total saved.");
-  return { ticket: updated, meta: canvassMeta };
+  if (nextApproverId) {
+    await logActivity(id, "SYSTEM", "Item requisition approval resumed", itemRequisitionProceduralStatusLabel(canvassMeta.proceduralStep) ?? undefined);
+  }
+  return { ticket: routed, meta: canvassMeta };
 }
 
 export async function handleUndoItemRequisitionCanvass(args: {

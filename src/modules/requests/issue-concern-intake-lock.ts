@@ -7,8 +7,8 @@
 export function issueConcernIntakeLockMessage(ticketNumber?: string | null): string {
   const ref = ticketNumber?.trim() ? ` (${ticketNumber.trim()})` : "";
   return (
-    `You already have an Issue/Concern ticket${ref} that is assigned, in progress, or awaiting confirmation. ` +
-    `Finish or close that ticket before creating another Issue/Concern ticket. ` +
+    `You already have a General Ticket${ref} that is assigned, in progress, or awaiting confirmation. ` +
+    `Finish or close that ticket before creating another General Ticket. ` +
     `You can still submit other request types (payment, requisition, fund transfer, job order).`
   );
 }

@@ -155,8 +155,7 @@ function NewTicketPageInner({
   const [modeOfPayment, setModeOfPayment] = useState("");
   const [deliveryOfCheck, setDeliveryOfCheck] = useState("");
   const [letAccountingHandlePaymentMode, setLetAccountingHandlePaymentMode] = useState(false);
-  const [draftRequestType, setDraftRequestType] =
-    useState<RequestTypeId>(DEFAULT_REQUEST_TYPE);
+  const [draftRequestType, setDraftRequestType] = useState<RequestTypeId>(DEFAULT_REQUEST_TYPE);
   const [hiddenRequestTypeIds, setHiddenRequestTypeIds] = useState<RequestTypeId[]>([]);
   const [hiddenRequestTypesReady, setHiddenRequestTypesReady] = useState(false);
   const urlRequestType = useMemo(() => {
@@ -171,8 +170,12 @@ function NewTicketPageInner({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/public/intake-request-types", { cache: "no-store" });
-        const data = (await res.json().catch(() => ({}))) as { hiddenTypeIds?: RequestTypeId[] };
+        const res = await fetch("/api/public/intake-request-types", {
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          hiddenTypeIds?: RequestTypeId[];
+        };
         if (cancelled) return;
         setHiddenRequestTypeIds(Array.isArray(data.hiddenTypeIds) ? data.hiddenTypeIds : []);
       } finally {
@@ -199,22 +202,13 @@ function NewTicketPageInner({
       if (mode === "modal") onControlledTypeChange?.(null);
       else router.replace("/tickets/new");
     }
-  }, [
-    hiddenRequestTypesReady,
-    activeRequestType,
-    hiddenRequestTypeIds,
-    router,
-    mode,
-    onControlledTypeChange,
-  ]);
+  }, [hiddenRequestTypesReady, activeRequestType, hiddenRequestTypeIds, router, mode, onControlledTypeChange]);
 
   const isPaymentRequest = activeRequestType === "REQUEST_FOR_PAYMENT";
   const isRequisitionRequest = activeRequestType === "ITEM_REQUISITION_SLIP";
   const isFundTransferRequest = activeRequestType === "FUND_TRANSFER_REQUEST";
   const isJobOrderRequest = activeRequestType === "JOB_ORDER";
-  const [requisitionItems, setRequisitionItems] = useState<RequisitionLineItem[]>([
-    emptyRequisitionLineItem(0),
-  ]);
+  const [requisitionItems, setRequisitionItems] = useState<RequisitionLineItem[]>([emptyRequisitionLineItem(0)]);
   const [jobOrderNatures, setJobOrderNatures] = useState<string[]>([]);
   const [jobOrderStartDate, setJobOrderStartDate] = useState("");
   const [jobOrderTargetDate, setJobOrderTargetDate] = useState("");
@@ -240,12 +234,8 @@ function NewTicketPageInner({
       optionKey?: string | null;
     }>
   >([]);
-  const [orgChartSectionOptions, setOrgChartSectionOptions] = useState<
-    OrgChartSectionOption[]
-  >([]);
-  const [requestorSectionOptions, setRequestorSectionOptions] = useState<
-    OrgChartSectionOption[]
-  >([]);
+  const [orgChartSectionOptions, setOrgChartSectionOptions] = useState<OrgChartSectionOption[]>([]);
+  const [requestorSectionOptions, setRequestorSectionOptions] = useState<OrgChartSectionOption[]>([]);
   const [sectionsLoading, setSectionsLoading] = useState(false);
   const [selectedRequestorOrgChartSectionId, setSelectedRequestorOrgChartSectionId] = useState("");
   const [selectedSendToOrgChartSectionId, setSelectedSendToOrgChartSectionId] = useState("");
@@ -259,8 +249,6 @@ function NewTicketPageInner({
   });
   const [skipPaymentNotedBy, setSkipPaymentNotedBy] = useState(false);
   const [skipPaymentApprovedBy, setSkipPaymentApprovedBy] = useState(false);
-  const [skipJobOrderNotedBy, setSkipJobOrderNotedBy] = useState(false);
-  const [skipJobOrderApprovedBy, setSkipJobOrderApprovedBy] = useState(false);
   const [fundTransferAssignees, setFundTransferAssignees] = useState({
     recommendingApprovalAgentId: "",
     approvedByAgentId: "",
@@ -285,14 +273,25 @@ function NewTicketPageInner({
   const [intake, setIntake] = useState<{
     canCreateIssueConcern: boolean;
     authProvider: string | null;
-    pendingConfirmation: { verificationHref: string; ticketNumber: string } | null;
+    pendingConfirmation: {
+      verificationHref: string;
+      ticketNumber: string;
+    } | null;
     message: string | null;
-  }>({ canCreateIssueConcern: true, authProvider: null, pendingConfirmation: null, message: null });
+  }>({
+    canCreateIssueConcern: true,
+    authProvider: null,
+    pendingConfirmation: null,
+    message: null,
+  });
   /** False until `/api/me/intake-lock` returns (Customer + Personnel as requestor). */
   const [intakeGateReady, setIntakeGateReady] = useState(true);
   const [companyTeams, setCompanyTeams] = useState<{ id: string; name: string }[]>([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
-  const [staffDesignatedCompany, setStaffDesignatedCompany] = useState<{ id: string; name: string } | null>(null);
+  const [staffDesignatedCompany, setStaffDesignatedCompany] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [staffDesignatedLoading, setStaffDesignatedLoading] = useState(false);
   const screenshotPreviews = useMemo(
     () =>
@@ -333,14 +332,15 @@ function NewTicketPageInner({
           canCreateTickets?: boolean;
           canCreateIssueConcern?: boolean;
           authProvider?: string | null;
-          pendingConfirmation?: { verificationHref: string; ticketNumber: string } | null;
+          pendingConfirmation?: {
+            verificationHref: string;
+            ticketNumber: string;
+          } | null;
           message?: string | null;
         };
         if (cancelled) return;
         const canCreateIssueConcern =
-          typeof j.canCreateIssueConcern === "boolean"
-            ? j.canCreateIssueConcern
-            : Boolean(j.canCreateTickets);
+          typeof j.canCreateIssueConcern === "boolean" ? j.canCreateIssueConcern : Boolean(j.canCreateTickets);
         setIntake({
           canCreateIssueConcern,
           authProvider: typeof j.authProvider === "string" ? j.authProvider : null,
@@ -372,7 +372,10 @@ function NewTicketPageInner({
       try {
         const res = await fetch("/api/public/companies", { cache: "no-store" });
         if (!res.ok || cancelled) return;
-        const list = (await res.json().catch(() => [])) as { id: string; name: string }[];
+        const list = (await res.json().catch(() => [])) as {
+          id: string;
+          name: string;
+        }[];
         if (cancelled || !Array.isArray(list)) return;
         setCompanyTeams(list);
       } catch {
@@ -394,7 +397,9 @@ function NewTicketPageInner({
       if (session?.user?.role === "Customer") return;
       setStaffDesignatedLoading(true);
       try {
-        const res = await fetch("/api/me/staff-designated-company", { cache: "no-store" });
+        const res = await fetch("/api/me/staff-designated-company", {
+          cache: "no-store",
+        });
         if (!res.ok || cancelled) return;
         const j = (await res.json().catch(() => ({}))) as {
           designatedCompanyTeamId?: string | null;
@@ -402,9 +407,7 @@ function NewTicketPageInner({
         };
         const id = typeof j.designatedCompanyTeamId === "string" ? j.designatedCompanyTeamId.trim() : null;
         const name = typeof j.designatedCompanyName === "string" ? j.designatedCompanyName.trim() : null;
-        setStaffDesignatedCompany(
-          id ? { id, name: name || id } : null,
-        );
+        setStaffDesignatedCompany(id ? { id, name: name || id } : null);
       } catch {
         if (!cancelled) setStaffDesignatedCompany(null);
       } finally {
@@ -424,16 +427,11 @@ function NewTicketPageInner({
 
   const isCustomer = session?.user?.role === "Customer";
   const isPersonnelIntake = session?.user?.role === "Personnel";
-  const isAdminStaffIntake =
-    isElevatedPlatformRole(session?.user?.role) || session?.user?.role === "Admin";
+  const isAdminStaffIntake = isElevatedPlatformRole(session?.user?.role) || session?.user?.role === "Admin";
   /** Admin/SuperAdmin use the same intake field layout as Personnel. */
   const isStaffRequestorIntake = isPersonnelIntake || isAdminStaffIntake;
   const canSetIntakeAssignees =
-    isStaffRequestorIntake &&
-    (isPaymentRequest ||
-      isFundTransferRequest ||
-      isJobOrderRequest ||
-      isRequisitionRequest);
+    isStaffRequestorIntake && (isPaymentRequest || isFundTransferRequest || isJobOrderRequest || isRequisitionRequest);
   const isRequestorIntakeLockRole = isTicketRequestorRole(session?.user?.role);
 
   useEffect(() => {
@@ -473,14 +471,10 @@ function NewTicketPageInner({
         setOrgChartSectionOptions(allSections);
         setRequestorSectionOptions(mineSections.length > 0 ? mineSections : allSections);
         setSelectedRequestorOrgChartSectionId((prev) => {
-          if (
-            prev &&
-            (mineSections.some((s) => s.id === prev) || allSections.some((s) => s.id === prev))
-          ) {
+          if (prev && (mineSections.some((s) => s.id === prev) || allSections.some((s) => s.id === prev))) {
             return prev;
           }
-          const def =
-            typeof mineJson.defaultSectionId === "string" ? mineJson.defaultSectionId.trim() : "";
+          const def = typeof mineJson.defaultSectionId === "string" ? mineJson.defaultSectionId.trim() : "";
           if (def) return def;
           return mineSections[0]?.id ?? "";
         });
@@ -501,10 +495,7 @@ function NewTicketPageInner({
     () => orgChartIntakeSendToDepartments(orgChartSectionOptions),
     [orgChartSectionOptions],
   );
-  const recommendedSendToName = useMemo(
-    () => recommendedSendToDepartmentName(activeRequestType),
-    [activeRequestType],
-  );
+  const recommendedSendToName = useMemo(() => recommendedSendToDepartmentName(activeRequestType), [activeRequestType]);
 
   useEffect(() => {
     if (!isStaffRequestorIntake || orgChartSectionOptions.length === 0) return;
@@ -564,9 +555,15 @@ function NewTicketPageInner({
     let cancelled = false;
 
     async function loadAnyCompanyAgents() {
-      const res = await fetch("/api/agents?anyCompany=1", { cache: "no-store" });
+      const res = await fetch("/api/agents?anyCompany=1", {
+        cache: "no-store",
+      });
       if (!res.ok) return [] as Array<{ id: string; name: string; email: string }>;
-      const rows = (await res.json()) as Array<{ id: string; name: string; email: string }>;
+      const rows = (await res.json()) as Array<{
+        id: string;
+        name: string;
+        email: string;
+      }>;
       return Array.isArray(rows) ? rows : [];
     }
 
@@ -587,8 +584,7 @@ function NewTicketPageInner({
     };
   }, [canSetIntakeAssignees]);
   /** Issue/Concern only — other request types stay creatable. */
-  const issueConcernLocked =
-    isRequestorIntakeLockRole && intakeGateReady && !intake.canCreateIssueConcern;
+  const issueConcernLocked = isRequestorIntakeLockRole && intakeGateReady && !intake.canCreateIssueConcern;
   const issueConcernSubmitLocked =
     isIssueConcernTicket(activeRequestType) &&
     isRequestorIntakeLockRole &&
@@ -598,10 +594,7 @@ function NewTicketPageInner({
   useEffect(() => {
     if (!issueConcernLocked) return;
     if (!isIssueConcernTicket(activeRequestType)) return;
-    setError(
-      intake.message ??
-        issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber),
-    );
+    setError(intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber));
     if (mode === "modal") onControlledTypeChange?.(null);
     else router.replace("/tickets/new");
   }, [
@@ -630,10 +623,7 @@ function NewTicketPageInner({
       return;
     }
     if (isIssueConcernTicket(id) && issueConcernLocked) {
-      setError(
-        intake.message ??
-          issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber),
-      );
+      setError(intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber));
       return;
     }
     setError(null);
@@ -642,8 +632,6 @@ function NewTicketPageInner({
     setLetAccountingHandlePaymentMode(false);
     setSkipPaymentNotedBy(false);
     setSkipPaymentApprovedBy(false);
-    setSkipJobOrderNotedBy(false);
-    setSkipJobOrderApprovedBy(false);
     setSelectedRequestorOrgChartSectionId("");
     setSelectedSendToOrgChartSectionId("");
     setUseCustomRequestingCompany(false);
@@ -657,8 +645,15 @@ function NewTicketPageInner({
       accountingAgentId: "",
       financeAgentId: "",
     });
-    setFundTransferAssignees({ recommendingApprovalAgentId: "", approvedByAgentId: "" });
-    setJobOrderAssignees({ notedByAgentId: "", approvedByAgentId: "", approvedBy2AgentId: "" });
+    setFundTransferAssignees({
+      recommendingApprovalAgentId: "",
+      approvedByAgentId: "",
+    });
+    setJobOrderAssignees({
+      notedByAgentId: "",
+      approvedByAgentId: "",
+      approvedBy2AgentId: "",
+    });
     setItemRequisitionAssignees({
       approvedBy1AgentId: "",
       approvedBy2AgentId: "",
@@ -700,11 +695,7 @@ function NewTicketPageInner({
   const sendRequestToOptions = useMemo(() => {
     if (!isStaffRequestorIntake) return [];
     const teams = [...companyTeams];
-    if (
-      isAdminStaffIntake &&
-      staffDesignatedCompany &&
-      !teams.some((t) => t.id === staffDesignatedCompany.id)
-    ) {
+    if (isAdminStaffIntake && staffDesignatedCompany && !teams.some((t) => t.id === staffDesignatedCompany.id)) {
       return [{ id: staffDesignatedCompany.id, name: staffDesignatedCompany.name }, ...teams];
     }
     return teams;
@@ -714,9 +705,7 @@ function NewTicketPageInner({
     setScreenshots((prev) => {
       const next = [...prev];
       for (const f of picked) {
-        const dup = next.some(
-          (p) => p.name === f.name && p.size === f.size && p.lastModified === f.lastModified,
-        );
+        const dup = next.some((p) => p.name === f.name && p.size === f.size && p.lastModified === f.lastModified);
         if (!dup) next.push(f);
       }
       return next.slice(0, MAX_SCREENSHOT_COUNT);
@@ -821,12 +810,9 @@ function NewTicketPageInner({
     setError(null);
     if (issueConcernSubmitLocked) {
       if (issueConcernLocked) {
-        setError(
-          intake.message ??
-            issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber),
-        );
+        setError(intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber));
       } else {
-        setError("Checking whether you can open a new Issue/Concern ticket… try again in a moment.");
+        setError("Checking whether you can open a new General Ticket… try again in a moment.");
       }
       return;
     }
@@ -881,13 +867,8 @@ function NewTicketPageInner({
             setLoading(false);
             return;
           }
-          if (
-            paymentModeRequiresBankDetails(modeOfPaymentValue, deliveryOfCheckValue) &&
-            !bankNameAccountNumber
-          ) {
-            setError(
-              "Bank name / account number is required for Online direct to Payee's Bank Account #.",
-            );
+          if (paymentModeRequiresBankDetails(modeOfPaymentValue, deliveryOfCheckValue) && !bankNameAccountNumber) {
+            setError("Bank name / account number is required for Online direct to Payee's Bank Account #.");
             setLoading(false);
             return;
           }
@@ -942,12 +923,12 @@ function NewTicketPageInner({
 
       if (isStaffRequestorIntake) {
         if (!selectedRequestorOrgChartSectionId.trim()) {
-          setError("Requesting team is required.");
+          setError("Department is required.");
           setLoading(false);
           return;
         }
         if (sendToMode === "department" && !selectedSendToOrgChartSectionId.trim()) {
-          setError("Send request to (team) is required.");
+          setError("Send Request To department is required.");
           setLoading(false);
           return;
         }
@@ -960,10 +941,8 @@ function NewTicketPageInner({
 
       if (canSetIntakeAssignees) {
         if (isPaymentRequest) {
-          const { notedByAgentId, approvedByAgentId, accountingAgentId, financeAgentId } =
-            paymentAssignees;
-          const needsSendToTeamLeader =
-            sendToMode === "department" && Boolean(selectedSendToOrgChartSectionId.trim());
+          const { notedByAgentId, approvedByAgentId, accountingAgentId, financeAgentId } = paymentAssignees;
+          const needsSendToTeamLeader = sendToMode === "department" && Boolean(selectedSendToOrgChartSectionId.trim());
           if (
             (!skipPaymentNotedBy && !notedByAgentId) ||
             (!skipPaymentApprovedBy && !approvedByAgentId) ||
@@ -995,36 +974,20 @@ function NewTicketPageInner({
             return;
           }
         } else if (isFundTransferRequest) {
-          if (
-            !fundTransferAssignees.recommendingApprovalAgentId ||
-            !fundTransferAssignees.approvedByAgentId
-          ) {
+          if (!fundTransferAssignees.recommendingApprovalAgentId || !fundTransferAssignees.approvedByAgentId) {
             setError("Recommending Approval and Approved By are required.");
             setLoading(false);
             return;
           }
         } else if (isJobOrderRequest) {
-          if (
-            (!skipJobOrderNotedBy && !jobOrderAssignees.notedByAgentId) ||
-            (!skipJobOrderApprovedBy && !jobOrderAssignees.approvedByAgentId) ||
-            !jobOrderAssignees.approvedBy2AgentId
-          ) {
-            setError(
-              [
-                skipJobOrderNotedBy ? null : "Noted By",
-                skipJobOrderApprovedBy ? null : "Approved By (Send-to)",
-                "Approved By",
-              ]
-                .filter(Boolean)
-                .join(", ") + " are required.",
-            );
+          if (!jobOrderAssignees.notedByAgentId || !jobOrderAssignees.approvedByAgentId) {
+            setError("Assign the requestor team lead and Send Request To team lead.");
             setLoading(false);
             return;
           }
           const roleIds = [
-            ...(skipJobOrderNotedBy ? [] : [jobOrderAssignees.notedByAgentId]),
-            ...(skipJobOrderApprovedBy ? [] : [jobOrderAssignees.approvedByAgentId]),
-            jobOrderAssignees.approvedBy2AgentId,
+            jobOrderAssignees.notedByAgentId,
+            jobOrderAssignees.approvedByAgentId,
           ].filter(Boolean);
           if (new Set(roleIds).size !== roleIds.length) {
             setError("Each approval role must be a different person.");
@@ -1043,7 +1006,9 @@ function NewTicketPageInner({
             itemRequisitionAssignees.approvedBy3AgentId,
           ].some((id) => !id.trim());
           if (missing) {
-            setError("Approved By #1, #2, and #3 must each have an agent. Check the approval preview or choose a person manually.");
+            setError(
+              "Approved By #1, #2, and #3 must each have an agent. Check the approval preview or choose a person manually.",
+            );
             setLoading(false);
             return;
           }
@@ -1057,10 +1022,7 @@ function NewTicketPageInner({
           target.append("inPaymentOf", inPaymentOf);
           target.append("accountTitle", accountTitle);
           target.append("amount", amount);
-          target.append(
-            "deferPaymentModeToAccounting",
-            letAccountingHandlePaymentMode ? "true" : "false",
-          );
+          target.append("deferPaymentModeToAccounting", letAccountingHandlePaymentMode ? "true" : "false");
           target.append("skipPaymentNotedBy", skipPaymentNotedBy ? "true" : "false");
           target.append("skipPaymentApprovedBy", skipPaymentApprovedBy ? "true" : "false");
           if (!letAccountingHandlePaymentMode) {
@@ -1129,16 +1091,12 @@ function NewTicketPageInner({
           target.append("startDate", jobOrderStartDate);
           target.append("targetDate", jobOrderTargetDate);
           target.append("expectedDuration", jobOrderExpectedDuration.trim());
-          target.append("skipJobOrderNotedBy", skipJobOrderNotedBy ? "true" : "false");
-          target.append("skipJobOrderApprovedBy", skipJobOrderApprovedBy ? "true" : "false");
         } else {
           target.natureOfConcern = jobOrderNatures;
           target.building = building;
           target.startDate = jobOrderStartDate;
           target.targetDate = jobOrderTargetDate;
           target.expectedDuration = jobOrderExpectedDuration.trim();
-          target.skipJobOrderNotedBy = skipJobOrderNotedBy;
-          target.skipJobOrderApprovedBy = skipJobOrderApprovedBy;
         }
       };
 
@@ -1203,10 +1161,6 @@ function NewTicketPageInner({
           if (skipPaymentNotedBy) delete cleaned.notedByAgentId;
           if (skipPaymentApprovedBy) delete cleaned.approvedByAgentId;
         }
-        if (isJobOrderRequest) {
-          if (skipJobOrderNotedBy) delete cleaned.notedByAgentId;
-          if (skipJobOrderApprovedBy) delete cleaned.approvedByAgentId;
-        }
         if (Object.keys(cleaned).length === 0) return;
         if (target instanceof FormData) {
           target.append("approvalAssignees", JSON.stringify(cleaned));
@@ -1239,12 +1193,10 @@ function NewTicketPageInner({
           }
         } else if (isStaffRequestorIntake) {
           fd.append("contactName", String(form.get("contactName") || "").trim());
-          fd.append("contactEmail", String(form.get("contactEmail") || "").trim());
           fd.append("branch", String(form.get("branch") || "").trim());
         } else {
           fd.append("companyTeamId", String(form.get("companyTeamId") || ""));
           fd.append("contactName", String(form.get("contactName") || "").trim());
-          fd.append("contactEmail", String(form.get("contactEmail") || "").trim());
         }
         for (const f of screenshots) {
           fd.append("screenshots", f);
@@ -1275,12 +1227,10 @@ function NewTicketPageInner({
           }
         } else if (isStaffRequestorIntake) {
           payload.contactName = String(form.get("contactName") || "").trim();
-          payload.contactEmail = String(form.get("contactEmail") || "").trim();
           payload.branch = String(form.get("branch") || "").trim();
         } else {
           payload.companyTeamId = String(form.get("companyTeamId") || "");
           payload.contactName = String(form.get("contactName") || "").trim();
-          payload.contactEmail = String(form.get("contactEmail") || "").trim();
         }
         res = await fetch("/api/tickets", {
           method: "POST",
@@ -1293,7 +1243,7 @@ function NewTicketPageInner({
         setError(
           res.status === 409 && typeof data.error === "string"
             ? data.error
-            : data.error ?? "Could not create ticket.",
+            : (data.error ?? "Could not create ticket."),
         );
         return;
       }
@@ -1307,131 +1257,111 @@ function NewTicketPageInner({
   }
 
   const intakeBody = (
-      <>
-        {mode === "page" ? (
-          <div className="mb-4 rounded-md border border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)]">
-            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-orange-400">
-              {BRAND_TITLE} · Request intake
-            </p>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-100">
-              {showTypeSelection ? "Choose request type" : "Submit a request"}
-            </h1>
-            {!showTypeSelection && activeRequestType ? (
-              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                Type:{" "}
-                <span className="font-semibold text-zinc-900 dark:text-zinc-200">
-                  {requestTypeLabel(activeRequestType)}
-                </span>
-                {" · "}
-                <button
-                  type="button"
-                  onClick={goToTypeSelection}
-                  className="font-semibold text-orange-700 underline-offset-2 hover:underline dark:text-orange-300"
-                >
-                  Change type
-                </button>
-              </p>
-            ) : null}
-          </div>
-        ) : showTypeSelection ? null : (
-          <div className="mb-3 pr-8">
-            <h2 className="text-left text-lg font-bold text-zinc-950 dark:text-zinc-100">
-              Submit a request
-            </h2>
-            {activeRequestType ? (
-              <p className="mt-1 text-left text-sm text-zinc-600 dark:text-zinc-400">
+    <>
+      {mode === "page" ? (
+        <div className="mb-4 rounded-md border border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)]">
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-orange-400">
+            {BRAND_TITLE} · Request intake
+          </p>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-100">
+            {showTypeSelection ? "Choose request type" : "Submit a request"}
+          </h1>
+          {!showTypeSelection && activeRequestType ? (
+            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+              Type:{" "}
+              <span className="font-semibold text-zinc-900 dark:text-zinc-200">
                 {requestTypeLabel(activeRequestType)}
-              </p>
-            ) : null}
-          </div>
-        )}
-
-        {isRequestorIntakeLockRole && !intakeGateReady ? (
-          <div className="mb-4 rounded-md border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700 dark:border-zinc-700/80 dark:bg-[#10100f] dark:text-zinc-300">
-            Checking whether you already have an Issue/Concern ticket in progress…
-          </div>
-        ) : null}
-
-        {issueConcernLocked && intake.pendingConfirmation ? (
-          <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100">
-            <p className="font-semibold">
-              Issue/Concern locked — ticket {intake.pendingConfirmation.ticketNumber}
-            </p>
-            <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-200/90">
-              {intake.message ??
-                issueConcernIntakeLockMessage(intake.pendingConfirmation.ticketNumber)}
-            </p>
-            <Link
-              href={intake.pendingConfirmation.verificationHref}
-              className="mt-3 inline-flex text-sm font-semibold text-orange-700 underline-offset-4 hover:underline dark:text-orange-300"
-            >
-              {intake.pendingConfirmation.verificationHref.includes("/verification")
-                ? "Go to confirmation"
-                : "Open ticket"}
-            </Link>
-          </div>
-        ) : issueConcernLocked ? (
-          <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100">
-            <p className="font-semibold">Issue/Concern tickets are temporarily locked</p>
-            <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-200/90">
-              {intake.message ?? issueConcernIntakeLockMessage()}
-            </p>
-            <Link
-              href={myTicketsHref}
-              className="mt-3 inline-flex text-sm font-semibold text-orange-700 underline-offset-4 hover:underline dark:text-orange-300"
-            >
-              {isPersonnelIntake ? "Open my ticket dashboard" : "Open my tickets"}
-            </Link>
-          </div>
-        ) : null}
-
-        <Card
-          className={cn(
-            "rounded-md border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)] sm:p-5",
-            mode === "modal" &&
-              "border-0 bg-transparent p-0 shadow-none dark:border-0 dark:bg-transparent dark:shadow-none",
-          )}
-        >
-          {showTypeSelection ? (
-            <RequestTypeSelection
-              value={draftRequestType}
-              onChange={setDraftRequestType}
-              onContinue={goToRequestType}
-              disabled={!intakeGateReady && isRequestorIntakeLockRole}
-              hiddenTypeIds={hiddenRequestTypeIds}
-              disabledTypeIds={issueConcernLocked ? (["ISSUE_CONCERN_TICKET"] as const) : []}
-              disabledTypeHint={
-                issueConcernLocked
-                  ? (intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber))
-                  : null
-              }
-            />
-          ) : showRequestForm && activeRequestType ? (
-          <form onSubmit={onSubmit} className="space-y-4">
-            <input type="hidden" name="requestType" value={activeRequestType ?? DEFAULT_REQUEST_TYPE} />
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-zinc-50/80 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950/40">
-              <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Step 2 · {requestTypeLabel(activeRequestType)}
-              </p>
+              </span>
+              {" · "}
               <button
                 type="button"
                 onClick={goToTypeSelection}
-                className="text-xs font-semibold text-orange-700 hover:underline dark:text-orange-300"
+                className="font-semibold text-orange-700 underline-offset-2 hover:underline dark:text-orange-300"
               >
-                Back to type selection
+                Change type
               </button>
-            </div>
+            </p>
+          ) : null}
+        </div>
+      ) : showTypeSelection ? null : (
+        <div className="mb-3 pr-8">
+          <h2 className="text-left text-lg font-bold text-zinc-950 dark:text-zinc-100">Submit a request</h2>
+          {activeRequestType ? (
+            <p className="mt-1 text-left text-sm text-zinc-600 dark:text-zinc-400">
+              {requestTypeLabel(activeRequestType)}
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      {isRequestorIntakeLockRole && !intakeGateReady ? (
+        <div className="mb-4 rounded-md border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700 dark:border-zinc-700/80 dark:bg-[#10100f] dark:text-zinc-300">
+          Checking whether you already have a General Ticket in progress…
+        </div>
+      ) : null}
+
+      {issueConcernLocked && intake.pendingConfirmation ? (
+        <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100">
+          <p className="font-semibold">General Ticket locked — ticket {intake.pendingConfirmation.ticketNumber}</p>
+          <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-200/90">
+            {intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation.ticketNumber)}
+          </p>
+          <Link
+            href={intake.pendingConfirmation.verificationHref}
+            className="mt-3 inline-flex text-sm font-semibold text-orange-700 underline-offset-4 hover:underline dark:text-orange-300"
+          >
+            {intake.pendingConfirmation.verificationHref.includes("/verification")
+              ? "Go to confirmation"
+              : "Open ticket"}
+          </Link>
+        </div>
+      ) : issueConcernLocked ? (
+        <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100">
+          <p className="font-semibold">General Tickets are temporarily locked</p>
+          <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-200/90">
+            {intake.message ?? issueConcernIntakeLockMessage()}
+          </p>
+          <Link
+            href={myTicketsHref}
+            className="mt-3 inline-flex text-sm font-semibold text-orange-700 underline-offset-4 hover:underline dark:text-orange-300"
+          >
+            {isPersonnelIntake ? "Open my ticket dashboard" : "Open my tickets"}
+          </Link>
+        </div>
+      ) : null}
+
+      <Card
+        className={cn(
+          "rounded-md border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)] sm:p-5",
+          mode === "modal" &&
+            "border-0 bg-transparent p-0 shadow-none dark:border-0 dark:bg-transparent dark:shadow-none",
+        )}
+      >
+        {showTypeSelection ? (
+          <RequestTypeSelection
+            value={draftRequestType}
+            onChange={setDraftRequestType}
+            onContinue={goToRequestType}
+            disabled={!intakeGateReady && isRequestorIntakeLockRole}
+            hiddenTypeIds={hiddenRequestTypeIds}
+            disabledTypeIds={issueConcernLocked ? (["ISSUE_CONCERN_TICKET"] as const) : []}
+            disabledTypeHint={
+              issueConcernLocked
+                ? (intake.message ?? issueConcernIntakeLockMessage(intake.pendingConfirmation?.ticketNumber))
+                : null
+            }
+          />
+        ) : showRequestForm && activeRequestType ? (
+          <form onSubmit={onSubmit} className="space-y-4">
+            <input type="hidden" name="requestType" value={activeRequestType ?? DEFAULT_REQUEST_TYPE} />
 
             {!isStaffRequestorIntake ? (
               <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                Priority level{" "}
-                <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                Priority level <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                 <Select
                   name="priority"
                   value={priority}
-                  onChange={(e) =>
-                    setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH" | "URGENT")
-                  }
+                  onChange={(e) => setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH" | "URGENT")}
                   className="mt-1.5 border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 >
                   <option value="LOW">Low</option>
@@ -1446,38 +1376,70 @@ function NewTicketPageInner({
             ) : null}
             {isStaffRequestorIntake ? (
               <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="block min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    {isPaymentRequest
-                      ? "REQUESTED BY:"
-                      : isFundTransferRequest || isJobOrderRequest
-                        ? "PREPARED BY:"
-                        : "Requestor"}
-                    <Input
-                      name="contactName"
-                      required
-                      maxLength={200}
-                      defaultValue={
-                        session?.user?.name?.trim() ||
-                        (session?.user?.email?.includes("@") ? session.user.email.split("@")[0] : "") ||
-                        ""
-                      }
-                      autoComplete="name"
-                      className="mt-1.5 border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    />
-                  </label>
-                  <label className="block min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Email
-                    <Input
-                      type="email"
-                      name="contactEmail"
-                      required
-                      defaultValue={session?.user?.email?.trim() ?? ""}
-                      autoComplete="email"
-                      className="mt-1.5 border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    />
-                  </label>
-                </div>
+                <section className="space-y-3 rounded-lg border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-700 dark:bg-zinc-950/30 sm:p-4">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
+                    Requestor information
+                  </h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Requestor name</span>
+                      <div className="mt-1.5 flex h-10 items-center truncate rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
+                        {session?.user?.name?.trim() ||
+                          (session?.user?.email?.includes("@") ? session.user.email.split("@")[0] : "") ||
+                          "—"}
+                      </div>
+                      <input
+                        type="hidden"
+                        name="contactName"
+                        value={session?.user?.name?.trim() ||
+                          (session?.user?.email?.includes("@") ? session.user.email.split("@")[0] : "") ||
+                          "User"}
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Company</span>
+                      <div className="mt-1.5 flex h-10 items-center truncate rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
+                        {staffDesignatedLoading
+                          ? "Loading…"
+                          : staffDesignatedCompany?.name?.trim() || "Not yet assigned"}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {isPaymentRequest ? (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700">
+                    <label className="flex cursor-pointer select-none items-center gap-2 text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                      <input
+                        type="checkbox"
+                        checked={useCustomRequestingCompany}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setUseCustomRequestingCompany(checked);
+                          if (!checked) {
+                            setSelectedRequestingCompanyTeamId("");
+                            setPaymentAssignees((prev) => ({ ...prev, accountingAgentId: "" }));
+                          }
+                        }}
+                        className="size-3.5 accent-orange-600"
+                      />
+                      Use a different requesting company
+                    </label>
+                    {useCustomRequestingCompany ? (
+                      <select
+                        id="intake-requesting-company"
+                        name="requestingCompanyTeamId"
+                        value={selectedRequestingCompanyTeamId}
+                        onChange={(e) => setSelectedRequestingCompanyTeamId(e.target.value)}
+                        disabled={companiesLoading}
+                        className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      >
+                        <option value="">{companiesLoading ? "Loading companies…" : "Select requesting company"}</option>
+                        {sendRequestToOptions.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                      </select>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex min-w-0 flex-col gap-1.5">
@@ -1485,7 +1447,7 @@ function NewTicketPageInner({
                       htmlFor="intake-requestor-section"
                       className="flex h-5 items-center text-sm font-medium text-zinc-800 dark:text-zinc-200"
                     >
-                      Requesting team
+                      Department
                     </label>
                     <select
                       id="intake-requestor-section"
@@ -1496,9 +1458,7 @@ function NewTicketPageInner({
                       disabled={sectionsLoading}
                       className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                     >
-                      <option value="">
-                        {sectionsLoading ? "Loading teams…" : "Select requesting team"}
-                      </option>
+                      <option value="">{sectionsLoading ? "Loading departments…" : "Select department"}</option>
                       {requestorSectionOptions.map((section) => (
                         <option key={section.id} value={section.id}>
                           {section.name}
@@ -1506,67 +1466,94 @@ function NewTicketPageInner({
                       ))}
                     </select>
                   </div>
-                  {isPaymentRequest ? (
-                    <div className="flex min-w-0 flex-col gap-1.5">
-                      <label className="flex h-5 cursor-pointer select-none items-center gap-2 text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                        <input
-                          type="checkbox"
-                          checked={useCustomRequestingCompany}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setUseCustomRequestingCompany(checked);
-                            if (!checked) {
-                              setSelectedRequestingCompanyTeamId("");
-                              setPaymentAssignees((prev) => ({
-                                ...prev,
-                                accountingAgentId: "",
-                              }));
-                            }
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex h-5 items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Send Request To</span>
+                      <div
+                        role="tablist"
+                        aria-label="Send request to company or department"
+                        className="inline-flex rounded-lg border border-orange-300/80 bg-orange-100 p-0.5 text-xs font-semibold dark:border-orange-500/35 dark:bg-orange-950/40"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={sendToMode === "company"}
+                          onClick={() => {
+                            setSendToMode("company");
+                            setSelectedSendToOrgChartSectionId("");
+                            setPaymentAssignees((prev) => ({
+                              ...prev,
+                              financeAgentId: "",
+                            }));
                           }}
-                          className="size-3.5 accent-orange-600"
-                        />
-                        Company
-                      </label>
-                      {useCustomRequestingCompany ? (
-                        <select
-                          id="intake-requesting-company"
-                          name="requestingCompanyTeamId"
-                          value={selectedRequestingCompanyTeamId}
-                          onChange={(e) => setSelectedRequestingCompanyTeamId(e.target.value)}
-                          disabled={companiesLoading}
-                          className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                          className={
+                            sendToMode === "company"
+                              ? "rounded-md bg-orange-600 px-2.5 py-1 text-white"
+                              : "rounded-md px-2.5 py-1 text-orange-950/80 hover:bg-orange-200/60 dark:text-orange-100/90 dark:hover:bg-orange-900/50"
+                          }
                         >
-                          <option value="">
-                            {companiesLoading ? "Loading companies…" : "Select requesting company"}
-                          </option>
-                          {sendRequestToOptions.map((team) => (
-                            <option key={team.id} value={team.id}>
-                              {team.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="box-border flex h-10 w-full items-center truncate rounded-lg border border-zinc-300 bg-zinc-50 px-3 text-sm leading-none text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-400">
-                          {staffDesignatedLoading
-                            ? "Loading…"
-                            : staffDesignatedCompany?.name?.trim()
-                              ? staffDesignatedCompany.name
-                              : "Not yet assigned"}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex min-w-0 flex-col gap-1.5">
-                      <span className="flex h-5 items-center text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                        Company
-                      </span>
-                      <div className="box-border flex h-10 w-full items-center truncate rounded-lg border border-zinc-300 bg-zinc-50 px-3 text-sm leading-none text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
-                        {staffDesignatedLoading
-                          ? "Loading…"
-                          : staffDesignatedCompany?.name?.trim() || "Not yet assigned"}
+                          Company
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={sendToMode === "department"}
+                          onClick={() => setSendToMode("department")}
+                          className={
+                            sendToMode === "department"
+                              ? "rounded-md bg-orange-600 px-2.5 py-1 text-white"
+                              : "rounded-md px-2.5 py-1 text-orange-950/80 hover:bg-orange-200/60 dark:text-orange-100/90 dark:hover:bg-orange-900/50"
+                          }
+                        >
+                          Department
+                        </button>
                       </div>
                     </div>
-                  )}
+                    {sendToMode === "company" ? (
+                      <select
+                        id="intake-send-request-to-company"
+                        required
+                        value={selectedSendToCompanyTeamId}
+                        onChange={(e) => setSelectedSendToCompanyTeamId(e.target.value)}
+                        disabled={companiesLoading}
+                        className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      >
+                        <option value="">{companiesLoading ? "Loading companies…" : "Select a company"}</option>
+                        {sendRequestToOptions.map((team) => (
+                          <option key={team.id} value={team.id}>
+                            {team.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <select
+                        id="intake-send-request-to-department"
+                        required
+                        value={selectedSendToOrgChartSectionId}
+                        onChange={(e) => setSelectedSendToOrgChartSectionId(e.target.value)}
+                        disabled={sectionsLoading}
+                        className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      >
+                        <option value="">{sectionsLoading ? "Loading departments…" : "Select a department"}</option>
+                        {sendToDepartments.map((section) => (
+                          <option key={section.id} value={section.id}>
+                            {section.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {sendToMode === "department" && recommendedSendToName ? (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        Recommended for {requestTypeLabel(activeRequestType!)}:{" "}
+                        <span className="font-medium text-orange-700 dark:text-orange-300">
+                          {recommendedSendToName}
+                        </span>
+                        {findOrgChartSectionByName(orgChartSectionOptions, recommendedSendToName)
+                          ? null
+                          : " (not found in Manage teams yet)"}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1575,8 +1562,7 @@ function NewTicketPageInner({
                       htmlFor="intake-branch"
                       className="flex h-5 items-center text-sm font-medium text-zinc-800 dark:text-zinc-200"
                     >
-                      Branch{" "}
-                      <span className="ml-1 font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                      Branch <span className="ml-1 font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                     </label>
                     <input
                       id="intake-branch"
@@ -1587,14 +1573,11 @@ function NewTicketPageInner({
                     />
                   </div>
                   <label className="block min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Priority level{" "}
-                    <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                    Priority level <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                     <Select
                       name="priority"
                       value={priority}
-                      onChange={(e) =>
-                        setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH" | "URGENT")
-                      }
+                      onChange={(e) => setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH" | "URGENT")}
                       className="mt-1.5 border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                     >
                       <option value="LOW">Low</option>
@@ -1608,146 +1591,50 @@ function NewTicketPageInner({
                   </label>
                 </div>
 
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                      Send request to
-                    </span>
-                    <div
-                      role="tablist"
-                      aria-label="Send request to company or team"
-                      className="inline-flex rounded-lg border border-orange-300/80 bg-orange-100 p-0.5 text-xs font-semibold dark:border-orange-500/35 dark:bg-orange-950/40"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={sendToMode === "company"}
-                        onClick={() => {
-                          setSendToMode("company");
-                          setSelectedSendToOrgChartSectionId("");
-                          setPaymentAssignees((prev) => ({ ...prev, financeAgentId: "" }));
-                        }}
-                        className={
-                          sendToMode === "company"
-                            ? "rounded-md bg-orange-600 px-2.5 py-1 text-white"
-                            : "rounded-md px-2.5 py-1 text-orange-950/80 hover:bg-orange-200/60 dark:text-orange-100/90 dark:hover:bg-orange-900/50"
-                        }
-                      >
-                        Company
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={sendToMode === "department"}
-                        onClick={() => {
-                          setSendToMode("department");
-                        }}
-                        className={
-                          sendToMode === "department"
-                            ? "rounded-md bg-orange-600 px-2.5 py-1 text-white"
-                            : "rounded-md px-2.5 py-1 text-orange-950/80 hover:bg-orange-200/60 dark:text-orange-100/90 dark:hover:bg-orange-900/50"
-                        }
-                      >
-                        Team
-                      </button>
-                    </div>
-                  </div>
-                  {sendToMode === "company" ? (
-                    <select
-                      id="intake-send-request-to-company"
-                      required
-                      value={selectedSendToCompanyTeamId}
-                      onChange={(e) => setSelectedSendToCompanyTeamId(e.target.value)}
-                      disabled={companiesLoading}
-                      className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    >
-                      <option value="">
-                        {companiesLoading ? "Loading companies…" : "Select a company"}
-                      </option>
-                      {sendRequestToOptions.map((team) => (
-                        <option key={team.id} value={team.id}>
-                          {team.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      id="intake-send-request-to-department"
-                      required
-                      value={selectedSendToOrgChartSectionId}
-                      onChange={(e) => setSelectedSendToOrgChartSectionId(e.target.value)}
-                      disabled={sectionsLoading}
-                      className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 focus:border-orange-500 focus:ring disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    >
-                      <option value="">
-                        {sectionsLoading ? "Loading teams…" : "Select a team"}
-                      </option>
-                      {sendToDepartments.map((section) => (
-                        <option key={section.id} value={section.id}>
-                          {section.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {sendToMode === "department" && recommendedSendToName ? (
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Recommended for {requestTypeLabel(activeRequestType!)}:{" "}
-                      <span className="font-medium text-orange-700 dark:text-orange-300">
-                        {recommendedSendToName}
-                      </span>
-                      {findOrgChartSectionByName(orgChartSectionOptions, recommendedSendToName)
-                        ? null
-                        : " (not found in Manage teams yet)"}
-                    </p>
-                  ) : null}
-                  {sendToMode === "department" ? (
-                    <input
-                      type="hidden"
-                      name="orgChartSectionId"
-                      value={selectedSendToOrgChartSectionId}
-                    />
-                  ) : null}
-                </div>
+                <input
+                  type="hidden"
+                  name="orgChartSectionId"
+                  value={sendToMode === "department" ? selectedSendToOrgChartSectionId : ""}
+                />
               </>
             ) : (
               <>
-                <div>
-                  <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    {isFundTransferRequest || isJobOrderRequest ? "Prepared By" : "Requestor"}
-                  </span>
-                  <div className="mt-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
-                    {session?.user?.name?.trim() ||
-                      (session?.user?.email?.includes("@") ? session.user.email.split("@")[0] : null) ||
-                      "—"}
+                <section className="space-y-3 rounded-lg border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-700 dark:bg-zinc-950/30 sm:p-4">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
+                    Requestor information
+                  </h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Requestor name</span>
+                      <div className="mt-1.5 flex h-10 items-center truncate rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
+                        {session?.user?.name?.trim() ||
+                          (session?.user?.email?.includes("@") ? session.user.email.split("@")[0] : null) ||
+                          "—"}
+                      </div>
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <label
+                        htmlFor="intake-assigned-company"
+                        className="flex h-5 items-center text-sm font-medium text-zinc-800 dark:text-zinc-200"
+                      >
+                        Company
+                      </label>
+                      <input
+                        id="intake-assigned-company"
+                        name="assignedCompanyText"
+                        required
+                        maxLength={500}
+                        readOnly
+                        autoComplete="organization"
+                        defaultValue={portalCustomer?.companyName?.trim() ?? ""}
+                        placeholder="No company assigned"
+                        className="box-border h-10 w-full cursor-default rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-sm leading-none text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-300"
+                      />
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Email</span>
-                  <div className="mt-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-100">
-                    {session?.user?.email?.trim() || "—"}
-                  </div>
-                </div>
+                </section>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-1.5">
-                    <label
-                      htmlFor="intake-assigned-company"
-                      className="flex h-5 items-center text-sm font-medium text-zinc-800 dark:text-zinc-200"
-                    >
-                      Assigned Company
-                    </label>
-                    <input
-                      id="intake-assigned-company"
-                      name="assignedCompanyText"
-                      required
-                      maxLength={500}
-                      autoComplete="organization"
-                      defaultValue={portalCustomer?.companyName?.trim() ?? ""}
-                      placeholder="Type your company / SBU (e.g. AGC, ALI, MCHISI LPG)"
-                      className="box-border h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm leading-none text-zinc-900 outline-none ring-orange-500/40 placeholder:text-zinc-500 focus:border-orange-500 focus:ring dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    />
-                  </div>
-
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <label
                       htmlFor="intake-customer-branch"
@@ -1768,8 +1655,8 @@ function NewTicketPageInner({
                   </div>
                 </div>
                 <p className="text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
-                  Use a roster SBU name when you can (e.g. AGC, ALI). If it does not match, your request still
-                  registers and is queued for admin routing. Your profile company is updated when you submit.
+                  Use a roster SBU name when you can (e.g. AGC, ALI). If it does not match, your request still registers
+                  and is queued for admin routing. Your profile company is updated when you submit.
                 </p>
                 {googleOAuthCustomer ? (
                   <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
@@ -1834,8 +1721,7 @@ function NewTicketPageInner({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Account title{" "}
-                    <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                    Account title <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                     <Input
                       name="accountTitle"
                       maxLength={200}
@@ -1877,9 +1763,9 @@ function NewTicketPageInner({
                     <span className="font-medium">Let Bookkeeper and Accounting handle it</span>
                     <span className="mt-0.5 block text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       Hides Mode of payment. After Noted By
-                      {skipPaymentApprovedBy ? "" : " and Approved By"} are done, the bookkeeper sets mode of
-                      payment on the ticket. Prepared by Bookkeeper is assigned on the ticket; Approved By
-                      Accounting stays locked to the send-to team leader.
+                      {skipPaymentApprovedBy ? "" : " and Approved By"} are done, the bookkeeper sets mode of payment on
+                      the ticket. Prepared by Bookkeeper is assigned on the ticket; Approved By Accounting stays locked
+                      to the send-to team leader.
                     </span>
                   </span>
                 </label>
@@ -1934,9 +1820,7 @@ function NewTicketPageInner({
                       <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
                         Bank name / account number
                         {!paymentModeRequiresBankDetails(modeOfPayment, deliveryOfCheck) ? (
-                          <span className="ml-1 text-xs font-normal text-zinc-500 dark:text-zinc-400">
-                            (optional)
-                          </span>
+                          <span className="ml-1 text-xs font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                         ) : null}
                         <Input
                           name="bankNameAccountNumber"
@@ -1950,15 +1834,14 @@ function NewTicketPageInner({
                   </>
                 ) : (
                   <p className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-600 dark:bg-zinc-900/40 dark:text-zinc-400">
-                    Mode of payment, delivery of check, and bank details will appear on the ticket
-                    details for Accounting to complete.
+                    Mode of payment, delivery of check, and bank details will appear on the ticket details for
+                    Accounting to complete.
                   </p>
                 )}
 
                 <div>
                   <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Additional notes{" "}
-                    <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                    Additional notes <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                     <Textarea
                       name="issue"
                       rows={3}
@@ -1975,9 +1858,7 @@ function NewTicketPageInner({
                   <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Requisition details</p>
                   <button
                     type="button"
-                    onClick={() =>
-                      setRequisitionItems((prev) => [...prev, emptyRequisitionLineItem(prev.length)])
-                    }
+                    onClick={() => setRequisitionItems((prev) => [...prev, emptyRequisitionLineItem(prev.length)])}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500"
                   >
                     <Plus className="size-3.5" aria-hidden />
@@ -1998,9 +1879,7 @@ function NewTicketPageInner({
                         {requisitionItems.length > 1 ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              setRequisitionItems((prev) => prev.filter((_, i) => i !== index))
-                            }
+                            onClick={() => setRequisitionItems((prev) => prev.filter((_, i) => i !== index))}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
                             aria-label={`Remove line item ${index + 1}`}
                           >
@@ -2019,9 +1898,7 @@ function NewTicketPageInner({
                             value={item.itemNumber}
                             onChange={(e) =>
                               setRequisitionItems((prev) =>
-                                prev.map((row, i) =>
-                                  i === index ? { ...row, itemNumber: e.target.value } : row,
-                                ),
+                                prev.map((row, i) => (i === index ? { ...row, itemNumber: e.target.value } : row)),
                               )
                             }
                             placeholder={String(index + 1)}
@@ -2038,9 +1915,7 @@ function NewTicketPageInner({
                             value={item.quantity}
                             onChange={(e) =>
                               setRequisitionItems((prev) =>
-                                prev.map((row, i) =>
-                                  i === index ? { ...row, quantity: e.target.value } : row,
-                                ),
+                                prev.map((row, i) => (i === index ? { ...row, quantity: e.target.value } : row)),
                               )
                             }
                             placeholder="e.g. 10"
@@ -2054,9 +1929,7 @@ function NewTicketPageInner({
                             value={item.unit}
                             onChange={(e) =>
                               setRequisitionItems((prev) =>
-                                prev.map((row, i) =>
-                                  i === index ? { ...row, unit: e.target.value } : row,
-                                ),
+                                prev.map((row, i) => (i === index ? { ...row, unit: e.target.value } : row)),
                               )
                             }
                             className="mt-1.5 border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
@@ -2078,9 +1951,7 @@ function NewTicketPageInner({
                           value={item.particular}
                           onChange={(e) =>
                             setRequisitionItems((prev) =>
-                              prev.map((row, i) =>
-                                i === index ? { ...row, particular: e.target.value } : row,
-                              ),
+                              prev.map((row, i) => (i === index ? { ...row, particular: e.target.value } : row)),
                             )
                           }
                           placeholder="Describe the item, material, or specification"
@@ -2108,9 +1979,7 @@ function NewTicketPageInner({
               </div>
             ) : isFundTransferRequest ? (
               <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-zinc-700 dark:bg-zinc-950/30 sm:p-4">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Fund transfer details
-                </p>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Fund transfer details</p>
 
                 <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
                   Fund transfer amount
@@ -2125,9 +1994,7 @@ function NewTicketPageInner({
                 </label>
 
                 <div className="space-y-3 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/50">
-                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    From
-                  </p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">From</p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
                       Account name
@@ -2153,9 +2020,7 @@ function NewTicketPageInner({
                 </div>
 
                 <div className="space-y-3 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/50">
-                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    To
-                  </p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">To</p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
                       Account name
@@ -2222,17 +2087,11 @@ function NewTicketPageInner({
               </div>
             ) : isJobOrderRequest ? (
               <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-zinc-700 dark:bg-zinc-950/30 sm:p-4">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Project / task information
-                </p>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Project / task information</p>
 
                 <div>
-                  <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Nature of Concern
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Select all that apply.
-                  </p>
+                  <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Nature of Concern</p>
+                  <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Select all that apply.</p>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
@@ -2240,14 +2099,9 @@ function NewTicketPageInner({
                         className="mt-1.5 flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-left text-sm text-zinc-900 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-orange-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                       >
                         <span className="min-w-0 truncate">
-                          {jobOrderNatures.length === 0
-                            ? "Select nature of concern…"
-                            : jobOrderNatures.join(", ")}
+                          {jobOrderNatures.length === 0 ? "Select nature of concern…" : jobOrderNatures.join(", ")}
                         </span>
-                        <ChevronDown
-                          className="size-4 shrink-0 text-zinc-500 dark:text-zinc-400"
-                          aria-hidden
-                        />
+                        <ChevronDown className="size-4 shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden />
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
@@ -2339,8 +2193,7 @@ function NewTicketPageInner({
 
                 <div>
                   <label className="block text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Additional notes{" "}
-                    <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+                    Additional notes <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
                     <Textarea
                       name="issue"
                       rows={3}
@@ -2370,26 +2223,20 @@ function NewTicketPageInner({
             {canSetIntakeAssignees ? (
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-zinc-700 dark:bg-zinc-950/30 sm:p-4">
                 <div>
-                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    Set approvers
-                  </p>
+                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Set approvers</p>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Assign procedural approvers before creating this request. For Item Requisition,
-                    the three Approved By seats preview from the requestor and Send request to teams;
-                    Canvass work is assigned operationally after the request is created.
+                    Assign procedural approvers before creating this request. For Item Requisition, the three Approved
+                    By seats preview from the requestor and Send request to teams; Canvass work is assigned
+                    operationally after the request is created.
                   </p>
                 </div>
                 <IntakeApprovalRecommendationGuide
                   requestType={activeRequestType!}
                   requestorSectionId={selectedRequestorOrgChartSectionId}
                   sendToSectionId={selectedSendToOrgChartSectionId}
-                  requestingCompanyTeamId={
-                    useCustomRequestingCompany ? selectedRequestingCompanyTeamId : ""
-                  }
-                  skipNotedBy={isPaymentRequest ? skipPaymentNotedBy : skipJobOrderNotedBy}
-                  skipApprovedBy={
-                    isPaymentRequest ? skipPaymentApprovedBy : skipJobOrderApprovedBy
-                  }
+                  requestingCompanyTeamId={useCustomRequestingCompany ? selectedRequestingCompanyTeamId : ""}
+                  skipNotedBy={isPaymentRequest ? skipPaymentNotedBy : false}
+                  skipApprovedBy={isPaymentRequest ? skipPaymentApprovedBy : false}
                   deferBookkeeper={letAccountingHandlePaymentMode}
                   onLockedAssignees={(assignees, people = []) => {
                     if (!isPaymentRequest) return;
@@ -2416,14 +2263,20 @@ function NewTicketPageInner({
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      setFundTransferAssignees((prev) => ({ ...prev, ...assignees }));
+                      setFundTransferAssignees((prev) => ({
+                        ...prev,
+                        ...assignees,
+                      }));
                       return;
                     }
                     if (isJobOrderRequest) {
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      setJobOrderAssignees((prev) => ({ ...prev, ...assignees }));
+                      setJobOrderAssignees((prev) => ({
+                        ...prev,
+                        ...assignees,
+                      }));
                       return;
                     }
                     if (isRequisitionRequest) {
@@ -2433,7 +2286,7 @@ function NewTicketPageInner({
                       setItemRequisitionAssignees((prev) => ({
                         ...prev,
                         approvedBy1AgentId: assignees.approvedBy1AgentId ?? "",
-                        approvedBy2AgentId: assignees.approvedBy2AgentId ?? "",
+                        approvedBy2AgentId: assignees.approvedByAgentId ?? "",
                         approvedBy3AgentId: assignees.approvedBy3AgentId ?? "",
                       }));
                     }
@@ -2496,33 +2349,34 @@ function NewTicketPageInner({
                           !(skipPaymentApprovedBy && key === "approvedByAgentId"),
                       )
                       .map(([key, label]) => {
-                      const taken = new Set(
-                        (
-                          [
-                            paymentAssignees.notedByAgentId,
-                            ...(skipPaymentApprovedBy ? [] : [paymentAssignees.approvedByAgentId]),
-                            ...(letAccountingHandlePaymentMode
-                              ? []
-                              : [paymentAssignees.accountingAgentId]),
-                            paymentAssignees.financeAgentId,
-                          ] as string[]
-                        ).filter((id) => id && id !== paymentAssignees[key]),
-                      );
-                      return (
-                        <CompanyUserSearchField
-                          key={key}
-                          label={label}
-                          required
-                          users={approvalAgents}
-                          value={paymentAssignees[key]}
-                          excludedIds={taken}
-                          placeholder="Search by name or email…"
-                          onChange={(agentId) =>
-                            setPaymentAssignees((prev) => ({ ...prev, [key]: agentId }))
-                          }
-                        />
-                      );
-                    })}
+                        const taken = new Set(
+                          (
+                            [
+                              paymentAssignees.notedByAgentId,
+                              ...(skipPaymentApprovedBy ? [] : [paymentAssignees.approvedByAgentId]),
+                              ...(letAccountingHandlePaymentMode ? [] : [paymentAssignees.accountingAgentId]),
+                              paymentAssignees.financeAgentId,
+                            ] as string[]
+                          ).filter((id) => id && id !== paymentAssignees[key]),
+                        );
+                        return (
+                          <CompanyUserSearchField
+                            key={key}
+                            label={label}
+                            required
+                            users={approvalAgents}
+                            value={paymentAssignees[key]}
+                            excludedIds={taken}
+                            placeholder="Search by name or email…"
+                            onChange={(agentId) =>
+                              setPaymentAssignees((prev) => ({
+                                ...prev,
+                                [key]: agentId,
+                              }))
+                            }
+                          />
+                        );
+                      })}
                     {sendToMode === "department" ? (
                       <CompanyUserSearchField
                         label="Approved By Accounting"
@@ -2568,7 +2422,10 @@ function NewTicketPageInner({
                           excludedIds={taken}
                           placeholder="Search by name or email…"
                           onChange={(agentId) =>
-                            setFundTransferAssignees((prev) => ({ ...prev, [key]: agentId }))
+                            setFundTransferAssignees((prev) => ({
+                              ...prev,
+                              [key]: agentId,
+                            }))
                           }
                         />
                       );
@@ -2576,86 +2433,40 @@ function NewTicketPageInner({
                   : null}
                 {isJobOrderRequest ? (
                   <div className="flex flex-col gap-3">
-                    <div className="flex flex-wrap gap-2">
-                      <label className="flex w-fit cursor-pointer select-none items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                        <input
-                          type="checkbox"
-                          checked={skipJobOrderNotedBy}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setSkipJobOrderNotedBy(checked);
-                            if (checked) {
-                              setSkipJobOrderApprovedBy(false);
-                              setJobOrderAssignees((prev) => ({
-                                ...prev,
-                                notedByAgentId: "",
-                              }));
-                            }
-                          }}
-                          className="size-3.5 accent-orange-600"
-                        />
-                        Skip Noted By:
-                      </label>
-                      <label className="flex w-fit cursor-pointer select-none items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                        <input
-                          type="checkbox"
-                          checked={skipJobOrderApprovedBy}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setSkipJobOrderApprovedBy(checked);
-                            if (checked) {
-                              setSkipJobOrderNotedBy(false);
-                              setJobOrderAssignees((prev) => ({
-                                ...prev,
-                                approvedByAgentId: "",
-                              }));
-                            }
-                          }}
-                          className="size-3.5 accent-orange-600"
-                        />
-                        Skip Approved By:
-                      </label>
-                    </div>
                     {(
                       [
-                        ["notedByAgentId", "Noted By (Requestor head)"],
-                        ["approvedByAgentId", "Approved By (Send-to head)"],
-                        ["approvedBy2AgentId", "Approved By"],
+                        ["notedByAgentId", "1st Seat — Requestor Team Lead"],
+                        ["approvedByAgentId", "2nd Seat — Send Request To Team Lead"],
                       ] as const
                     )
-                      .filter(
-                        ([key]) =>
-                          !(skipJobOrderNotedBy && key === "notedByAgentId") &&
-                          !(skipJobOrderApprovedBy && key === "approvedByAgentId"),
-                      )
                       .map(([key, label]) => {
-                      const taken = new Set(
-                        (
-                          [
-                            ...(skipJobOrderNotedBy ? [] : [jobOrderAssignees.notedByAgentId]),
-                            ...(skipJobOrderApprovedBy
-                              ? []
-                              : [jobOrderAssignees.approvedByAgentId]),
-                            jobOrderAssignees.approvedBy2AgentId,
-                          ] as string[]
-                        ).filter((id) => id && id !== jobOrderAssignees[key]),
-                      );
-                      return (
-                        <CompanyUserSearchField
-                          key={key}
-                          label={label}
-                          required
-                          users={approvalAgents}
-                          value={jobOrderAssignees[key]}
-                          excludedIds={taken}
-                          placeholder="Search by name or email…"
-                          emptyMessage="No matching users."
-                          onChange={(agentId) =>
-                            setJobOrderAssignees((prev) => ({ ...prev, [key]: agentId }))
-                          }
-                        />
-                      );
-                    })}
+                        const taken = new Set(
+                          (
+                            [jobOrderAssignees.notedByAgentId, jobOrderAssignees.approvedByAgentId] as string[]
+                          ).filter((id) => id && id !== jobOrderAssignees[key]),
+                        );
+                        return (
+                          <CompanyUserSearchField
+                            key={key}
+                            label={label}
+                            required
+                            users={approvalAgents}
+                            value={jobOrderAssignees[key]}
+                            excludedIds={taken}
+                            placeholder="Search by name or email…"
+                            emptyMessage="No matching users."
+                            onChange={(agentId) =>
+                              setJobOrderAssignees((prev) => ({
+                                ...prev,
+                                [key]: agentId,
+                              }))
+                            }
+                          />
+                        );
+                      })}
+                    <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
+                      3rd Seat — Confirmation by the Send Request To team lead after Job Output is submitted and the job is marked Job Done.
+                    </p>
                   </div>
                 ) : null}
                 {isRequisitionRequest ? (
@@ -2678,26 +2489,24 @@ function NewTicketPageInner({
                         value={itemRequisitionAssignees[key]}
                         placeholder="Defaults from the approval preview; search to change"
                         onChange={(agentId) =>
-                          setItemRequisitionAssignees((prev) => ({ ...prev, [key]: agentId }))
+                          setItemRequisitionAssignees((prev) => ({
+                            ...prev,
+                            [key]: agentId,
+                          }))
                         }
                       />
                     ))}
                   </div>
                 ) : null}
-                {(isJobOrderRequest || isFundTransferRequest || isRequisitionRequest) &&
-                approvalAgents.length === 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Loading assignees…
-                  </p>
+                {(isJobOrderRequest || isFundTransferRequest || isRequisitionRequest) && approvalAgents.length === 0 ? (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Loading assignees…</p>
                 ) : null}
                 {!isPaymentRequest &&
                 !isJobOrderRequest &&
                 !isFundTransferRequest &&
                 !isRequisitionRequest &&
                 approvalAgents.length === 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Loading assignees…
-                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Loading assignees…</p>
                 ) : null}
               </div>
             ) : null}
@@ -2725,9 +2534,9 @@ function NewTicketPageInner({
                   : "Create request"}
             </Button>
           </form>
-          ) : null}
-        </Card>
-      </>
+        ) : null}
+      </Card>
+    </>
   );
 
   if (mode === "modal") {

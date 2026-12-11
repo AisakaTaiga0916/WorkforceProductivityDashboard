@@ -57,6 +57,11 @@ import {
   handleSetJobOrderWorkers,
 } from "@/modules/requests/job-order-execution-service";
 import { handleRejectRequestApproval } from "@/modules/requests/request-approval-reject";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
+import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
+import { isTeamLeadApprovalPending } from "@/modules/requests/team-lead-approval";
+import { loadTicketRequestType } from "@/modules/requests/ticket-request-type";
+import { logActivity } from "@/modules/requests/ticket-actions";
 
 /** NextResponse.json cannot serialize BigInt (e.g. Team.hrisCompanyId). */
 function jsonSafe<T>(value: T): T {
@@ -264,6 +269,51 @@ export async function PATCH(
   try {
     const body = await req.json();
     const action = body.action as string;
+
+    const ticketRequestType = await loadTicketRequestType(id);
+    const teamLeadApprovalMeta = ticketRequestType === "ISSUE_CONCERN_TICKET"
+      ? await loadTeamLeadApprovalMeta(id)
+      : null;
+    if (isTeamLeadApprovalPending(teamLeadApprovalMeta)) {
+      if (action === "team_lead_approve") {
+        const denied = await permissionDenied(session, "requests.approve");
+        if (denied) return denied;
+        if (!teamLeadApprovalMeta || !operator?.id || operator.id !== teamLeadApprovalMeta.approverAgentId) {
+          return NextResponse.json({ error: "Only the requestor's saved team lead can approve this General Ticket." }, { status: 403 });
+        }
+        const approvedMeta = {
+          ...teamLeadApprovalMeta,
+          status: "APPROVED" as const,
+          approvedAt: new Date().toISOString(),
+          approvedByAgentId: operator.id,
+        };
+        const updated = await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`
+            UPDATE tickets
+            SET team_lead_approval_meta = ${JSON.stringify(approvedMeta)}::jsonb
+            WHERE id = ${id}
+          `;
+          return tx.ticket.update({
+            where: { id },
+            data: {
+              assignedAgent: { disconnect: true },
+              status: "OPEN",
+              resolvedAt: null,
+            },
+            include: { team: true, assignedAgent: true },
+          });
+        });
+        await logActivity(id, "AGENT", "General Ticket approved by team lead", operator.name ?? session.user.name ?? "Team lead");
+        return NextResponse.json({ ...(await ticketJsonWithAssigneeColor(updated)), teamLeadApprovalMeta: approvedMeta });
+      }
+      return NextResponse.json(
+        { error: "This General Ticket is waiting for the requestor's team lead approval." },
+        { status: 409 },
+      );
+    }
+    if (action === "team_lead_approve") {
+      return NextResponse.json({ error: "This ticket is not waiting for team-lead approval." }, { status: 409 });
+    }
 
     if (action === "assign") {
       return NextResponse.json(
@@ -634,6 +684,7 @@ export async function PATCH(
         ticketId: id,
         ticket,
         body,
+        operatorAgentId: operator?.id ?? null,
         canStaffMutateTicket,
         roleIsAdmin,
         roleIsCompanyAdmin,

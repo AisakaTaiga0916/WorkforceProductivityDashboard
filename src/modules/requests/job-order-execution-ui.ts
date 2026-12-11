@@ -20,7 +20,7 @@ export function jobOrderExecutionUiSteps(args: {
     },
     {
       id: "CONFIRMATION",
-      label: "CONFIRMATION",
+      label: "REQUESTOR CONFIRMATION",
       state: ticketStatus === "FOR_CONFIRMATION" ? "current" : "upcoming",
       actorName: null,
       decidedAt: null,

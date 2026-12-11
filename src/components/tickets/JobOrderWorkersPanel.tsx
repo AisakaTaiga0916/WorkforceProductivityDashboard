@@ -7,9 +7,7 @@ import {
   CompanyUserSearchField,
   type CompanyUserOption,
 } from "@/components/tickets/CompanyUserSearchField";
-import { ApprovalStepper } from "@/components/ui/approval-stepper";
 import { parseJobOrderWorkerAgentIds, type JobOrderApprovalMeta } from "@/modules/requests/job-order-approval";
-import { jobOrderExecutionUiSteps } from "@/modules/requests/job-order-execution-ui";
 import { JOB_ORDER_EXECUTION_TEAM_SECTION_ID } from "@/modules/requests/job-order-section-ids";
 
 type AgentOption = CompanyUserOption;
@@ -23,8 +21,6 @@ export function JobOrderWorkersPanel({
   approvalsComplete = true,
   canAssignExecutionAssignee = false,
   canManageCoWorkers = false,
-  canMarkJobDone = false,
-  jobDoneRecorded = false,
 }: {
   ticketId: string;
   ticketStatus: string;
@@ -37,10 +33,6 @@ export function JobOrderWorkersPanel({
   canAssignExecutionAssignee?: boolean;
   /** Assignee (or Admin) — add co-workers after assignee is set. */
   canManageCoWorkers?: boolean;
-  /** Execution / assistance team (or Admin) — send Job Order for customer confirmation. */
-  canMarkJobDone?: boolean;
-  /** Job Done already stamped; waiting on final Approved By. */
-  jobDoneRecorded?: boolean;
 }) {
   const router = useRouter();
   const [agents, setAgents] = useState<AgentOption[]>([]);
@@ -52,7 +44,6 @@ export function JobOrderWorkersPanel({
   const [assigneePickerId, setAssigneePickerId] = useState("");
   const [busy, setBusy] = useState(false);
   const [assigneeBusy, setAssigneeBusy] = useState(false);
-  const [jobDoneBusy, setJobDoneBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const hasExecutionAssignee = Boolean(assigneeAgentId?.trim());
@@ -188,34 +179,6 @@ export function JobOrderWorkersPanel({
     }
   }
 
-  async function markJobDone() {
-    if (
-      !window.confirm(
-        "Mark this Job Order as Job Done? The final Approved By can then send it for customer confirmation.",
-      )
-    ) {
-      return;
-    }
-    setJobDoneBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/tickets/${ticketId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "complete_job_order_execution" }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error ?? "Could not mark Job Order done.");
-      }
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not mark Job Order done.");
-    } finally {
-      setJobDoneBusy(false);
-    }
-  }
-
   const dirty =
     JSON.stringify([...workerIds].sort()) !==
     JSON.stringify(parseJobOrderWorkerAgentIds(jobOrderApprovalMeta).sort());
@@ -232,8 +195,8 @@ export function JobOrderWorkersPanel({
         </p>
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
           {approvalsComplete
-            ? "Approvals are complete. Assign the execution assignee on the Assignment Board or below, then add co-workers who will work on this Job Order."
-            : "Opened after Noted By and Approved By (when those seats apply). Stage the execution assignee now — the assignee is applied to the Request Board when remaining approvals finish."}
+            ? "The first two seats are approved. Assign the execution personnel below, then add co-workers who will work on this Job Order."
+            : "Opens after the requestor team lead and Send Request To team lead approve. The execution team can then be assigned."}
         </p>
       </div>
 
@@ -378,36 +341,10 @@ export function JobOrderWorkersPanel({
             <p className="mt-1 text-xs font-medium text-emerald-800 dark:text-emerald-200">
               Sent for customer confirmation.
             </p>
-          ) : jobDoneRecorded ? (
-            <p className="mt-1 text-xs font-medium text-sky-800 dark:text-sky-200">
-              Job Done recorded. Waiting on the final Approved By before customer confirmation.
-            </p>
-          ) : canMarkJobDone ? (
-            <div className="mt-2">
-              <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                When execution work is finished, mark Job Done. The final Approved By then sends
-                this request for confirmation
-                {!approvalsComplete
-                  ? " (available once the execution workspace is unlocked — remaining approvals can continue)"
-                  : ""}
-                .
-              </p>
-              <ApprovalStepper
-                steps={jobOrderExecutionUiSteps({
-                  meta: jobOrderApprovalMeta,
-                  executionAssigneeName: assigneeName,
-                  ticketStatus,
-                })}
-                canAct
-                busy={jobDoneBusy}
-                compact
-                approveLabel="Job Done"
-                onApprove={() => void markJobDone()}
-              />
-            </div>
           ) : (
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Only Admin, the execution team, or assistance team can mark this Job Order done.
+              Submit the Job Output when execution work is complete. The Send Request To team lead will confirm the
+              result and mark the Job Order done.
             </p>
           )}
         </div>

@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/access";
 import { prisma } from "@/modules/platform/db/prisma";
 import { isStaffPortalRole } from "@/lib/staff-role";
+import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
+import { isTeamLeadApprovalPending } from "@/modules/requests/team-lead-approval";
 import { logActivity, touchFirstResponse } from "@/modules/requests/ticket-actions";
 import {
   applyPaymentApprovalAssignees,
@@ -94,6 +96,20 @@ export async function POST(req: Request) {
     const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
 
     if (!ticket) return NextResponse.json({ error: "Ticket not found." }, { status: 404 });
+
+    const requestTypeRows = await prisma.$queryRaw<Array<{ request_type: string | null }>>`
+      SELECT request_type FROM tickets WHERE id = ${ticketId} LIMIT 1
+    `;
+    const requestType = (requestTypeRows[0]?.request_type ?? "").trim();
+    if (
+      requestType === "ISSUE_CONCERN_TICKET" &&
+      isTeamLeadApprovalPending(await loadTeamLeadApprovalMeta(ticketId))
+    ) {
+      return NextResponse.json(
+        { error: "This General Ticket cannot be reassigned before the requestor's team lead approves it." },
+        { status: 409 },
+      );
+    }
 
     const companyDeptLock =
       roleUsesCompanyDepartmentTaskAssignScope(session.user.role) && !isSuperAdmin;
@@ -236,10 +252,6 @@ export async function POST(req: Request) {
     const assignedAgentIdAfterSync: string | null = updated.assignedAgentId;
     const assignedAgentNameAfterSync: string | null = updated.assignedAgent?.name ?? agent.name;
     try {
-      const requestTypeRows = await prisma.$queryRaw<Array<{ request_type: string | null }>>`
-        SELECT request_type FROM tickets WHERE id = ${ticketId} LIMIT 1
-      `;
-      const requestType = (requestTypeRows[0]?.request_type ?? "").trim();
       if (requestType === "REQUEST_FOR_PAYMENT") {
         const meta = await initPaymentApprovalMetaIfNeeded(ticketId);
         if (meta.proceduralStep !== "DONE") {

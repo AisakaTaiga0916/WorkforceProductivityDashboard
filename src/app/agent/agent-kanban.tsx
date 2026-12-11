@@ -43,7 +43,7 @@ export type KanbanTicket = {
   forConfirmationAt?: string | null;
   resolvedAt?: string | null;
   createdAt?: string | null;
-  /** e.g. APPROVED BY IS MISSING for Request for Payment. */
+  /** Pending procedural step badge for special requests or team-lead approval. */
   proceduralStatusLabel?: string | null;
   updatedAt: string;
   agentName: string | null;
@@ -179,10 +179,12 @@ export function AgentKanban({
 
   useEffect(() => {
     if (canManageColumns) return;
-    setEditingColumnId(null);
-    setEditColumnName("");
-    setDraggingColumnId(null);
-    setColumnDropTargetId(null);
+    queueMicrotask(() => {
+      setEditingColumnId(null);
+      setEditColumnName("");
+      setDraggingColumnId(null);
+      setColumnDropTargetId(null);
+    });
   }, [canManageColumns]);
 
   function setColumnEl(id: string, el: HTMLElement | null) {

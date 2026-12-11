@@ -175,7 +175,7 @@ export function buildQuickActions(role: string | undefined): QuickAction[] {
     actions.push(
       {
         id: "create-ticket",
-        label: "Create Issue/Concern Ticket",
+    label: "Create General Ticket",
         subtitle: "Standard support request",
         href: "/tickets/new?type=ISSUE_CONCERN_TICKET",
         keywords: ["new", "issue", "concern", "ticket"],

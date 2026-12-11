@@ -8,7 +8,9 @@ import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
 import {
   resolveAgentIdsForOrgChartSection,
   resolveCompanyTeamIdForOrgChartSection,
+  resolveDeepestOrgChartSectionIdForMergedUser,
   resolveMergedSourceUserIdsForOrgChartSection,
+  resolveOrgChartSectionIdsForMergedUser,
   resolveOrgChartSectionContext,
 } from "@/modules/hierarchy/org-chart-section-roster";
 import {
@@ -20,6 +22,32 @@ import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules
 import type { RequestTypeId } from "@/modules/requests/request-types";
 
 import { isHrSectionName } from "@/modules/hierarchy/hr-section-name";
+
+/** Resolve the requestor's own active Org Chart team lead (display lead, then head). */
+export async function resolveRequestorTeamLeadAgentId(opts: {
+  requestorSectionId?: string | null;
+  requestorMergedSourceUserId?: string | null;
+}): Promise<string | null> {
+  const mergedId = opts.requestorMergedSourceUserId?.trim() || null;
+  const userSections = mergedId
+    ? await resolveOrgChartSectionIdsForMergedUser(mergedId)
+    : [];
+  const requestedSectionId = opts.requestorSectionId?.trim() || null;
+  const sectionId =
+    requestedSectionId && userSections.includes(requestedSectionId)
+      ? requestedSectionId
+      : await resolveDeepestOrgChartSectionIdForMergedUser(mergedId);
+  if (!sectionId) return null;
+  const maps = await loadStaffMaps();
+  const seat = await selectedSectionLeadSeat(
+    "requestorTeamLeadAgentId",
+    "Requestor team lead",
+    sectionId,
+    null,
+    maps,
+  );
+  return seat.agentId;
+}
 
 export type IntakeRecommendationSource =
   | "subsection_head"
@@ -1074,11 +1102,11 @@ export async function resolveIntakeApprovalRecommendations(opts: {
       seats.push(
         await selectedSectionHeadSeat(
           "notedByAgentId",
-          "Noted By (Requestor head)",
+          "Noted By (Requestor team lead)",
           requestorSectionId,
           requestorNames.sectionName,
           maps,
-          "Select your department to recommend the requestor’s department head.",
+          "Select your department to recommend the requestor’s team lead.",
         ),
       );
     }
@@ -1099,13 +1127,12 @@ export async function resolveIntakeApprovalRecommendations(opts: {
 
   if (opts.requestType === "ITEM_REQUISITION_SLIP") {
     seats.push(
-      await selectedSectionHeadSeat(
+      await selectedSectionLeadSeat(
         "approvedBy1AgentId",
-        "Approved By #1 (Requestor head)",
+        "Approved By #1 (Requestor team lead)",
         requestorSectionId,
         requestorNames.sectionName,
         maps,
-        "Select the requestor's team to recommend its head.",
       ),
       await selectedSectionLeadSeat(
         "approvedBy2AgentId",
