@@ -105,17 +105,17 @@ export function parseJobOrderAssistanceTeam(raw: unknown): JobOrderAssistanceTea
 }
 
 export const JOB_ORDER_APPROVAL_STEP_LABELS: Record<JobOrderApprovalStep, string> = {
-  NOTED_BY: "NOTED BY",
+  NOTED_BY: "APPROVED BY",
   APPROVED_BY: "APPROVED BY",
-  APPROVED_BY_2: "CONFIRMATION SEAT",
+  APPROVED_BY_2: "CONFIRMED BY",
 };
 
 /** Form / ticket-control labels. */
 export const JOB_ORDER_APPROVAL_FIELD_LABELS: Record<keyof JobOrderApprovalAssignees, string> = {
   preparedByAgentId: "Submitted By",
-  notedByAgentId: "1st Seat — Requestor Team Lead",
-  approvedByAgentId: "2nd Seat — Send Request To Team Lead",
-  approvedBy2AgentId: "3rd Seat — Confirmation by Send Request To Team Lead",
+  notedByAgentId: "Approved By",
+  approvedByAgentId: "Approved By",
+  approvedBy2AgentId: "Confirmed By",
 };
 
 const LEGACY_STEP_ALIASES: Record<string, JobOrderProceduralStep> = {
@@ -215,8 +215,14 @@ export function parseJobOrderApprovalMeta(raw: unknown): JobOrderApprovalMeta | 
 
 export function jobOrderProceduralStatusLabel(
   step: JobOrderProceduralStep | null | undefined,
+  meta?: JobOrderApprovalMeta | null,
+  hasJobOutput?: boolean,
 ): string | null {
   if (!step || step === "DONE") return null;
+  if (meta && isJobOrderExecutionWorkspaceOpen(meta) && isJobOrderCurrentStepLastApprover(meta)) {
+    if (!meta.executionAssignedAt) return "TO ASSIGN PERSONNEL";
+    if (hasJobOutput === false) return "AWAITING JOB OUTPUT";
+  }
   return formatNeedsToBeProceduralLabel(JOB_ORDER_APPROVAL_STEP_LABELS[step]);
 }
 
@@ -518,7 +524,7 @@ export function canMarkJobOrderDone(opts: {
   if (!isJobOrderExecutionWorkspaceOpen(opts.meta)) {
     return {
       ok: false,
-      error: "Mark done unlocks after Noted By and Approved By are complete (when those seats apply).",
+      error: "Mark done unlocks after both Approved By seats are complete (when those seats apply).",
     };
   }
   if (isJobOrderJobDone(opts.meta)) {

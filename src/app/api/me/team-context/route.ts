@@ -6,6 +6,7 @@ import {
   CURRENT_TEAM_COOKIE,
   canAccessTeam,
   getTeamAccess,
+  loadOwnOrgChartTeamsForSession,
 } from "@/modules/platform/scope/team-access";
 import { encodeTeamContextCookie } from "@/modules/platform/scope/team-access-core";
 
@@ -15,9 +16,13 @@ const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 export async function GET() {
   const session = await safeGetServerSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const access = await getTeamAccess(session);
+  const [access, memberTeams] = await Promise.all([
+    getTeamAccess(session),
+    loadOwnOrgChartTeamsForSession(session),
+  ]);
   return NextResponse.json({
     teams: access.teams,
+    memberTeams: memberTeams.map(({ id, name }) => ({ id, name })),
     currentTeamId: access.currentTeamId,
     global: access.global,
   });

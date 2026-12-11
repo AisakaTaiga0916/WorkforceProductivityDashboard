@@ -38,7 +38,7 @@ export async function buildJobOrderApprovalUi(args: {
       hasJobDone: isJobOrderJobDone(meta),
     }).ok;
   return {
-    steps: jobOrderApprovalUiSteps({ meta, agentNameById }),
+    steps: jobOrderApprovalUiSteps({ meta, agentNameById, hasJobOutput, ticketAssignedAgentId }),
     canAct,
   };
 }

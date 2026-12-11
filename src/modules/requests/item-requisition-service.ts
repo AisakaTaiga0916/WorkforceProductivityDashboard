@@ -21,9 +21,12 @@ import {
 import {
   applyItemRequisitionApprovalAssignees,
   canCompleteItemRequisitionApprovalStep,
+  canEditItemRequisitionPricing,
   completeItemRequisitionApprovalStep,
   currentItemRequisitionStepBoardAssigneeId,
   itemRequisitionAssigneeIdForStep,
+  isItemRequisitionAwaitingCanvass,
+  nextItemRequisitionApprovalStep,
   ITEM_REQUISITION_APPROVAL_FIELD_LABELS,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   normalizeItemRequisitionApprovedBySeats,
@@ -143,10 +146,7 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
 
   const updatedMeta = applyItemRequisitionApprovalAssignees(meta, nextAssignees);
   await saveItemRequisitionApprovalMeta(id, updatedMeta);
-  const boardAssigneeId =
-    "canvassedByAgentId" in nextAssignees
-      ? updatedMeta.canvassedByAgentId ?? currentItemRequisitionStepBoardAssigneeId(updatedMeta)
-      : currentItemRequisitionStepBoardAssigneeId(updatedMeta);
+  const boardAssigneeId = currentItemRequisitionStepBoardAssigneeId(updatedMeta);
   const assigneeWrite = proceduralBoardAssigneeWrite(boardAssigneeId, ticket.assignedAgentId);
   if (Object.keys(assigneeWrite).length > 0) {
     await prisma.ticket.update({
@@ -242,6 +242,9 @@ export async function handleRequestItemRequisitionApproval(args: {
     );
   }
   const step = meta.proceduralStep;
+  if (isItemRequisitionAwaitingCanvass(meta)) {
+    return NextResponse.json({ error: "Assign and complete canvass work before requesting the next approval." }, { status: 409 });
+  }
   if (itemRequisitionAssigneeIdForStep(meta, step)) {
     return NextResponse.json({ error: "The current approval seat is already assigned." }, { status: 409 });
   }
@@ -290,7 +293,7 @@ export async function handleRequestItemRequisitionApproval(args: {
     "Approved By assigned",
     `${approver.name} assigned to ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[step]}.`,
   );
-  const pending = itemRequisitionProceduralStatusLabel(updatedMeta.proceduralStep);
+  const pending = itemRequisitionProceduralStatusLabel(updatedMeta.proceduralStep, updatedMeta);
   if (pending) {
     await logActivity(id, "SYSTEM", "Item requisition approval pending", pending);
   }
@@ -323,9 +326,14 @@ export async function handleUpdateItemRequisitionPricing(args: {
       { status: 403 },
     );
   }
-  if (!ticket.assignedAgentId || operatorAgentId !== ticket.assignedAgentId) {
+  if (!canEditItemRequisitionPricing({
+    meta: approvalMeta,
+    actorAgentId: operatorAgentId,
+    assignedAgentId: ticket.assignedAgentId,
+    ticketStatus: ticket.status,
+  })) {
     return NextResponse.json(
-      { error: "Only the assigned personnel can fill price quotation, unit price, and total." },
+      { error: "Only personnel assigned to canvass work can edit item pricing. Approval alone does not grant editing access." },
       { status: 403 },
     );
   }
@@ -365,34 +373,41 @@ export async function handleUpdateItemRequisitionPricing(args: {
 
   const meta = approvalMeta;
 
-  const updated = await prisma.ticket.update({
-    where: { id },
-    data: { description },
-    include: { team: true, assignedAgent: true },
-  });
-  await logActivity(
-    id,
-    "AGENT",
-    "Requisition pricing updated",
-    "Price quotation, supplier, terms, unit price, and total saved by assignee.",
-  );
   const canvassMeta = applyItemRequisitionApprovalAssignees(meta, {
     canvassedByAgentId: meta.canvassedByAgentId ?? operatorAgentId,
   });
   canvassMeta.canvassedAt = new Date().toISOString();
-  await saveItemRequisitionApprovalMeta(id, canvassMeta);
+  if (meta.completed.APPROVED_BY_1 && meta.proceduralStep === "APPROVED_BY_1") {
+    canvassMeta.proceduralStep = nextItemRequisitionApprovalStep("APPROVED_BY_1", canvassMeta.approvedBy);
+  }
+  const allDone = canvassMeta.proceduralStep === "DONE";
   const nextApproverId = currentItemRequisitionStepBoardAssigneeId(canvassMeta);
-  const routing = proceduralBoardAssigneeWrite(nextApproverId, updated.assignedAgentId);
-  const routed = Object.keys(routing).length
-    ? await prisma.ticket.update({
-        where: { id },
-        data: { ...routing, status: "IN_PROGRESS", resolvedAt: null },
-        include: { team: true, assignedAgent: true },
-      })
-    : updated;
+  const routed = await prisma.ticket.update({
+    where: { id },
+    data: {
+      description,
+      itemRequisitionApprovalMeta: JSON.parse(JSON.stringify(canvassMeta)) as Prisma.InputJsonValue,
+      ...proceduralBoardAssigneeWrite(nextApproverId, ticket.assignedAgentId),
+      status: allDone ? "FOR_CONFIRMATION" : "IN_PROGRESS",
+      resolvedAt: allDone ? new Date() : null,
+    },
+    include: { team: true, assignedAgent: true },
+  });
   await logActivity(id, "AGENT", "Canvass work recorded", "Pricing, supplier, terms, unit price, and total saved.");
+  if (allDone) {
+    await (await import("@/modules/requests/request-board-columns")).stampForConfirmationBoardLane(id);
+    await sendResolutionEmail({
+      ticketId: routed.id,
+      ticketNumber: routed.ticketNumber,
+      title: routed.title,
+      recipientEmail: routed.requestorEmail?.trim() || routed.contactEmail,
+      recipientName: routed.contactName,
+      resolutionNotes: routed.resolutionNotes,
+    });
+    await logActivity(id, "SYSTEM", "Status → FOR_CONFIRMATION", "All approvals and canvass work complete.");
+  }
   if (nextApproverId) {
-    await logActivity(id, "SYSTEM", "Item requisition approval resumed", itemRequisitionProceduralStatusLabel(canvassMeta.proceduralStep) ?? undefined);
+    await logActivity(id, "SYSTEM", "Item requisition approval resumed", itemRequisitionProceduralStatusLabel(canvassMeta.proceduralStep, canvassMeta) ?? undefined);
   }
   return { ticket: routed, meta: canvassMeta };
 }
@@ -432,7 +447,7 @@ export async function handleUndoItemRequisitionCanvass(args: {
     "Canvassed By undone",
     "SuperAdmin cleared Canvassed By. Request returned to CANVASSED BY IS MISSING.",
   );
-  const pending = itemRequisitionProceduralStatusLabel(undone.meta.proceduralStep);
+  const pending = itemRequisitionProceduralStatusLabel(undone.meta.proceduralStep, undone.meta);
   if (pending) {
     await logActivity(id, "SYSTEM", "Item requisition approval pending", pending);
   }
@@ -533,15 +548,17 @@ export async function handleCompleteItemRequisitionApprovalStep(args: {
       `Mandatory rating request sent to ${smtpRecipient}.`,
     );
   } else {
-    const pending = itemRequisitionProceduralStatusLabel(advanced.proceduralStep);
+    const pending = itemRequisitionProceduralStatusLabel(advanced.proceduralStep, advanced);
     if (pending) {
       await logActivity(id, "SYSTEM", "Item requisition approval pending", pending);
     }
     await logActivity(
       id,
       "SYSTEM",
-      "Next approval available",
-      "Use Ticket Controls → Request approval to send this request to the next role.",
+      isItemRequisitionAwaitingCanvass(advanced) ? "Awaiting canvass work" : "Next approval available",
+      isItemRequisitionAwaitingCanvass(advanced)
+        ? "The receiving team must assign a canvasser and save item pricing before the next approval."
+        : "The request is ready for its next saved approver.",
     );
     if (ticket.status !== "IN_PROGRESS") {
       await logActivity(id, "AGENT", "Status → IN_PROGRESS", pending ?? undefined);

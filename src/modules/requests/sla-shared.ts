@@ -1,8 +1,10 @@
 import type { Ticket, TicketStatus } from "@prisma/client/primary";
+import { DateTime } from "luxon";
+import { parseJobOrderDescription } from "@/modules/requests/job-order";
 import { requestBoardLaneKey } from "@/modules/requests/request-board-columns-shared";
 import { DEFAULT_REQUEST_TYPE, parseRequestTypeId, type RequestTypeId } from "@/modules/requests/request-types";
 
-/** OVERDUE threshold shared by all request-type clocks. */
+/** Overdue threshold for requests using an inactivity or confirmation clock. */
 export const BOARD_LANE_OVERDUE_MS = 24 * 60 * 60 * 1000;
 
 /** Hours before the 24h overdue mark when a ticket is considered AT_RISK. */
@@ -18,12 +20,14 @@ export type SlaState = "ON_TRACK" | "AT_RISK" | "BREACHED";
 export type OverdueTicketInput = {
   status: TicketStatus;
   requestType?: string | null;
+  /** Job Order intake fields, including Target date. */
+  description?: string | null;
   boardLaneEnteredAt?: Date | string | null;
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   /** Set when the ticket entered FOR_CONFIRMATION (often `resolvedAt`). */
   resolvedAt?: Date | string | null;
-  /** Latest audit-trail (`TicketActivity`) timestamp — Job Order clock. */
+  /** Latest audit-trail timestamp, retained for API compatibility. */
   lastActivityAt?: Date | string | null;
   /** Explicit FOR_CONFIRMATION enter time when known (activity / lane stamp). */
   forConfirmationAt?: Date | string | null;
@@ -64,7 +68,6 @@ export function isOnRequestBoard(status: TicketStatus): boolean {
 const CONFIRMATION_OVERDUE_TYPES = new Set<RequestTypeId>([
   "REQUEST_FOR_PAYMENT",
   "FUND_TRANSFER_REQUEST",
-  "ITEM_REQUISITION_SLIP",
 ]);
 
 /**
@@ -73,21 +76,16 @@ const CONFIRMATION_OVERDUE_TYPES = new Set<RequestTypeId>([
  *
  * Rules:
  * - ISSUE/CONCERN: last Request Board update (`boardLaneEnteredAt`)
- * - JOB_ORDER: last audit-trail activity
- * - RFP / FTR / R.S.: only after FOR_CONFIRMATION
+ * - JOB_ORDER: no inactivity clock; uses the intake target date instead
+ * - ITEM_REQUISITION_SLIP: no overdue clock
+ * - RFP / FTR: only after FOR_CONFIRMATION
  */
 export function overdueClockStartedAtMs(ticket: OverdueTicketInput): number | null {
   if (!isOnRequestBoard(ticket.status)) return null;
 
   const type = requestTypeOf(ticket);
 
-  if (type === "JOB_ORDER") {
-    return (
-      toMs(ticket.lastActivityAt) ??
-      toMs(ticket.updatedAt) ??
-      toMs(ticket.createdAt)
-    );
-  }
+  if (type === "JOB_ORDER" || type === "ITEM_REQUISITION_SLIP") return null;
 
   if (CONFIRMATION_OVERDUE_TYPES.has(type)) {
     if (ticket.status !== "FOR_CONFIRMATION") return null;
@@ -104,25 +102,31 @@ export function overdueClockStartedAtMs(ticket: OverdueTicketInput): number | nu
   return boardLaneEnteredAtMs(ticket);
 }
 
-/**
- * OVERDUE tag: request-type-specific 24h clock (see `overdueClockStartedAtMs`).
- */
-export function isBoardLaneOverdue(ticket: OverdueTicketInput, nowMs = Date.now()): boolean {
+/** Target dates remain on time through the end of the selected day in Manila. */
+function overdueDeadlineMs(ticket: OverdueTicketInput): number | null {
+  if (!isOnRequestBoard(ticket.status)) return null;
+  if (requestTypeOf(ticket) === "JOB_ORDER") {
+    if (!isUnresolvedRequestStatus(ticket.status)) return null;
+    const targetDate = parseJobOrderDescription(ticket.description)?.targetDate.trim();
+    if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) return null;
+    const target = DateTime.fromISO(targetDate, { zone: "Asia/Manila" });
+    return target.isValid ? target.endOf("day").toMillis() : null;
+  }
   const started = overdueClockStartedAtMs(ticket);
-  if (started == null) return false;
-  return nowMs - started > BOARD_LANE_OVERDUE_MS;
+  return started == null ? null : started + BOARD_LANE_OVERDUE_MS;
 }
 
-export function getTicketSlaState(ticket: Ticket | OverdueTicketInput): SlaState {
-  const now = Date.now();
-  if (!isOnRequestBoard(ticket.status)) return "ON_TRACK";
+/** Request-type-specific overdue tag, shared by board badges and reports. */
+export function isBoardLaneOverdue(ticket: OverdueTicketInput, nowMs = Date.now()): boolean {
+  const deadline = overdueDeadlineMs(ticket);
+  return deadline != null && nowMs > deadline;
+}
 
-  const started = overdueClockStartedAtMs(ticket);
-  if (started == null) return "ON_TRACK";
-
-  const dwellMs = now - started;
-  if (dwellMs > BOARD_LANE_OVERDUE_MS) return "BREACHED";
-  if (dwellMs > BOARD_LANE_OVERDUE_MS - BOARD_LANE_AT_RISK_MS) return "AT_RISK";
+export function getTicketSlaState(ticket: Ticket | OverdueTicketInput, nowMs = Date.now()): SlaState {
+  const deadline = overdueDeadlineMs(ticket);
+  if (deadline == null) return "ON_TRACK";
+  if (nowMs > deadline) return "BREACHED";
+  if (nowMs > deadline - BOARD_LANE_AT_RISK_MS) return "AT_RISK";
   return "ON_TRACK";
 }
 

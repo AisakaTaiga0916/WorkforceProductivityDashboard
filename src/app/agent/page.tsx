@@ -1,3 +1,6 @@
+import { hasJobOrderJobOutputUploaded } from "@/modules/requests/job-order-attachments";
+import { parseIntakeScreenshotMeta } from "@/modules/requests/ticket-intake-screenshots-meta";
+import { jobOrderKpiCreditAgentIds } from "@/modules/requests/job-order-workers";
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -36,7 +39,7 @@ import {
 } from "@/modules/hierarchy/org-chart-section-roster";
 import {
   sectionScopedTicketWhere,
-  resolveViewerOrgChartSectionScope,
+  resolveViewerRequestSectionScope,
   resolveOrgChartDownlineScopeForMergedUser,
   ticketWhereForOrgChartSectionFilter,
 } from "@/modules/platform/scope/org-chart-section-scope";
@@ -287,7 +290,7 @@ export default async function AgentHome({
     session.user.role === "Personnel" ||
     session.user.role === "Admin" ||
     session.user.role === "HighAdmin"
-      ? await resolveViewerOrgChartSectionScope(session.user.email)
+      ? await resolveViewerRequestSectionScope(session.user.email)
       : null;
   const orgChartSectionsForTicketFilter =
     boardTab === "ticket"
@@ -314,7 +317,7 @@ export default async function AgentHome({
         if (session.user.role === "Admin" || companyCoordinator) {
           const scope =
             viewerSectionScopeForFilter ??
-            (await resolveViewerOrgChartSectionScope(session.user.email));
+            (await resolveViewerRequestSectionScope(session.user.email));
           if (scope.sectionIds.length === 0) return [];
           const allowed = new Set(scope.sectionIds);
           return all.filter((s) => allowed.has(s.id));
@@ -898,6 +901,7 @@ export default async function AgentHome({
           if (rt === "ITEM_REQUISITION_SLIP") {
             return itemRequisitionProceduralStatusLabel(
               boardRequisitionMetaById.get(t.id)?.proceduralStep ?? "APPROVED_BY_1",
+              boardRequisitionMetaById.get(t.id),
             );
           }
           if (rt === "FUND_TRANSFER_REQUEST") {
@@ -908,6 +912,8 @@ export default async function AgentHome({
           if (rt === "JOB_ORDER") {
             return jobOrderProceduralStatusLabel(
               boardJobOrderMetaById.get(t.id)?.proceduralStep ?? "NOTED_BY",
+              boardJobOrderMetaById.get(t.id),
+              hasJobOrderJobOutputUploaded(parseIntakeScreenshotMeta(t.intakeScreenshotMeta)),
             );
           }
           if (
@@ -919,6 +925,9 @@ export default async function AgentHome({
           return null;
         })(),
         updatedAt: t.updatedAt.toISOString(),
+        executionPersonnelCount: boardRequestTypeById.get(t.id) === "JOB_ORDER" && boardJobOrderMetaById.get(t.id)?.executionAssignedAt
+          ? jobOrderKpiCreditAgentIds({ meta: boardJobOrderMetaById.get(t.id), ticketAssignedAgentId: boardJobOrderMetaById.get(t.id)?.pendingExecutionAssigneeAgentId || t.assignedAgentId }).length
+          : 0,
         agentName: t.assignedAgent?.name ?? null,
         assigneeColorKey:
           (t.assignedAgent as EnrichedAssignedAgent | null)?.staffAssignmentColor ?? null,

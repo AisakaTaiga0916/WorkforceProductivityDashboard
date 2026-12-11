@@ -739,8 +739,8 @@ export async function POST(req: Request) {
           { key: "approvedByAgentId", label: "Approved By" },
         ],
         JOB_ORDER: [
-          { key: "notedByAgentId", label: "1st Seat — Requestor Team Lead" },
-          { key: "approvedByAgentId", label: "2nd Seat — Send Request To Team Lead" },
+        { key: "notedByAgentId", label: "Approved By" },
+        { key: "approvedByAgentId", label: "Approved By" },
         ],
       };
       const requiredRoles = requiredByType[requestType] ?? [];
@@ -1422,7 +1422,7 @@ export async function POST(req: Request) {
         ticket.id,
         "SYSTEM",
         "Item requisition approval started",
-        itemRequisitionProceduralStatusLabel(updatedMeta.proceduralStep) ?? "APPROVED BY #1 IS MISSING",
+        itemRequisitionProceduralStatusLabel(updatedMeta.proceduralStep, updatedMeta) ?? "APPROVED BY #1 IS MISSING",
       );
     }
     if (requestType === "FUND_TRANSFER_REQUEST") {

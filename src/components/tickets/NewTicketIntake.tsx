@@ -67,7 +67,6 @@ import {
 } from "@/modules/requests/ticket-intake-screenshots-constants";
 import { isTicketRequestorRole } from "@/modules/requests/ticket-requestor";
 import { DatePickerField } from "@/components/ui/DatePickerField";
-import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
 import { FileText, Plus, Trash2 } from "lucide-react";
 import {
   findOrgChartSectionByName,
@@ -1007,7 +1006,7 @@ function NewTicketPageInner({
           ].some((id) => !id.trim());
           if (missing) {
             setError(
-              "Approved By #1, #2, and #3 must each have an agent. Check the approval preview or choose a person manually.",
+              "Approved By #1, #2, and #3 must each have an agent. Review the recommended fields or choose a person manually.",
             );
             setLoading(false);
             return;
@@ -2225,12 +2224,45 @@ function NewTicketPageInner({
                 <div>
                   <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Set approvers</p>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Assign procedural approvers before creating this request. For Item Requisition, the three Approved
-                    By seats preview from the requestor and Send request to teams; Canvass work is assigned
+                    Review and edit the approvers directly in the recommendation cards. For Item Requisition, the three
+                    Approved By seats come from the requestor and Send Request To teams; Canvass work is assigned
                     operationally after the request is created.
                   </p>
                 </div>
                 <IntakeApprovalRecommendationGuide
+                  users={approvalAgents}
+                  allowRepeatedApprovers={isRequisitionRequest}
+                  fields={
+                    isPaymentRequest
+                      ? [
+                          ...(!skipPaymentNotedBy ? [{ key: "notedByAgentId", label: "Noted By", value: paymentAssignees.notedByAgentId }] : []),
+                          ...(!skipPaymentApprovedBy ? [{ key: "approvedByAgentId", label: "Approved By", value: paymentAssignees.approvedByAgentId }] : []),
+                          ...(!letAccountingHandlePaymentMode ? [{ key: "accountingAgentId", label: "Prepared by Bookkeeper", value: paymentAssignees.accountingAgentId }] : []),
+                          ...(sendToMode === "department" ? [{ key: "financeAgentId", label: "Approved By Accounting", value: paymentAssignees.financeAgentId, disabled: true }] : []),
+                        ]
+                      : isFundTransferRequest
+                        ? [
+                            { key: "recommendingApprovalAgentId", label: "Recommending Approval", value: fundTransferAssignees.recommendingApprovalAgentId },
+                            { key: "approvedByAgentId", label: "Approved By", value: fundTransferAssignees.approvedByAgentId },
+                          ]
+                        : isJobOrderRequest
+                          ? [
+                              { key: "notedByAgentId", label: "Approved By", value: jobOrderAssignees.notedByAgentId },
+                              { key: "approvedByAgentId", label: "Approved By", value: jobOrderAssignees.approvedByAgentId },
+                              { key: "approvedBy2AgentId", label: "Confirmed By", value: jobOrderAssignees.approvedByAgentId, disabled: true },
+                            ]
+                          : [
+                            { key: "approvedBy1AgentId", label: "Approved By", value: itemRequisitionAssignees.approvedBy1AgentId },
+                            { key: "approvedBy2AgentId", label: "Approved By", value: itemRequisitionAssignees.approvedBy2AgentId },
+                            { key: "approvedBy3AgentId", label: "Approved By", value: itemRequisitionAssignees.approvedBy3AgentId },
+                            ]
+                  }
+                  onChange={(key, agentId) => {
+                    if (isPaymentRequest) setPaymentAssignees((prev) => ({ ...prev, [key]: agentId }));
+                    else if (isFundTransferRequest) setFundTransferAssignees((prev) => ({ ...prev, [key]: agentId }));
+                    else if (isJobOrderRequest) setJobOrderAssignees((prev) => ({ ...prev, [key]: agentId, approvedBy2AgentId: key === "approvedByAgentId" ? agentId : prev.approvedByAgentId }));
+                    else setItemRequisitionAssignees((prev) => ({ ...prev, [key]: agentId }));
+                  }}
                   requestType={activeRequestType!}
                   requestorSectionId={selectedRequestorOrgChartSectionId}
                   sendToSectionId={selectedSendToOrgChartSectionId}
@@ -2256,27 +2288,33 @@ function NewTicketPageInner({
                       // Keep financeAgentId locked to send-to team leader (not from recommendations).
                       const { financeAgentId: _ignoredFinance, ...rest } = assignees;
                       void _ignoredFinance;
-                      setPaymentAssignees((prev) => ({ ...prev, ...rest }));
+                      setPaymentAssignees((prev) => ({
+                        ...prev,
+                        notedByAgentId: rest.notedByAgentId ?? "",
+                        approvedByAgentId: rest.approvedByAgentId ?? "",
+                        accountingAgentId: rest.accountingAgentId ?? "",
+                      }));
                       return;
                     }
                     if (isFundTransferRequest) {
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      setFundTransferAssignees((prev) => ({
-                        ...prev,
-                        ...assignees,
-                      }));
+                      setFundTransferAssignees({
+                        recommendingApprovalAgentId: assignees.recommendingApprovalAgentId ?? "",
+                        approvedByAgentId: assignees.approvedByAgentId ?? "",
+                      });
                       return;
                     }
                     if (isJobOrderRequest) {
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      setJobOrderAssignees((prev) => ({
-                        ...prev,
-                        ...assignees,
-                      }));
+                      setJobOrderAssignees({
+                        notedByAgentId: assignees.notedByAgentId ?? "",
+                        approvedByAgentId: assignees.approvedByAgentId ?? "",
+                        approvedBy2AgentId: assignees.approvedByAgentId ?? "",
+                      });
                       return;
                     }
                     if (isRequisitionRequest) {
@@ -2286,14 +2324,13 @@ function NewTicketPageInner({
                       setItemRequisitionAssignees((prev) => ({
                         ...prev,
                         approvedBy1AgentId: assignees.approvedBy1AgentId ?? "",
-                        approvedBy2AgentId: assignees.approvedByAgentId ?? "",
+                        approvedBy2AgentId: assignees.approvedBy2AgentId ?? "",
                         approvedBy3AgentId: assignees.approvedBy3AgentId ?? "",
                       }));
                     }
                   }}
                 />
                 {isPaymentRequest ? (
-                  <>
                     <div className="flex flex-wrap gap-2">
                       <label className="flex w-fit cursor-pointer select-none items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
                         <input
@@ -2334,169 +2371,6 @@ function NewTicketPageInner({
                         Skip Approved By:
                       </label>
                     </div>
-                    {(
-                      [
-                        ["notedByAgentId", "Noted By"],
-                        ["approvedByAgentId", "Approved By"],
-                        ...(letAccountingHandlePaymentMode
-                          ? []
-                          : ([["accountingAgentId", "Prepared by Bookkeeper"]] as const)),
-                      ] as const
-                    )
-                      .filter(
-                        ([key]) =>
-                          !(skipPaymentNotedBy && key === "notedByAgentId") &&
-                          !(skipPaymentApprovedBy && key === "approvedByAgentId"),
-                      )
-                      .map(([key, label]) => {
-                        const taken = new Set(
-                          (
-                            [
-                              paymentAssignees.notedByAgentId,
-                              ...(skipPaymentApprovedBy ? [] : [paymentAssignees.approvedByAgentId]),
-                              ...(letAccountingHandlePaymentMode ? [] : [paymentAssignees.accountingAgentId]),
-                              paymentAssignees.financeAgentId,
-                            ] as string[]
-                          ).filter((id) => id && id !== paymentAssignees[key]),
-                        );
-                        return (
-                          <CompanyUserSearchField
-                            key={key}
-                            label={label}
-                            required
-                            users={approvalAgents}
-                            value={paymentAssignees[key]}
-                            excludedIds={taken}
-                            placeholder="Search by name or email…"
-                            onChange={(agentId) =>
-                              setPaymentAssignees((prev) => ({
-                                ...prev,
-                                [key]: agentId,
-                              }))
-                            }
-                          />
-                        );
-                      })}
-                    {sendToMode === "department" ? (
-                      <CompanyUserSearchField
-                        label="Approved By Accounting"
-                        required
-                        disabled
-                        users={approvalAgents}
-                        value={paymentAssignees.financeAgentId}
-                        excludedIds={[]}
-                        placeholder={
-                          selectedSendToOrgChartSectionId.trim()
-                            ? paymentAssignees.financeAgentId
-                              ? "Locked to send-to team leader"
-                              : "No team leader found for send-to team"
-                            : "Select Send request to (team) first"
-                        }
-                        onChange={() => undefined}
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-                {isFundTransferRequest
-                  ? (
-                      [
-                        ["recommendingApprovalAgentId", "Recommending Approval"],
-                        ["approvedByAgentId", "Approved By"],
-                      ] as const
-                    ).map(([key, label]) => {
-                      const taken = new Set(
-                        (
-                          [
-                            fundTransferAssignees.recommendingApprovalAgentId,
-                            fundTransferAssignees.approvedByAgentId,
-                          ] as string[]
-                        ).filter((id) => id && id !== fundTransferAssignees[key]),
-                      );
-                      return (
-                        <CompanyUserSearchField
-                          key={key}
-                          label={label}
-                          required
-                          users={approvalAgents}
-                          value={fundTransferAssignees[key]}
-                          excludedIds={taken}
-                          placeholder="Search by name or email…"
-                          onChange={(agentId) =>
-                            setFundTransferAssignees((prev) => ({
-                              ...prev,
-                              [key]: agentId,
-                            }))
-                          }
-                        />
-                      );
-                    })
-                  : null}
-                {isJobOrderRequest ? (
-                  <div className="flex flex-col gap-3">
-                    {(
-                      [
-                        ["notedByAgentId", "1st Seat — Requestor Team Lead"],
-                        ["approvedByAgentId", "2nd Seat — Send Request To Team Lead"],
-                      ] as const
-                    )
-                      .map(([key, label]) => {
-                        const taken = new Set(
-                          (
-                            [jobOrderAssignees.notedByAgentId, jobOrderAssignees.approvedByAgentId] as string[]
-                          ).filter((id) => id && id !== jobOrderAssignees[key]),
-                        );
-                        return (
-                          <CompanyUserSearchField
-                            key={key}
-                            label={label}
-                            required
-                            users={approvalAgents}
-                            value={jobOrderAssignees[key]}
-                            excludedIds={taken}
-                            placeholder="Search by name or email…"
-                            emptyMessage="No matching users."
-                            onChange={(agentId) =>
-                              setJobOrderAssignees((prev) => ({
-                                ...prev,
-                                [key]: agentId,
-                              }))
-                            }
-                          />
-                        );
-                      })}
-                    <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
-                      3rd Seat — Confirmation by the Send Request To team lead after Job Output is submitted and the job is marked Job Done.
-                    </p>
-                  </div>
-                ) : null}
-                {isRequisitionRequest ? (
-                  <div className="space-y-3 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950">
-                    <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                      Item Requisition approval seats
-                    </p>
-                    {(
-                      [
-                        ["approvedBy1AgentId", "Approved By #1 — Requestor head"],
-                        ["approvedBy2AgentId", "Approved By #2 — Send-to team lead"],
-                        ["approvedBy3AgentId", "Approved By #3 — Direct reports-to head"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <CompanyUserSearchField
-                        key={key}
-                        label={label}
-                        required
-                        users={approvalAgents}
-                        value={itemRequisitionAssignees[key]}
-                        placeholder="Defaults from the approval preview; search to change"
-                        onChange={(agentId) =>
-                          setItemRequisitionAssignees((prev) => ({
-                            ...prev,
-                            [key]: agentId,
-                          }))
-                        }
-                      />
-                    ))}
-                  </div>
                 ) : null}
                 {(isJobOrderRequest || isFundTransferRequest || isRequisitionRequest) && approvalAgents.length === 0 ? (
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">Loading assignees…</p>

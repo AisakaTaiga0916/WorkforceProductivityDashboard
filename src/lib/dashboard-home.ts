@@ -1,3 +1,4 @@
+import { loadJobOrderOutputActionsForAgent } from "@/modules/requests/job-order-workers-server";
 import type { Session } from "next-auth";
 import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
 import { isElevatedUserRole } from "@/modules/platform/auth";
@@ -165,6 +166,7 @@ export function ticketToActionItem(row: {
   status: TicketStatus;
   priority: TicketPriority;
   requestType: string | null;
+  description?: string | null;
   updatedAt: Date;
   contactName: string;
   boardLaneEnteredAt?: Date | null;
@@ -413,6 +415,7 @@ export async function listViewerNeedsActionItems(
     accountRequests,
     recipientCases,
     issuerReviewCases,
+    jobOrderOutputActions,
   ] = await Promise.all([
     seatAgentId
       ? listPendingTravelApprovalsForAgent(seatAgentId).catch(() => [])
@@ -442,9 +445,20 @@ export async function listViewerNeedsActionItems(
     casesOn && caseAgentId
       ? listIssuerReviewAttentionCases(caseAgentId).catch(() => [])
       : Promise.resolve([]),
+    loadJobOrderOutputActionsForAgent(caseAgentId),
   ]);
   const nowIso = new Date().toISOString();
   const items: DashboardActionItem[] = [
+    ...jobOrderOutputActions.map(row => ({
+      id: row.id,
+      kind: "ticket" as const,
+      title: row.title?.trim() || row.ticketNumber,
+      subtitle: row.ticketNumber,
+      href: `/agent/tickets/${row.id}`,
+      status: "Submit Job Output",
+      badge: "J.O.",
+      updatedAt: row.updatedAt.toISOString(),
+    })),
     ...travelApprovals.map((row) => ({
       id: `travel-approval-${row.id}`,
       kind: "travel_order" as const,
@@ -598,6 +612,7 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
         status: true,
         priority: true,
         requestType: true,
+        description: true,
         updatedAt: true,
         createdAt: true,
         resolvedAt: true,

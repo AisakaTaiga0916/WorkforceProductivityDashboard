@@ -735,8 +735,8 @@ function RequestBreakdown({ person }: { person: PersonnelKpiSummary }) {
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
             Counts requests created in the period and currently assigned to this
-            person, within this company. Overdue = still open and past the
-            Request Board&apos;s 24-hour lane limit right now (same rule as
+            person, within this company. Overdue uses the Job Order target date
+            or the General Ticket 24-hour board-update rule (same rules as
             Requests → Reports). Payment, requisition, and fund-transfer
             requests are excluded.
           </p>

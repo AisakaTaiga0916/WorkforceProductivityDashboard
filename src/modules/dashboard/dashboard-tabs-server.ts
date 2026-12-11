@@ -1,3 +1,4 @@
+import { jobOrderPersonalAssignmentWhere } from "@/modules/requests/job-order-workers-server";
 import type { Session } from "next-auth";
 import type { Prisma, TicketStatus } from "@prisma/client/primary";
 import { prisma } from "@/modules/platform/db/prisma";
@@ -43,6 +44,7 @@ const TICKET_ROW_SELECT = {
   status: true,
   priority: true,
   requestType: true,
+  description: true,
   updatedAt: true,
   createdAt: true,
   resolvedAt: true,
@@ -208,7 +210,7 @@ async function tabSource(viewer: DashboardViewer, tab: DashboardTabId): Promise<
       };
     case "assigned_to_me":
       return ticketSource({
-        assignedAgentId: viewer.agentId ?? "__none__",
+        ...(await jobOrderPersonalAssignmentWhere(viewer.agentId)),
         status: { in: ACTIVE_TICKET_STATUSES },
       });
     case "my_tasks":

@@ -289,13 +289,13 @@ export default async function AgentTicketPage({
     ? paymentProceduralStatusLabel(paymentApprovalMeta.proceduralStep)
     : null;
   const requisitionProceduralLabel = itemRequisitionApprovalMeta
-    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep)
+    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep, itemRequisitionApprovalMeta)
     : null;
   const fundTransferProceduralLabel = fundTransferApprovalMeta
     ? fundTransferProceduralStatusLabel(fundTransferApprovalMeta.proceduralStep)
     : null;
   const jobOrderProceduralLabel = jobOrderApprovalMeta
-    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep)
+    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep, jobOrderApprovalMeta, hasJobOrderJobOutputUploaded(parseIntakeScreenshotMeta(ticket.intakeScreenshotMeta)))
     : null;
   const proceduralStatusLabel =
     paymentProceduralLabel ??
@@ -356,6 +356,7 @@ export default async function AgentTicketPage({
       jobOrderApprovalMeta.approvedByAgentId,
       jobOrderApprovalMeta.approvedBy2AgentId,
       jobOrderApprovalMeta.pendingExecutionAssigneeAgentId,
+      ...(jobOrderApprovalMeta.executionAssignedAt && ticket.assignedAgentId ? [ticket.assignedAgentId] : []),
       ...(jobOrderApprovalMeta.workerAgentIds ?? []),
       jobOrderApprovalMeta.assistanceTeam?.assigneeAgentId,
       ...(jobOrderApprovalMeta.assistanceTeam?.workerAgentIds ?? []),
@@ -400,6 +401,9 @@ export default async function AgentTicketPage({
         })
       : null;
   const operator = operatorByEmail ?? operatorByName;
+  const sessionAgentIds = normalizedEmail
+    ? (await prisma.agent.findMany({ where: { email: { equals: normalizedEmail, mode: "insensitive" } }, select: { id: true } })).map(agent => agent.id)
+    : operator ? [operator.id] : [];
   const companyCoordinator = await portalCompanyAdminPrivilegesForEmail(session.user.email);
   const isAdmin = isElevatedUserRole(session.user.role) || session.user.role === "Admin";
   const isSuperAdmin = isElevatedUserRole(session.user.role);
@@ -577,6 +581,7 @@ export default async function AgentTicketPage({
             jobOrderApprovalUi={jobOrderApprovalUi}
             jobOrderApprovalAgentNames={jobOrderApprovalAgentNames}
             sessionAgentId={operator?.id ?? null}
+            sessionAgentIds={sessionAgentIds}
             sessionEmail={session.user.email ?? null}
             isSuperAdmin={isSuperAdmin}
             canSetApprovalAssignees={isSuperAdmin}

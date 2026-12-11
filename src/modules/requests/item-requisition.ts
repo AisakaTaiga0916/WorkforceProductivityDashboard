@@ -224,7 +224,7 @@ export function formatItemRequisitionDescription(fields: ItemRequisitionFields):
 
 function fieldFromBlock(block: string, label: string): string {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^\\s*${escaped}:\\s*(.*)$`, "im").exec(block);
+  const match = new RegExp(`^[\\t ]*${escaped}:[\\t ]*(.*)$`, "im").exec(block);
   return match?.[1]?.trim() ?? "";
 }
 

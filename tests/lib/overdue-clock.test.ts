@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BOARD_LANE_OVERDUE_MS,
+  getTicketSlaState,
   isBoardLaneOverdue,
   overdueClockStartedAtMs,
 } from "@/modules/requests/sla-shared";
@@ -26,29 +27,57 @@ describe("overdueClockStartedAtMs / isBoardLaneOverdue", () => {
     ).toBe(false);
   });
 
-  it("JOB_ORDER: uses last audit-trail activity", () => {
+  it("JOB_ORDER: uses the full intake target day in Manila, regardless of activity", () => {
     const ticket = {
       status: "IN_PROGRESS" as const,
       requestType: "JOB_ORDER",
+      description: "Target date: 2026-12-11",
       boardLaneEnteredAt: new Date(dayAgo).toISOString(),
       lastActivityAt: new Date(hourAgo).toISOString(),
       updatedAt: new Date(hourAgo).toISOString(),
     };
-    expect(overdueClockStartedAtMs(ticket)).toBe(hourAgo);
-    expect(isBoardLaneOverdue(ticket)).toBe(false);
+    const endOfTargetDay = Date.parse("2026-12-11T23:59:59.999+08:00");
+    expect(overdueClockStartedAtMs(ticket)).toBeNull();
+    expect(isBoardLaneOverdue(ticket, endOfTargetDay)).toBe(false);
+    expect(isBoardLaneOverdue(ticket, endOfTargetDay + 1)).toBe(true);
+    expect(getTicketSlaState(ticket, endOfTargetDay + 1)).toBe("BREACHED");
     expect(
       isBoardLaneOverdue({
         ...ticket,
-        lastActivityAt: new Date(dayAgo).toISOString(),
-      }),
+        lastActivityAt: new Date(endOfTargetDay + 1).toISOString(),
+      }, endOfTargetDay + 1),
     ).toBe(true);
   });
 
-  it("RFP/FTR/R.S.: only after FOR_CONFIRMATION", () => {
+  it("JOB_ORDER: no date or invalid date never falls back to the 24h clock", () => {
+    for (const description of ["", "Target date: invalid", "Target date: 2026-02-30"]) {
+      const ticket = { status: "OPEN" as const, requestType: "JOB_ORDER", description, updatedAt: new Date(dayAgo) };
+      expect(isBoardLaneOverdue(ticket)).toBe(false);
+      expect(getTicketSlaState(ticket)).toBe("ON_TRACK");
+    }
+  });
+
+  it("JOB_ORDER: completed work awaiting requestor confirmation is no longer overdue", () => {
+    for (const status of ["FOR_CONFIRMATION", "RESOLVED", "CLOSED"] as const) {
+      const ticket = { status, requestType: "JOB_ORDER", description: "Target date: 2026-01-01" };
+      expect(isBoardLaneOverdue(ticket, Date.parse("2026-12-12T00:00:00+08:00"))).toBe(false);
+      expect(getTicketSlaState(ticket)).toBe("ON_TRACK");
+    }
+  });
+
+  it("IRS: no overdue flag in any status", () => {
+    for (const status of ["OPEN", "IN_PROGRESS", "FOR_CONFIRMATION", "RESOLVED", "CLOSED"] as const) {
+      const ticket = { status, requestType: "ITEM_REQUISITION_SLIP", forConfirmationAt: new Date(dayAgo), updatedAt: new Date(dayAgo) };
+      expect(overdueClockStartedAtMs(ticket)).toBeNull();
+      expect(isBoardLaneOverdue(ticket)).toBe(false);
+      expect(getTicketSlaState(ticket)).toBe("ON_TRACK");
+    }
+  });
+
+  it("RFP/FTR: only after FOR_CONFIRMATION", () => {
     for (const requestType of [
       "REQUEST_FOR_PAYMENT",
       "FUND_TRANSFER_REQUEST",
-      "ITEM_REQUISITION_SLIP",
     ] as const) {
       expect(
         overdueClockStartedAtMs({

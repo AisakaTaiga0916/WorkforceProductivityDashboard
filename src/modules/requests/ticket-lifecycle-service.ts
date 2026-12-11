@@ -280,7 +280,7 @@ export async function handleTicketStatusChange(args: {
             `Item requisition approval · ${completedLabel}`,
             `${completedLabel} completed via For Confirmation move.`,
           );
-          paymentProceduralNote = itemRequisitionProceduralStatusLabel(advanced.proceduralStep);
+          paymentProceduralNote = itemRequisitionProceduralStatusLabel(advanced.proceduralStep, advanced);
           if (advanced.proceduralStep !== "DONE") {
             data.status = "IN_PROGRESS";
             data.resolvedAt = null;

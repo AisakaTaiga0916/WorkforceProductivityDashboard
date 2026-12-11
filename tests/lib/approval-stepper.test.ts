@@ -124,7 +124,7 @@ describe("itemRequisitionApprovalUiSteps", () => {
     };
   }
 
-  it("keeps canvass work separate from the three ordered approval seats", () => {
+  it("shows canvass work after the first approval seat", () => {
     const steps = itemRequisitionApprovalUiSteps({
       meta: requisitionMeta({
         canvassedByAgentId: "a1",
@@ -137,13 +137,15 @@ describe("itemRequisitionApprovalUiSteps", () => {
       }),
       agentNameById: lookup,
     });
-    expect(steps.map((s) => s.id)).toEqual(["APPROVED_BY_1", "APPROVED_BY_2", "APPROVED_BY_3"]);
-    expect(steps.map((s) => s.state)).toEqual(["current", "upcoming", "upcoming"]);
-    expect(steps[0]).toMatchObject({ label: "APPROVED BY #1", actorName: "Ben Cruz" });
-    expect(steps[1]).toMatchObject({ label: "APPROVED BY #2", actorName: "Cara Diaz" });
+    expect(steps.map((s) => s.id)).toEqual(["APPROVED_BY_1", "CANVASSED_BY", "APPROVED_BY_2", "APPROVED_BY_3"]);
+    expect(steps.map((s) => s.state)).toEqual(["current", "done", "upcoming", "upcoming"]);
+    expect(steps[0]).toMatchObject({ label: "APPROVED BY", actorName: "Ben Cruz" });
+    expect(steps[1]).toMatchObject({ label: "CANVASSED BY", actorName: "Ana Reyes" });
+    expect(steps[2]).toMatchObject({ label: "APPROVED BY", actorName: "Cara Diaz" });
+    expect(steps[3].label).toBe("APPROVED BY");
   });
 
-  it("advances the saved approval level independently of canvass completion", () => {
+  it("pauses at canvass work before the second approval", () => {
     const steps = itemRequisitionApprovalUiSteps({
       meta: requisitionMeta({
         proceduralStep: "APPROVED_BY_2",
@@ -158,7 +160,7 @@ describe("itemRequisitionApprovalUiSteps", () => {
       }),
       agentNameById: lookup,
     });
-    expect(steps.map((s) => s.state)).toEqual(["done", "current", "upcoming"]);
+    expect(steps.map((s) => s.state)).toEqual(["done", "current", "upcoming", "upcoming"]);
     expect(steps[0]).toMatchObject({
       actorName: "Ben Cruz",
       decidedAt: "2026-10-05T01:00:00.000Z",
@@ -255,7 +257,7 @@ describe("jobOrderApprovalUiSteps", () => {
     };
   }
 
-  it("starts with Noted By current", () => {
+  it("labels Job Order seats Approved By, Approved By, and Confirmed By", () => {
     const steps = jobOrderApprovalUiSteps({
       meta: jobOrderMeta({
         notedByAgentId: "a1",
@@ -266,7 +268,8 @@ describe("jobOrderApprovalUiSteps", () => {
     });
     expect(steps.map((s) => s.id)).toEqual(["NOTED_BY", "APPROVED_BY", "APPROVED_BY_2"]);
     expect(steps.map((s) => s.state)).toEqual(["current", "upcoming", "upcoming"]);
-    expect(steps[0]).toMatchObject({ label: "NOTED BY", actorName: "Ana Reyes" });
+    expect(steps[0]).toMatchObject({ label: "APPROVED BY", actorName: "Ana Reyes" });
+    expect(steps.map((step) => step.label)).toEqual(["APPROVED BY", "APPROVED BY", "CONFIRMED BY"]);
   });
 
   it("honors skipNotedBy / skipApprovedBy", () => {

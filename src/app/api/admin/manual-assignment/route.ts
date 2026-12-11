@@ -1,6 +1,7 @@
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client/primary";
 import { requireSession } from "@/lib/access";
 import { prisma } from "@/modules/platform/db/prisma";
 import { isStaffPortalRole } from "@/lib/staff-role";
@@ -20,12 +21,12 @@ import {
 } from "@/modules/requests/payment-approval-db";
 import {
   applyItemRequisitionApprovalAssignees,
-  ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
+  isItemRequisitionAwaitingCanvass,
+  type ItemRequisitionApprovalMeta,
 } from "@/modules/requests/item-requisition-approval";
 import {
   initItemRequisitionApprovalMetaIfNeeded,
-  saveItemRequisitionApprovalMeta,
 } from "@/modules/requests/item-requisition-approval-db";
 import {
   applyFundTransferApprovalAssignees,
@@ -49,7 +50,7 @@ import {
   saveJobOrderApprovalMeta,
 } from "@/modules/requests/job-order-approval-db";
 import {
-  resolveViewerOrgChartSectionScope,
+  resolveViewerRequestSectionScope,
   roleUsesCompanyDepartmentTaskAssignScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
 import {
@@ -101,6 +102,16 @@ export async function POST(req: Request) {
       SELECT request_type FROM tickets WHERE id = ${ticketId} LIMIT 1
     `;
     const requestType = (requestTypeRows[0]?.request_type ?? "").trim();
+    let requisitionCanvassMeta: ItemRequisitionApprovalMeta | null = null;
+    if (requestType === "ITEM_REQUISITION_SLIP") {
+      requisitionCanvassMeta = await initItemRequisitionApprovalMetaIfNeeded(ticketId);
+      if (!isItemRequisitionAwaitingCanvass(requisitionCanvassMeta) || !["OPEN", "IN_PROGRESS", "PENDING_INFO", "ESCALATED"].includes(ticket.status)) {
+        return NextResponse.json(
+          { error: "Assign a canvasser only after the first approval and before canvass work is complete." },
+          { status: 409 },
+        );
+      }
+    }
     if (
       requestType === "ISSUE_CONCERN_TICKET" &&
       isTeamLeadApprovalPending(await loadTeamLeadApprovalMeta(ticketId))
@@ -115,7 +126,7 @@ export async function POST(req: Request) {
       roleUsesCompanyDepartmentTaskAssignScope(session.user.role) && !isSuperAdmin;
     const viewerCompanyId = await resolveViewerCompanyId(session);
     const adminCompanyId = companyDeptLock ? viewerCompanyId : null;
-    let sectionScope: Awaited<ReturnType<typeof resolveViewerOrgChartSectionScope>> | null =
+    let sectionScope: Awaited<ReturnType<typeof resolveViewerRequestSectionScope>> | null =
       null;
     if (companyDeptLock) {
       if (!adminCompanyId) {
@@ -124,7 +135,7 @@ export async function POST(req: Request) {
           { status: 403 },
         );
       }
-      sectionScope = await resolveViewerOrgChartSectionScope(session.user.email);
+      sectionScope = await resolveViewerRequestSectionScope(session.user.email);
       const ticketSectionId = (ticket.orgChartSectionId ?? "").trim();
       const inDepartment =
         Boolean(ticketSectionId) && sectionScope.sectionIds.includes(ticketSectionId);
@@ -145,9 +156,9 @@ export async function POST(req: Request) {
             { status: 403 },
           );
         }
-      } else if (ticket.teamId !== adminCompanyId) {
+      } else {
         return NextResponse.json(
-          { error: "You can only assign tickets in your designated company." },
+          { error: "Your account has no receiving-team scope for this request." },
           { status: 403 },
         );
       }
@@ -220,10 +231,16 @@ export async function POST(req: Request) {
       }
     }
 
+    const nextRequisitionMeta = requisitionCanvassMeta
+      ? applyItemRequisitionApprovalAssignees(requisitionCanvassMeta, { canvassedByAgentId: agent.id })
+      : null;
     const updated = await prisma.ticket.update({
       where: { id: ticketId },
       data: {
         assignedAgentId: agent.id,
+        ...(nextRequisitionMeta
+          ? { itemRequisitionApprovalMeta: JSON.parse(JSON.stringify(nextRequisitionMeta)) as Prisma.InputJsonValue }
+          : {}),
         ...(ticket.status === "ESCALATED" ? { status: "IN_PROGRESS" as const } : {}),
       },
       include: {
@@ -277,13 +294,8 @@ export async function POST(req: Request) {
           );
         }
       } else if (requestType === "ITEM_REQUISITION_SLIP") {
-        const meta = await initItemRequisitionApprovalMetaIfNeeded(ticketId);
-        if (!meta.canvassedByAgentId) {
-          const nextMeta = applyItemRequisitionApprovalAssignees(meta, {
-            canvassedByAgentId: agent.id,
-          });
-          await saveItemRequisitionApprovalMeta(ticketId, nextMeta);
-          const pending = itemRequisitionProceduralStatusLabel(nextMeta.proceduralStep);
+        if (nextRequisitionMeta) {
+          const pending = itemRequisitionProceduralStatusLabel(nextRequisitionMeta.proceduralStep, nextRequisitionMeta);
           await logActivity(
             ticketId,
             "SYSTEM",
@@ -291,13 +303,6 @@ export async function POST(req: Request) {
             pending
               ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
               : (updated.assignedAgent?.name ?? agent.name),
-          );
-        } else if (meta.proceduralStep !== "DONE") {
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            `Assigned for ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
-            updated.assignedAgent?.name ?? agent.name,
           );
         }
       } else if (requestType === "FUND_TRANSFER_REQUEST") {

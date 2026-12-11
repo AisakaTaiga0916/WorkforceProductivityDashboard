@@ -213,19 +213,11 @@ export function orgChartSubDepartments(
   }));
 }
 
-/**
- * Request-intake “Send to department” options: sub-departments (and nested leaves)
- * plus majors that have no children. Parent containers with children are omitted so
- * the picker is one flat select instead of major → sub.
- */
+/** All active org-chart sections are valid intake destinations, including parent teams. */
 export function orgChartIntakeSendToDepartments(
   sections: OrgChartSectionOption[],
 ): OrgChartSectionOption[] {
-  const parentsWithChildren = new Set<string>();
-  for (const section of sections) {
-    if (section.parentId) parentsWithChildren.add(section.parentId);
-  }
-  return sections.filter((s) => !parentsWithChildren.has(s.id));
+  return sections;
 }
 
 /** Walk to the top-level department for a section. */

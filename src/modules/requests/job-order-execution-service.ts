@@ -81,7 +81,7 @@ export async function handleSetJobOrderExecutionAssignee(args: {
     return NextResponse.json(
       {
         error:
-          "Execution assignee unlocks after Noted By and Approved By are complete (when those seats apply).",
+          "Execution assignee unlocks after both Approved By seats are complete (when those seats apply).",
       },
       { status: 400 },
     );
@@ -89,7 +89,11 @@ export async function handleSetJobOrderExecutionAssignee(args: {
   const isSendToTeamLead = Boolean(
     operatorAgentId && operatorAgentId === joMeta.approvedByAgentId,
   );
-  if (!(roleIsAdmin || roleIsCompanyAdmin || isSendToTeamLead)) {
+  const isExecutionTeamCoordinator = Boolean(
+    joMeta.executionAssignedAt && operatorAgentId === ticket.assignedAgentId &&
+    body.executionAssigneeAgentId === ticket.assignedAgentId,
+  );
+  if (!(roleIsAdmin || roleIsCompanyAdmin || isSendToTeamLead || isExecutionTeamCoordinator)) {
     return NextResponse.json(
       { error: "Only Admin or the approved Send Request To team lead can assign execution personnel." },
       { status: 403 },
@@ -110,10 +114,27 @@ export async function handleSetJobOrderExecutionAssignee(args: {
     return NextResponse.json({ error: "Selected personnel was not found." }, { status: 400 });
   }
 
+  if (["FOR_CONFIRMATION", "RESOLVED", "CLOSED", "CANCELLED"].includes(ticket.status) || joMeta.jobDoneAt) {
+    return NextResponse.json({ error: "Execution personnel cannot change after completion." }, { status: 409 });
+  }
+  const workerIds = body.workerAgentIds === undefined
+    ? parseJobOrderWorkerAgentIds(joMeta)
+    : Array.isArray(body.workerAgentIds) && body.workerAgentIds.every(value => typeof value === "string" && value.trim())
+      ? [...new Set(body.workerAgentIds.map(value => (value as string).trim()))]
+      : null;
+  if (!workerIds) return NextResponse.json({ error: "Invalid execution personnel." }, { status: 400 });
+  const foundWorkers = await prisma.agent.findMany({ where: { id: { in: workerIds } }, select: { id: true } });
+  if (foundWorkers.length !== workerIds.length) {
+    return NextResponse.json({ error: "One or more personnel were not found." }, { status: 400 });
+  }
+  const markedMeta = markJobOrderExecutionAssigned(applyJobOrderWorkerAgentIds(
+    setJobOrderPendingExecutionAssignee(joMeta, agent.id), workerIds, agent.id,
+  ));
   const updated = await prisma.ticket.update({
     where: { id },
     data: {
       assignedAgent: { connect: { id: agent.id } },
+      jobOrderApprovalMeta: markedMeta as unknown as Prisma.InputJsonValue,
       ...(ticket.status === "OPEN" ||
       ticket.status === "PENDING_INFO" ||
       ticket.status === "FOR_CONFIRMATION"
@@ -129,8 +150,6 @@ export async function handleSetJobOrderExecutionAssignee(args: {
     "Job order execution assignee set",
     `${agent.name} assigned as execution assignee.`,
   );
-  const markedMeta = markJobOrderExecutionAssigned(setJobOrderPendingExecutionAssignee(joMeta, null));
-  await saveJobOrderApprovalMeta(id, markedMeta);
   return { ticket: updated, meta: markedMeta };
 }
 
@@ -169,7 +188,7 @@ export async function handleSetJobOrderWorkers(args: {
     return NextResponse.json(
       {
         error:
-          "Co-workers unlock after Noted By and Approved By are complete (when those seats apply).",
+          "Co-workers unlock after both Approved By seats are complete (when those seats apply).",
       },
       { status: 400 },
     );
@@ -279,7 +298,7 @@ export async function handleSetJobOrderAssistanceTeam(args: {
     return NextResponse.json(
       {
         error:
-          "Assistance team unlocks after Noted By and Approved By are complete (when those seats apply).",
+          "Assistance team unlocks after both Approved By seats are complete (when those seats apply).",
       },
       { status: 400 },
     );
@@ -297,7 +316,7 @@ export async function handleSetJobOrderAssistanceTeam(args: {
     return NextResponse.json(
       {
         error:
-          "You are not assigned to this Job Order. Its assignee, its Noted By / Approved By approvers, or an Admin can update the assistance team.",
+          "You are not assigned to this Job Order. Its assignee, its Approved By approvers, or an Admin can update the assistance team.",
       },
       { status: 403 },
     );

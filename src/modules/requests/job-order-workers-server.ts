@@ -59,3 +59,37 @@ export async function loadJobOrderTicketIdsVisibleToAgent(
   `;
   return rows.map((r) => r.id);
 }
+
+/** Personal dashboard assignments include all saved Job Order execution/assistance personnel. */
+export async function jobOrderPersonalAssignmentWhere(agentId: string | null | undefined): Promise<Prisma.TicketWhereInput> {
+  if (!agentId?.trim()) return { id: "__none__" };
+  const [agentIds, ticketIds] = await Promise.all([
+    expandAgentIdsForSameEmail(agentId),
+    loadJobOrderTicketIdsVisibleToAgent(agentId),
+  ]);
+  return { OR: [{ assignedAgentId: { in: agentIds } }, { id: { in: ticketIds } }] };
+}
+
+/** Upload work waiting on any saved execution team member, independent of approval permission. */
+export async function loadJobOrderOutputActionsForAgent(agentId: string | null | undefined) {
+  if (!agentId?.trim()) return [];
+  const { parseJobOrderApprovalMeta, isJobOrderExecutionWorkspaceOpen } = await import("@/modules/requests/job-order-approval");
+  const { isJobOrderExecutionMember } = await import("@/modules/requests/job-order-workers");
+  const { parseIntakeScreenshotMeta } = await import("@/modules/requests/ticket-intake-screenshots-meta");
+  const { hasJobOrderJobOutputUploaded } = await import("@/modules/requests/job-order-attachments");
+  const [scope, agentIds] = await Promise.all([
+    jobOrderPersonalAssignmentWhere(agentId), expandAgentIdsForSameEmail(agentId),
+  ]);
+  const rows = await prisma.ticket.findMany({
+    where: { AND: [scope, { requestType: "JOB_ORDER", status: { in: [...ACTIVE_REQUEST_STATUSES] } }] },
+    select: { id: true, ticketNumber: true, title: true, updatedAt: true, assignedAgentId: true, jobOrderApprovalMeta: true, intakeScreenshotMeta: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  return rows.filter(row => {
+    const meta = parseJobOrderApprovalMeta(row.jobOrderApprovalMeta);
+    return meta?.proceduralStep !== "DONE" && Boolean(meta?.executionAssignedAt) &&
+      isJobOrderExecutionWorkspaceOpen(meta) &&
+      isJobOrderExecutionMember({ agentIds, meta, ticketAssignedAgentId: meta?.pendingExecutionAssigneeAgentId || row.assignedAgentId }) &&
+      !hasJobOrderJobOutputUploaded(parseIntakeScreenshotMeta(row.intakeScreenshotMeta));
+  });
+}

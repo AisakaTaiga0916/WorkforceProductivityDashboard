@@ -38,7 +38,7 @@ describe("job order attachment sections", () => {
 });
 
 describe("job order last-approver Job Output gate", () => {
-  it("blocks final Done without Job Done, then without Job Output", () => {
+  it("requires Job Output while allowing the confirmation seat to record Job Done", () => {
     const meta = {
       ...defaultJobOrderApprovalMeta(),
       proceduralStep: "APPROVED_BY_2" as const,
@@ -57,10 +57,7 @@ describe("job order last-approver Job Output gate", () => {
       hasJobOutput: true,
       hasJobDone: false,
     });
-    expect(needsJobDone.ok).toBe(false);
-    if (!needsJobDone.ok) {
-      expect(needsJobDone.error).toMatch(/Job Done/i);
-    }
+    expect(needsJobDone.ok).toBe(true);
     const blocked = canCompleteJobOrderApprovalStep({
       meta,
       actorAgentId: "approver",

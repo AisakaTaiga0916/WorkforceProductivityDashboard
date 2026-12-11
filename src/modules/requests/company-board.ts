@@ -26,7 +26,7 @@ import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/app
 import {
   resolveManagerScopeForSessionEmail,
   resolveOrgChartDownlineScopeForMergedUser,
-  resolveViewerOrgChartSectionScope,
+  resolveViewerRequestSectionScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
 import {
   applyGroupBoardDirectionFilters,
@@ -396,7 +396,7 @@ async function resolveCompanyBoardScope(opts: CompanyBoardScopeOpts): Promise<Co
     let restrictSectionIds: string[] | null = null;
     let sendToSectionIds: string[] = [];
 
-    const viewerScope = await resolveViewerOrgChartSectionScope(session.user.email);
+    const viewerScope = await resolveViewerRequestSectionScope(session.user.email);
 
     if (viewerScope.sectionIds.length > 0) {
       // Same rule as Assign Requests: department membership is the primary gate.

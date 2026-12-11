@@ -95,7 +95,7 @@ describe("job order workers", () => {
       },
     };
     expect(isJobOrderExecutionWorkspaceOpen(meta)).toBe(true);
-    expect(isJobOrderProcedureGreenLit(meta)).toBe(false);
+    expect(isJobOrderProcedureGreenLit(meta)).toBe(true);
   });
 
   it("opens execution workspace immediately when only the last seat remains", () => {

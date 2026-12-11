@@ -37,9 +37,9 @@ export type KanbanTicket = {
   boardLaneEnteredAt?: string | null;
   /** Intake request type id (ISSUE_CONCERN_TICKET, REQUEST_FOR_PAYMENT, …). */
   requestType?: string | null;
-  /** Latest audit-trail timestamp (Job Order overdue clock). */
+  /** Latest audit-trail timestamp. */
   lastActivityAt?: string | null;
-  /** When the ticket entered FOR_CONFIRMATION (RFP / FTR / R.S. overdue clock). */
+  /** When the ticket entered FOR_CONFIRMATION (RFP / FTR overdue clock). */
   forConfirmationAt?: string | null;
   resolvedAt?: string | null;
   createdAt?: string | null;
@@ -47,6 +47,7 @@ export type KanbanTicket = {
   proceduralStatusLabel?: string | null;
   updatedAt: string;
   agentName: string | null;
+  executionPersonnelCount?: number;
   assigneeColorKey?: string | null;
   assigneeProfileImage?: string | null;
   assigneeProfileImageZoom?: number | null;
@@ -766,6 +767,7 @@ export function AgentKanban({
                   const statusBadge = boardCardStatusBadge(col, t.status);
                   const laneOverdue = isBoardLaneOverdue({
                     status: t.status,
+                    description: t.description,
                     requestType: t.requestType,
                     boardLaneEnteredAt: t.boardLaneEnteredAt,
                     updatedAt: t.updatedAt,
@@ -861,14 +863,18 @@ export function AgentKanban({
                                   {t.proceduralStatusLabel}
                                 </span>
                               ) : null}
-                              <AssigneeInitialsBadge
+                              {(t.executionPersonnelCount ?? 0) >= 2 ? (
+                                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white" title={`${t.executionPersonnelCount} execution personnel assigned`} aria-label={`${t.executionPersonnelCount} execution personnel assigned`}>
+                                  {t.executionPersonnelCount}+
+                                </span>
+                              ) : <AssigneeInitialsBadge
                                 agentName={t.agentName}
                                 assigneeColorKey={t.assigneeColorKey}
                                 profileImage={t.assigneeProfileImage}
                                 profileImageZoom={t.assigneeProfileImageZoom}
                                 profileImagePosX={t.assigneeProfileImagePosX}
                                 profileImagePosY={t.assigneeProfileImagePosY}
-                              />
+                              />}
                             </div>
                           </div>
                         </AgentTicketDeepLink>

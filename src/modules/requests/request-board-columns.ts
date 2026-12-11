@@ -398,7 +398,7 @@ export async function loadTicketBoardLaneEnteredAtMap(
   return map;
 }
 
-/** Latest audit-trail timestamp per ticket (Job Order overdue clock). */
+/** Latest audit-trail timestamp per ticket. */
 export async function loadTicketLastActivityAtMap(
   ticketIds: string[],
 ): Promise<Map<string, Date>> {

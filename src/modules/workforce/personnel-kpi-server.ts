@@ -423,6 +423,7 @@ async function loadRequestKpiByAgentId(args: {
       assignedAgentId: true,
       status: true,
       requestType: true,
+      description: true,
       createdAt: true,
       updatedAt: true,
       resolvedAt: true,

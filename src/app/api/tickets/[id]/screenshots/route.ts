@@ -97,7 +97,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Attachments on running Job Orders unlock after Noted By and Approved By are complete (or sooner when those seats are skipped).",
+            "Attachments on running Job Orders unlock after both Approved By seats are complete (or sooner when those seats are skipped).",
         },
         { status: 400 },
       );
@@ -157,6 +157,9 @@ export async function POST(
         : "planning");
 
     if (section === "job_output") {
+      if (!joMeta?.executionAssignedAt) {
+        return NextResponse.json({ error: "Save execution personnel before submitting Job Output." }, { status: 409 });
+      }
       if (!isAdmin && !companyCoordinator && !isExecutionMember && !isAssistanceMember) {
         return NextResponse.json(
           {

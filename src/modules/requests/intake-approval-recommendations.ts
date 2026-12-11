@@ -21,7 +21,6 @@ import { prisma } from "@/modules/platform/db/prisma";
 import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-company-scope";
 import type { RequestTypeId } from "@/modules/requests/request-types";
 
-import { isHrSectionName } from "@/modules/hierarchy/hr-section-name";
 
 /** Resolve the requestor's own active Org Chart team lead (display lead, then head). */
 export async function resolveRequestorTeamLeadAgentId(opts: {
@@ -922,40 +921,6 @@ async function directParentHeadSeat(
   };
 }
 
-async function hrTeamHeadSeat(
-  key: string,
-  label: string,
-  maps: Awaited<ReturnType<typeof loadStaffMaps>>,
-): Promise<IntakeApprovalRecommendationSeat> {
-  const sections = await prisma.orgChartSection.findMany({
-    select: { id: true, name: true, parentId: true, headNodeId: true },
-    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-  });
-  const hrSections = sections.filter((s) => isHrSectionName(s.name));
-  hrSections.sort((a, b) => a.name.length - b.name.length);
-
-  for (const section of hrSections) {
-    const head = await resolveHeadForSection(section, maps);
-    if (head) {
-      return {
-        key,
-        label,
-        agentId: head.agentId,
-        agentName: head.agentName,
-        sectionId: head.sectionId,
-        sectionName: head.sectionName,
-        source: "section_head",
-        hint: `HR team head — ${head.sectionName}`,
-      };
-    }
-  }
-
-  return {
-    ...emptySeat(key, label, null, null),
-    hint: "No HR team head found on the org chart.",
-  };
-}
-
 async function loadSectionContextNames(sectionId: string | null | undefined): Promise<{
   sectionName: string | null;
   mainSectionId: string | null;
@@ -1097,12 +1062,12 @@ export async function resolveIntakeApprovalRecommendations(opts: {
   }
 
   if (opts.requestType === "JOB_ORDER") {
-    // Requestor head → send-to (sub) department head → HR team head
+    // The third seat is the send-to lead's post-execution confirmation, not a separate intake approver.
     if (!opts.skipNotedBy) {
       seats.push(
         await selectedSectionHeadSeat(
           "notedByAgentId",
-          "Noted By (Requestor team lead)",
+          "Approved By",
           requestorSectionId,
           requestorNames.sectionName,
           maps,
@@ -1114,7 +1079,7 @@ export async function resolveIntakeApprovalRecommendations(opts: {
       seats.push(
         await selectedSectionHeadSeat(
           "approvedByAgentId",
-          "Approved By (Send-to head)",
+          "Approved By",
           sendToSectionId,
           sendToNames.sectionName,
           maps,
@@ -1122,7 +1087,6 @@ export async function resolveIntakeApprovalRecommendations(opts: {
         ),
       );
     }
-    seats.push(await hrTeamHeadSeat("approvedBy2AgentId", "HR Approver", maps));
   }
 
   if (opts.requestType === "ITEM_REQUISITION_SLIP") {

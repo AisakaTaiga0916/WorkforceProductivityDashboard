@@ -113,6 +113,7 @@ export async function loadRequestReport(input: {
         id: true,
         status: true,
         requestType: true,
+        description: true,
         createdAt: true,
         updatedAt: true,
         resolvedAt: true,

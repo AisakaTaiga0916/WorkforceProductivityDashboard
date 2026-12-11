@@ -5,13 +5,14 @@ import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
 import { filterOrgChartSectionsByCompanyTeam } from "@/modules/hierarchy/org-chart-section-display";
 import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-section-roster";
 import {
-  resolveViewerOrgChartSectionScope,
+  resolveViewerRequestSectionScope,
   roleUsesCompanyDepartmentTaskAssignScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
 import { prisma } from "@/modules/platform/db/prisma";
 import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
 import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
 import { ManualAssignmentBoard } from "./ui";
+import { isItemRequisitionAwaitingCanvass, parseItemRequisitionApprovalMeta } from "@/modules/requests/item-requisition-approval";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export default async function ManualAssignmentPage() {
   if (companyDeptLock) {
     const [companyId, sectionScope] = await Promise.all([
       resolveViewerCompanyId(session),
-      resolveViewerOrgChartSectionScope(session.user.email),
+      resolveViewerRequestSectionScope(session.user.email),
     ]);
     if (!companyId) {
       scopeUnavailable = true;
@@ -59,7 +60,7 @@ export default async function ManualAssignmentPage() {
     }
   }
 
-  const [unassigned, hrisStaff, sectionOptions] = await Promise.all([
+  const [unassignedRows, hrisStaff, sectionOptions] = await Promise.all([
     scopeUnavailable
       ? Promise.resolve([])
       : prisma.ticket.findMany({
@@ -107,6 +108,8 @@ export default async function ManualAssignmentPage() {
             ticketNumber: true,
             title: true,
             description: true,
+            requestType: true,
+            itemRequisitionApprovalMeta: true,
             priority: true,
             status: true,
             updatedAt: true,
@@ -122,6 +125,10 @@ export default async function ManualAssignmentPage() {
         }),
     listOrgChartSectionOptions(),
   ]);
+  const unassigned = unassignedRows.filter((ticket) =>
+    ticket.requestType !== "ITEM_REQUISITION_SLIP" ||
+    isItemRequisitionAwaitingCanvass(parseItemRequisitionApprovalMeta(ticket.itemRequisitionApprovalMeta)),
+  );
 
   // Company view: designated-company HRIS roster. Departments view filters via departmentAgentIds.
   // Merge any org-chart department agents missing from the HRIS company list so Departments view is complete.
@@ -262,7 +269,16 @@ export default async function ManualAssignmentPage() {
           where: {
             status: { in: ACTIVE_STATUSES },
             assignedAgentId: { in: agentsForBoard.map((a) => a.agentId) },
-            ...(scopedCompanyFilterTeamId ? { teamId: scopedCompanyFilterTeamId } : {}),
+            ...(restrictSectionIds
+              ? {
+                  OR: [
+                    { orgChartSectionId: { in: restrictSectionIds } },
+                    ...(scopedCompanyFilterTeamId
+                      ? [{ teamId: scopedCompanyFilterTeamId, orgChartSectionId: null }]
+                      : []),
+                  ],
+                }
+              : scopedCompanyFilterTeamId ? { teamId: scopedCompanyFilterTeamId } : {}),
           },
           orderBy: { updatedAt: "desc" },
           select: {

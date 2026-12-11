@@ -34,15 +34,30 @@ export type ItemRequisitionApprovalMeta = ItemRequisitionApprovalAssignees & {
 };
 
 export const ITEM_REQUISITION_APPROVAL_STEP_LABELS: Record<ItemRequisitionApprovalStep, string> = {
-  APPROVED_BY_1: "APPROVED BY #1",
-  APPROVED_BY_2: "APPROVED BY #2",
-  APPROVED_BY_3: "APPROVED BY #3",
+  APPROVED_BY_1: "APPROVED BY",
+  APPROVED_BY_2: "APPROVED BY",
+  APPROVED_BY_3: "APPROVED BY",
 };
 
 export const ITEM_REQUISITION_APPROVAL_FIELD_LABELS = {
   canvassedByAgentId: "Canvassed By",
   approvedBy: "Approved By seats",
 } as const;
+
+/** Board assignment for approval does not grant permission to edit canvass items. */
+export function canEditItemRequisitionPricing(opts: {
+  meta: ItemRequisitionApprovalMeta | null | undefined;
+  actorAgentId: string | null | undefined;
+  assignedAgentId: string | null | undefined;
+  ticketStatus: string;
+}): boolean {
+  const { meta, actorAgentId, assignedAgentId, ticketStatus } = opts;
+  if (!meta || !actorAgentId || actorAgentId !== assignedAgentId) return false;
+  if (!meta.completed.APPROVED_BY_1 || meta.proceduralStep === "DONE") return false;
+  if (["FOR_CONFIRMATION", "RESOLVED", "CLOSED", "CANCELLED"].includes(ticketStatus)) return false;
+  const isApprover = meta.approvedBy.some((seat) => seat.agentId === actorAgentId);
+  return !isApprover || meta.canvassedByAgentId === actorAgentId;
+}
 
 /** Retained for consumers that distinguish configured paths from legacy single-seat records. */
 export function itemRequisitionApprovalStepsFor(
@@ -168,9 +183,17 @@ export function parseItemRequisitionApprovalMeta(raw: unknown): ItemRequisitionA
 
 export function itemRequisitionProceduralStatusLabel(
   step: ItemRequisitionProceduralStep | null | undefined,
+  meta?: ItemRequisitionApprovalMeta | null,
 ): string | null {
   if (!step || step === "DONE") return null;
+  if (isItemRequisitionAwaitingCanvass(meta)) return "TO BE CANVASSED BY";
   return formatNeedsToBeProceduralLabel(ITEM_REQUISITION_APPROVAL_STEP_LABELS[step]);
+}
+
+export function isItemRequisitionAwaitingCanvass(
+  meta: ItemRequisitionApprovalMeta | null | undefined,
+): boolean {
+  return Boolean(meta && meta.proceduralStep !== "DONE" && meta.completed.APPROVED_BY_1 && !meta.canvassedAt);
 }
 
 export function itemRequisitionAssigneeIdForStep(
@@ -210,6 +233,9 @@ export function canCompleteItemRequisitionApprovalStep(opts: {
   if (meta.proceduralStep === "DONE") {
     return { ok: false, error: "All Item Requisition Slip approval levels are already complete." };
   }
+  if (isItemRequisitionAwaitingCanvass(meta)) {
+    return { ok: false, error: "Complete canvass work and save item pricing before the next approval." };
+  }
   const seatAgentId = itemRequisitionAssigneeIdForStep(meta, meta.proceduralStep);
   if (!seatAgentId) {
     return {
@@ -230,7 +256,10 @@ export function completeItemRequisitionApprovalStep(
   const step = meta.proceduralStep;
   return {
     ...meta,
-    proceduralStep: nextItemRequisitionApprovalStep(step, meta.approvedBy),
+    proceduralStep:
+      step === "APPROVED_BY_1" && !meta.canvassedAt && nextItemRequisitionApprovalStep(step, meta.approvedBy) === "DONE"
+        ? "APPROVED_BY_1"
+        : nextItemRequisitionApprovalStep(step, meta.approvedBy),
     completed: { ...meta.completed, [step]: new Date().toISOString() },
   };
 }

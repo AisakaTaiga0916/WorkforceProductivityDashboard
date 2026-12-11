@@ -254,8 +254,10 @@ export default async function RequestReportsPage({ searchParams }: { searchParam
         </div>
 
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-          Dates are calendar days ({range.timeZone}). Overdue uses the Request Board 24h rule per request
-          type. Team filters by the request&apos;s assignee; Status filters by current status.
+          Dates are calendar days ({range.timeZone}). Job Orders use their intake Target Date (end of day,
+          Manila time). General Tickets use 24h without a board update; Payment and Fund Transfer requests
+          use 24h awaiting confirmation. Item Requisitions have no overdue flag.
+          Team filters by the request&apos;s assignee; Status filters by current status.
         </p>
       </div>
     </main>

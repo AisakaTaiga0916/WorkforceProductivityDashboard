@@ -15,6 +15,8 @@ type TeamOption = {
 
 type ContextResponse = {
   teams?: TeamOption[];
+  /** Memberships for display; these do not grant team-management access. */
+  memberTeams?: Array<{ id: string; name: string }>;
   currentTeamId?: string | null;
   global?: boolean;
 };
@@ -102,7 +104,11 @@ export function TeamSwitcher({
 
   if (!context || !canSwitch) {
     const label =
-      teams.find((t) => t.id === context?.currentTeamId)?.name ?? fallbackLabel ?? "Not set";
+      teams.find((t) => t.id === context?.currentTeamId)?.name ??
+      (context?.memberTeams?.map((team) => team.name).join(", ") || null) ??
+      teams[0]?.name ??
+      fallbackLabel ??
+      "Not set";
     return (
       <p
         className={cn("mt-0.5 truncate text-[11px] font-semibold text-zinc-800 dark:text-zinc-100", className)}

@@ -688,10 +688,25 @@ export async function resolveViewerOrgChartSectionScope(
   return { sectionIds, agentIds };
 }
 
-/**
- * True when the viewer is the org-chart head of `sectionId`, or heads an ancestor
- * department that contains it (major dept head covers nested send-to sections).
- */
+/** Request queues include receiving-team memberships as well as managed downlines. */
+export async function resolveViewerRequestSectionScope(
+  email: string | null | undefined,
+): Promise<ViewerSectionScope> {
+  const [scope, mergedId] = await Promise.all([
+    resolveViewerOrgChartSectionScope(email),
+    resolveMergedSourceUserIdForSessionEmail(email),
+  ]);
+  const memberships = await resolveOrgChartSectionIdsForMergedUser(mergedId);
+  const membershipSections = await expandOrgChartSectionIdsWithDescendants(memberships);
+  const roster = await Promise.all(membershipSections.map(resolveAgentIdsForOrgChartSection));
+  return {
+    ...scope,
+    sectionIds: [...new Set([...scope.sectionIds, ...membershipSections])],
+    agentIds: [...new Set([...scope.agentIds, ...roster.flat()])],
+  };
+}
+
+/** True when the viewer heads the selected section or one of its ancestors. */
 export async function isViewerOrgChartHeadForSection(
   email: string | null | undefined,
   sectionId: string | null | undefined,
@@ -749,7 +764,7 @@ export async function sectionScopedTicketWhere(input: {
   /** Viewer's current company (switcher) for the company-only queue. */
   companyId?: string | null;
 }): Promise<Prisma.TicketWhereInput> {
-  const scope = await resolveViewerOrgChartSectionScope(input.email);
+  const scope = await resolveViewerRequestSectionScope(input.email);
   const personal =
     input.agentId != null ? await personnelRequestBoardWhere(input.agentId) : null;
   const companyIds = await resolveCompanyTeamIdsForViewerSectionScope(input.email, input.companyId);
@@ -797,7 +812,7 @@ export async function ticketInViewerSectionScope(input: {
   assignedAgentId?: string | null | undefined;
 }): Promise<boolean> {
   const sectionId = (input.orgChartSectionId ?? "").trim();
-  const scope = await resolveViewerOrgChartSectionScope(input.email);
+  const scope = await resolveViewerRequestSectionScope(input.email);
   if (sectionId && scope.sectionIds.includes(sectionId)) return true;
 
   const teamId = (input.teamId ?? "").trim();
@@ -821,7 +836,7 @@ export async function ticketInViewerSectionScope(input: {
   return false;
 }
 
-/** Human-readable department scope label for dashboards (falls back to company). */
+/** Team designation uses actual membership before falling back to visibility scope. */
 export async function resolveViewerDepartmentScopeLabel(
   email: string | null | undefined,
 ): Promise<string | null> {
@@ -835,13 +850,17 @@ export async function resolveViewerDepartmentScopeLabel(
     const name = focused?.name?.trim();
     if (name) return name;
   }
-  const scope = await resolveViewerOrgChartSectionScope(email);
-  if (scope.sectionIds.length === 0) return null;
+  const mergedId = await resolveMergedSourceUserIdForSessionEmail(email);
+  const membershipIds = await resolveOrgChartSectionIdsForMergedUser(mergedId);
+  const sectionIds = membershipIds.length > 0
+    ? membershipIds
+    : (await resolveViewerOrgChartSectionScope(email)).sectionIds;
+  if (sectionIds.length === 0) return null;
   const sections = await prisma.orgChartSection.findMany({
-    where: { id: { in: scope.sectionIds } },
+    where: { id: { in: sectionIds }, isActive: true },
     select: { id: true, name: true, parentId: true },
   });
-  const idSet = new Set(scope.sectionIds);
+  const idSet = new Set(sectionIds);
   const roots = sections.filter((s) => !s.parentId || !idSet.has(s.parentId));
   const names = (roots.length > 0 ? roots : sections)
     .map((s) => s.name.trim())

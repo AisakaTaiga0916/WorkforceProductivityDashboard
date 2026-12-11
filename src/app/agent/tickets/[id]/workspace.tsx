@@ -3,6 +3,7 @@
 // Ticket workspace effects synchronize server-loaded records with editable form drafts.
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
 import { TicketDetailsPrintButton } from "@/components/tickets/TicketDetailsPrintButton";
 import { TravelOrderApprovalModal } from "@/components/task-board/TravelOrderApprovalModal";
@@ -60,6 +61,8 @@ import {
 } from "@/components/ui/approval-stepper";
 import {
   itemRequisitionAssigneeIdForStep,
+  canEditItemRequisitionPricing,
+  isItemRequisitionAwaitingCanvass,
   ITEM_REQUISITION_APPROVAL_STEPS,
   ITEM_REQUISITION_APPROVAL_STEP_LABELS,
   itemRequisitionProceduralStatusLabel,
@@ -155,6 +158,7 @@ export function AgentWorkspace({
   jobOrderApprovalUi = null,
   jobOrderApprovalAgentNames = {},
   sessionAgentId = null,
+  sessionAgentIds = [],
   sessionEmail = null,
   isSuperAdmin = false,
   canSetApprovalAssignees = false,
@@ -201,6 +205,7 @@ export function AgentWorkspace({
   jobOrderApprovalUi?: ApprovalUi | null;
   jobOrderApprovalAgentNames?: Record<string, string>;
   sessionAgentId?: string | null;
+  sessionAgentIds?: string[];
   /** Session email — matches execution assignee across duplicate Agent rows. */
   sessionEmail?: string | null;
   isSuperAdmin?: boolean;
@@ -440,10 +445,12 @@ export function AgentWorkspace({
   const canEditRequisitionPricing = Boolean(
     isAgentViewer &&
       isRequisitionRequest &&
-      sessionAgentId &&
-      ticket.assignedAgentId === sessionAgentId &&
-      itemRequisitionApprovalMeta &&
-      itemRequisitionApprovalMeta.proceduralStep !== "DONE",
+      canEditItemRequisitionPricing({
+        meta: itemRequisitionApprovalMeta,
+        actorAgentId: sessionAgentId,
+        assignedAgentId: ticket.assignedAgentId,
+        ticketStatus: ticket.status,
+      }),
   );
   const requisitionPricingNeedsInitialSet = Boolean(
     canEditRequisitionPricing &&
@@ -527,15 +534,16 @@ export function AgentWorkspace({
   const isJobOrderExecutionOpen = Boolean(
     isJobOrderApprovalRequest && isJobOrderExecutionWorkspaceOpen(jobOrderApprovalMeta),
   );
+  const [pendingOutputFiles, setPendingOutputFiles] = useState<File[]>([]);
   const jobOrderPendingExecutionAssigneeId =
     jobOrderApprovalMeta?.pendingExecutionAssigneeAgentId?.trim() || null;
   const jobOrderExecutionAssigneeId =
-    (isJobOrderGreenLit ? ticket.assignedAgentId?.trim() : null) ||
+    (jobOrderApprovalMeta?.executionAssignedAt ? ticket.assignedAgentId?.trim() : null) ||
     jobOrderPendingExecutionAssigneeId ||
     null;
   const jobOrderExecutionAssigneeName = (() => {
     if (
-      isJobOrderGreenLit &&
+      jobOrderApprovalMeta?.executionAssignedAt &&
       ticket.assignedAgentId?.trim() &&
       ticket.assignedAgent?.name?.trim()
     ) {
@@ -560,12 +568,12 @@ export function AgentWorkspace({
   );
   const isJobOrderExecutionTeamMember = Boolean(
     isJobOrderExecutionAssignee ||
-      (sessionAgentId &&
-        isJobOrderExecutionMember({
+      isJobOrderExecutionMember({
           agentId: sessionAgentId,
+          agentIds: sessionAgentIds,
           meta: jobOrderApprovalMeta,
           ticketAssignedAgentId: jobOrderExecutionAssigneeId,
-        })),
+        }),
   );
   const isJobOrderSendToTeamLead = Boolean(
     sessionAgentId && sessionAgentId === jobOrderApprovalMeta?.approvedByAgentId,
@@ -626,6 +634,7 @@ export function AgentWorkspace({
   const canAddJobOutputAttachments = Boolean(
     isJobOrderApprovalRequest &&
       isJobOrderExecutionOpen &&
+      Boolean(jobOrderApprovalMeta?.executionAssignedAt) &&
       ACTIVE_REQUEST_STATUSES.includes(ticket.status) &&
       (canManageJobOrderExecution ||
         isSuperAdmin ||
@@ -641,6 +650,7 @@ export function AgentWorkspace({
   async function uploadTicketAttachments(
     fileList: FileList | File[] | null,
     section?: JobOrderAttachmentSection,
+    confirmed = false,
   ) {
     const allow =
       !isJobOrderApprovalRequest
@@ -670,6 +680,11 @@ export function AgentWorkspace({
       }
     }
 
+    if (section === "job_output" && !confirmed) {
+      setAttachmentError(null);
+      setPendingOutputFiles(files);
+      return;
+    }
     setAttachmentBusy(true);
     setAttachmentError(null);
     try {
@@ -688,6 +703,7 @@ export function AgentWorkspace({
       if (!res.ok) {
         throw new Error(payload.error ?? "Could not upload attachments.");
       }
+      setPendingOutputFiles([]);
       router.refresh();
     } catch (err) {
       setAttachmentError(err instanceof Error ? err.message : "Could not upload attachments.");
@@ -812,7 +828,7 @@ export function AgentWorkspace({
    */
 
   const requisitionProceduralLabel = itemRequisitionApprovalMeta
-    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep)
+    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep, itemRequisitionApprovalMeta)
     : null;
   const currentRequisitionStep =
     itemRequisitionApprovalMeta && itemRequisitionApprovalMeta.proceduralStep !== "DONE"
@@ -821,11 +837,13 @@ export function AgentWorkspace({
   const canCompleteCurrentRequisitionStep = Boolean(
     requestsApproveAllowed &&
       currentRequisitionStep &&
+      !isItemRequisitionAwaitingCanvass(itemRequisitionApprovalMeta) &&
       sessionAgentId &&
       itemRequisitionApprovalMeta?.approvedBy.find((seat) => seat.level === Number(currentRequisitionStep.slice(-1)))?.agentId === sessionAgentId,
   );
   const canRequestRequisitionApproval = Boolean(
     currentRequisitionStep &&
+      !isItemRequisitionAwaitingCanvass(itemRequisitionApprovalMeta) &&
       !itemRequisitionApprovalMeta?.approvedBy.find((seat) => seat.level === Number(currentRequisitionStep.slice(-1)))?.agentId &&
       (isPersonnel || isTicketAssignee || canSetApprovalAssignees),
   );
@@ -861,7 +879,7 @@ export function AgentWorkspace({
     : null;
 
   const jobOrderProceduralLabel = jobOrderApprovalMeta
-    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep)
+    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep, jobOrderApprovalMeta, hasJobOrderJobOutputUploaded(parseIntakeScreenshotMeta(ticket.intakeScreenshotMeta)))
     : null;
   const currentJobOrderStep =
     jobOrderApprovalMeta && jobOrderApprovalMeta.proceduralStep !== "DONE"
@@ -880,12 +898,6 @@ export function AgentWorkspace({
       isJobOrderCurrentStepLastApprover(jobOrderApprovalMeta) &&
       !hasJobOrderJobOutput,
   );
-  const canRequestJobOrderApproval = Boolean(
-    currentJobOrderStep && (isPersonnel || isTicketAssignee || canSetApprovalAssignees),
-  );
-  const currentJobOrderStepAssigneeId = currentJobOrderStep
-    ? jobOrderAssigneeIdForStep(jobOrderApprovalMeta!, currentJobOrderStep)
-    : null;
 
   function updatePricingRow(
     index: number,
@@ -1091,6 +1103,15 @@ export function AgentWorkspace({
               : "—",
             done: Boolean(itemRequisitionApprovalMeta.completed[step]),
           });
+          if (step === "APPROVED_BY_1") {
+            approvals.push({
+              label: "CANVASSED BY",
+              name: itemRequisitionApprovalMeta.canvassedByAgentId
+                ? itemRequisitionApprovalAgentNames[itemRequisitionApprovalMeta.canvassedByAgentId] || "Assigned personnel"
+                : "—",
+              done: Boolean(itemRequisitionApprovalMeta.canvassedAt),
+            });
+          }
         }
       }
     } else if (fundTransferDetails) {
@@ -1162,7 +1183,7 @@ export function AgentWorkspace({
             ? jobOrderApprovalAgentNames[agentId]?.trim() || null
             : null;
           approvals.push({
-            label: step === "NOTED_BY" ? "Noted By" : "Approved By",
+            label: JOB_ORDER_APPROVAL_STEP_LABELS[step],
             name: assigneeName || "—",
             done: Boolean(jobOrderApprovalMeta.completed[step]),
           });
@@ -1230,7 +1251,8 @@ export function AgentWorkspace({
             <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-[10px] text-zinc-700 dark:bg-zinc-700/70 dark:text-zinc-200">
               {formatTicketPriorityLabel(ticket.priority)}
             </span>
-            {linkedTravelOrderRef ? (
+            <ConfirmDialog open={pendingOutputFiles.length > 0} title="Submit Job Output?" description={`Submit ${pendingOutputFiles.length} file(s) for the Send Request To team lead to review and confirm Job Done.`} confirmLabel="Submit Job Output" tone="default" busy={attachmentBusy} error={attachmentError} onConfirm={() => void uploadTicketAttachments(pendingOutputFiles, "job_output", true)} onCancel={() => setPendingOutputFiles([])} />
+      {linkedTravelOrderRef ? (
               <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-sky-800 dark:text-sky-200">
                 Work Plan
               </span>
@@ -1730,6 +1752,26 @@ export function AgentWorkspace({
                   {requisitionDetails.purposeOfRequest || "—"}
                 </p>
               </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-500">
+                  Canvassed By
+                </p>
+                <p className="mt-1 text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                  {itemRequisitionApprovalMeta?.canvassedByAgentId
+                    ? itemRequisitionApprovalAgentNames[itemRequisitionApprovalMeta.canvassedByAgentId] || "Assigned personnel"
+                    : "Not assigned yet"}
+                </p>
+                {isItemRequisitionAwaitingCanvass(itemRequisitionApprovalMeta) ? (
+                  <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">
+                    {itemRequisitionApprovalMeta?.canvassedByAgentId
+                      ? "Waiting for the canvasser to save item pricing before the next approval."
+                      : "The receiving team must assign a canvasser before the next approval."}
+                    {isAgentViewer && canSetApprovalAssignees ? (
+                      <> <a href="/admin/manual-assignment" className="font-semibold underline">Assign canvasser</a></>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
             </div>
           ) : fundTransferDetails ? (
             <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
@@ -1982,11 +2024,7 @@ export function AgentWorkspace({
                 steps={itemRequisitionApprovalUi.steps}
                 canAct={isAgentViewer && itemRequisitionApprovalUi.canAct}
                 busy={busy}
-                approveLabel={
-                  currentRequisitionStep
-                    ? `Complete ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}`
-                    : "Approve"
-                }
+                approveLabel="Approve"
                 rejectLabel="Reject"
                 requireRemarksOnReject
                 onApprove={() =>
@@ -2030,7 +2068,7 @@ export function AgentWorkspace({
                           className="mt-2"
                           compact
                           busy={busy}
-                          approveLabel={`Complete ${ITEM_REQUISITION_APPROVAL_STEP_LABELS[currentRequisitionStep]}`}
+                          approveLabel="Approve"
                           rejectLabel="Reject"
                           onApprove={() =>
                             patch({ action: "complete_item_requisition_approval_step" })
@@ -2117,7 +2155,7 @@ export function AgentWorkspace({
             <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
               <ApprovalStepper
                 steps={jobOrderApprovalUi.steps}
-                canAct={isAgentViewer && canCompleteCurrentJobOrderStep}
+                canAct={isAgentViewer && jobOrderApprovalUi.canAct && jobOrderApprovalUi.steps.some(step => step.state === "current" && step.id !== "EXECUTION")}
                 busy={busy}
                 approveLabel={
                   isJobOrderCurrentStepLastApprover(jobOrderApprovalMeta)
@@ -2148,12 +2186,7 @@ export function AgentWorkspace({
                   ? jobOrderApprovalAgentNames[agentId]?.trim() || null
                   : null;
                 const name = assigneeName;
-                  const fieldLabel =
-                    step === "NOTED_BY"
-                      ? "1st Seat · Requestor Team Lead"
-                      : step === "APPROVED_BY"
-                        ? "2nd Seat · Send Request To Team Lead"
-                        : "3rd Seat · Confirmation by Send Request To Team Lead";
+                const fieldLabel = JOB_ORDER_APPROVAL_STEP_LABELS[step];
                 return (
                   <div key={step} className="min-w-0 self-start">
                     <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-500">
@@ -2205,7 +2238,7 @@ export function AgentWorkspace({
               })}
             </div>
           ) : null}
-          {intakeScreenshots.length > 0 || canAddAttachments || (isJobOrderApprovalRequest && !isJobOrderExecutionOpen) ? (
+          {intakeScreenshots.length > 0 || canAddAttachments || isJobOrderApprovalRequest ? (
             <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
               {isJobOrderApprovalRequest ? (
                 <div className="space-y-4">
@@ -2216,7 +2249,7 @@ export function AgentWorkspace({
                     <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                       {isJobOrderExecutionOpen
                         ? `Planning and Job Output files (${intakeScreenshots.length}/${MAX_SCREENSHOT_COUNT}).`
-                        : "Planning files from intake are shown below. Additional uploads unlock after Noted By and Approved By are complete."}
+                        : "Planning files from intake are shown below. Additional uploads unlock after both Approved By seats are complete."}
                     </p>
                   </div>
                   {attachmentError ? (
@@ -2237,7 +2270,7 @@ export function AgentWorkspace({
                         hint: "Files uploaded by the Execution or Assistance team. Required before the final Approver can mark Done.",
                       },
                     ] as const
-                  ).map((section) => (
+                  ).filter(section => section.key === "planning" || Boolean(jobOrderApprovalMeta?.executionAssignedAt) || section.items.length > 0).map((section) => (
                     <div
                       key={section.key}
                       className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-700 dark:bg-zinc-950/40"
@@ -3200,7 +3233,7 @@ export function AgentWorkspace({
                   <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                     {!jobOrderApprovalMeta.skipNotedBy ? (
                       <CompanyUserSearchField
-                        label="Noted By"
+                        label="Approved By"
                         users={approvalAgents}
                         value={jobOrderApprovalDraft.notedByAgentId || ""}
                         onChange={(id) =>
@@ -3229,7 +3262,7 @@ export function AgentWorkspace({
                       />
                     ) : null}
                       <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
-                        3rd Seat — the Send Request To team lead confirms after Job Output is submitted and marks the job done.
+                        Confirmed By — the Send Request To team lead confirms after Job Output is submitted and marks the job done.
                       </p>
                     <button
                       type="button"
@@ -3259,123 +3292,8 @@ export function AgentWorkspace({
                     {JOB_ORDER_APPROVAL_STEP_LABELS[currentJobOrderStep]}.
                   </p>
                 ) : null}
-                {canRequestJobOrderApproval && currentJobOrderStep ? (
-                  <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
-                    <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                      Submit for Next Approval
-                    </p>
-                    <CompanyUserSearchField
-                      label={`${JOB_ORDER_APPROVAL_STEP_LABELS[currentJobOrderStep]} — company user`}
-                      users={approvalAgents}
-                      value={requestApproverId || currentJobOrderStepAssigneeId || ""}
-                      onChange={setRequestApproverId}
-                      disabled={busy}
-                      placeholder="Search company users…"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy || !(requestApproverId || currentJobOrderStepAssigneeId)}
-                      onClick={() =>
-                        patch({
-                          action: "request_job_order_approval",
-                          approverAgentId: requestApproverId || currentJobOrderStepAssigneeId,
-                        })
-                      }
-                      className="min-h-10 w-full rounded-lg border border-orange-500/40 bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500 disabled:opacity-60"
-                    >
-                      Submit for Next Approval
-                    </button>
-                  </div>
-                ) : null}
+
               </div>
-            ) : null}
-
-            {isJobOrderApprovalRequest &&
-            canRequestJobOrderApproval &&
-            !canSetApprovalAssignees ? (
-              <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-900/50">
-                <div>
-                  <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                    Submit for Next Approval
-                  </p>
-                  {jobOrderProceduralLabel ? (
-                    <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                      {jobOrderProceduralLabel}
-                    </p>
-                  ) : jobOrderApprovalMeta?.proceduralStep === "DONE" ? (
-                    <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                      All approval roles complete — awaiting customer confirmation
-                    </p>
-                  ) : null}
-                </div>
-                {currentJobOrderStep ? (
-                  <>
-                    <label className="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                      {JOB_ORDER_APPROVAL_STEP_LABELS[currentJobOrderStep]} — company user
-                      <select
-                        value={requestApproverId || currentJobOrderStepAssigneeId || ""}
-                        onChange={(e) => setRequestApproverId(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                      >
-                        <option value="">Select user from your company</option>
-                        {approvalAgents.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                            {a.email ? ` (${a.email})` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy || !(requestApproverId || currentJobOrderStepAssigneeId)}
-                      onClick={() =>
-                        patch({
-                          action: "request_job_order_approval",
-                          approverAgentId: requestApproverId || currentJobOrderStepAssigneeId,
-                        })
-                      }
-                      className="min-h-10 w-full rounded-lg border border-orange-500/40 bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500 disabled:opacity-60"
-                    >
-                      Submit for Next Approval
-                    </button>
-                    {canCompleteCurrentJobOrderStep ? (
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        Use the Done button under your name in the approvals above to finish this step.
-                      </p>
-                    ) : ticket.assignedAgentId ? (
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        Waiting on the assigned personnel to mark Done for{" "}
-                        {JOB_ORDER_APPROVAL_STEP_LABELS[currentJobOrderStep]}.
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        Choose a company user and submit for approval, or wait for Admin to assign
-                        this request on the Assignment Board.
-                      </p>
-                    )}
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-
-            {isJobOrderApprovalRequest &&
-            canCompleteCurrentJobOrderStep &&
-            !canSetApprovalAssignees &&
-            !canRequestJobOrderApproval ? (
-              <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
-                Use the Done button under your name in the approvals above to finish this step.
-              </p>
-            ) : null}
-
-            {isJobOrderApprovalRequest &&
-            !canSetApprovalAssignees &&
-            !canRequestJobOrderApproval &&
-            jobOrderProceduralLabel ? (
-              <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200">
-                {jobOrderProceduralLabel} — not green-lit yet. Assign on the Assignment Board. After
-                each approval, the assignee can submit for the next role from Ticket Controls.
-              </p>
             ) : null}
 
             {isJobOrderApprovalRequest &&

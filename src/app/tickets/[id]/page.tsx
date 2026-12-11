@@ -218,13 +218,13 @@ export default async function TicketPage({
     ? paymentProceduralStatusLabel(paymentApprovalMeta.proceduralStep)
     : null;
   const requisitionProceduralLabel = itemRequisitionApprovalMeta
-    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep)
+    ? itemRequisitionProceduralStatusLabel(itemRequisitionApprovalMeta.proceduralStep, itemRequisitionApprovalMeta)
     : null;
   const fundTransferProceduralLabel = fundTransferApprovalMeta
     ? fundTransferProceduralStatusLabel(fundTransferApprovalMeta.proceduralStep)
     : null;
   const jobOrderProceduralLabel = jobOrderApprovalMeta
-    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep)
+    ? jobOrderProceduralStatusLabel(jobOrderApprovalMeta.proceduralStep, jobOrderApprovalMeta, hasJobOrderJobOutputUploaded(parseIntakeScreenshotMeta(ticket.intakeScreenshotMeta)))
     : null;
   const proceduralStatusLabel =
     paymentProceduralLabel ??
@@ -286,6 +286,7 @@ export default async function TicketPage({
       jobOrderApprovalMeta.approvedByAgentId,
       jobOrderApprovalMeta.approvedBy2AgentId,
       jobOrderApprovalMeta.pendingExecutionAssigneeAgentId,
+      ...(jobOrderApprovalMeta.executionAssignedAt && ticket.assignedAgentId ? [ticket.assignedAgentId] : []),
       ...(jobOrderApprovalMeta.workerAgentIds ?? []),
     ].filter((v): v is string => Boolean(v));
     if (ids.length > 0) {
