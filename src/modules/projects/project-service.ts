@@ -1,26 +1,12 @@
-import { Prisma } from "@prisma/client/primary";
-import { prisma } from "@/modules/platform/db/prisma";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
+import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import {
   resolveViewerOrgChartSectionScope,
   roleUsesCompanyDepartmentTaskAssignScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
-import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
-import {
-  isProjectStatusValue,
-  PROJECT_STATUS_LABELS,
-  type ProjectStatusValue,
-} from "@/modules/projects/project-status";
-import {
-  addProjectItemChecklistStep,
-  readProjectItemChecklist,
-  removeProjectItemChecklistStep,
-  reorderProjectItemChecklist,
-  setProjectItemChecklistRemarks,
-  toggleProjectItemChecklistStep,
-} from "@/modules/projects/project-item-checklist";
-import type { SubTaskChecklistItem } from "@/modules/tasks/subtask-checklist-model";
+import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
 import {
   deleteProjectItemAttachmentFile,
   MAX_PROJECT_ATTACHMENTS_PER_ITEM,
@@ -29,8 +15,25 @@ import {
   validateProjectAttachmentFile,
   type ProjectItemAttachmentMeta,
 } from "@/modules/projects/project-item-attachments";
+import {
+  addProjectItemChecklistStep,
+  readProjectItemChecklist,
+  removeProjectItemChecklistStep,
+  reorderProjectItemChecklist,
+  setProjectItemChecklistRemarks,
+  toggleProjectItemChecklistStep,
+} from "@/modules/projects/project-item-checklist";
+import {
+  isProjectStatusValue,
+  PROJECT_STATUS_LABELS,
+  type ProjectStatusValue,
+} from "@/modules/projects/project-status";
+import type { SubTaskChecklistItem } from "@/modules/tasks/subtask-checklist-model";
+import { Prisma } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 export type ProjectViewer = {
+  listWhere?: Prisma.ProjectWhereInput;
   role: string;
   isGlobal: boolean;
   operatorAgentId: string | null;
@@ -48,7 +51,7 @@ export type ProjectViewer = {
 
 export async function resolveProjectViewer(session: {
   user: { role: string; email?: string | null; name?: string | null };
-}): Promise<ProjectViewer> {
+}, preference?: unknown): Promise<ProjectViewer> {
   const role = session.user.role;
   const isGlobal = role === "SuperAdmin" || role === "HighAdmin";
   const [ops, companyIds, sectionScope] = await Promise.all([
@@ -64,6 +67,7 @@ export async function resolveProjectViewer(session: {
         }),
   ]);
   return {
+    listWhere: await resolveListScopeWhere({ session: session as Session, module: "projects", preference }),
     role,
     isGlobal,
     operatorAgentId: ops.operator?.id ?? null,
@@ -361,7 +365,7 @@ async function loadCompanyNames(): Promise<Map<string, string>> {
 export async function listProjectsForViewer(viewer: ProjectViewer): Promise<ProjectDto[]> {
   const [rows, companyNames] = await Promise.all([
     prisma.project.findMany({
-      where: projectWhereForViewer(viewer),
+      where: viewer.listWhere ?? projectWhereForViewer(viewer),
       orderBy: [{ status: "asc" }, { dueDate: "asc" }, { createdAt: "desc" }],
       include: PROJECT_INCLUDE,
     }),

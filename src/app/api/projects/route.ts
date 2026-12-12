@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/access";
 import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
 import {
@@ -14,10 +13,11 @@ import {
   resolveCreateCompanyId,
   resolveProjectViewer,
 } from "@/modules/projects/project-service";
+import { NextResponse } from "next/server";
 
 const BOARD_ROLES = ["SuperAdmin", "HighAdmin", "Admin", "Personnel"];
 
-export async function GET() {
+export async function GET(req: Request) {
   const session = await requireSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!BOARD_ROLES.includes(session.user.role)) {
@@ -26,7 +26,7 @@ export async function GET() {
   const denied = await permissionDenied(session, "projects.read");
   if (denied) return denied;
 
-  const viewer = await resolveProjectViewer(session);
+  const viewer = await resolveProjectViewer(session, new URL(req.url).searchParams.get("scope") ?? undefined);
   const [projects, companies, canCreate] = await Promise.all([
     listProjectsForViewer(viewer),
     listActiveCompanies(),

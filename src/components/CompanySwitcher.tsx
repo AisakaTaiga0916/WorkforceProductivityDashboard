@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
+import { resetBoardContextFilters } from "@/modules/platform/scope/board-filter-navigation";
 
 type ContextResponse = {
   companies?: Array<{ id: string; name: string; isDefault: boolean }>;
@@ -26,7 +26,6 @@ export function CompanySwitcher({
   fallbackLabel: string | null;
   className?: string;
 }) {
-  const router = useRouter();
   const [context, setContext] = useState<ContextResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +67,8 @@ export function CompanySwitcher({
         return;
       }
       window.dispatchEvent(new Event(COMPANY_CONTEXT_CHANGED_EVENT));
-      router.refresh();
+      // Reload client lists as well as server counts under the new company cookie.
+      window.location.assign(resetBoardContextFilters(new URL(window.location.href)).toString());
     } finally {
       setSaving(false);
     }

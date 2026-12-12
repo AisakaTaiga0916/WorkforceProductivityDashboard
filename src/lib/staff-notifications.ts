@@ -1,6 +1,12 @@
-import type { Session } from "next-auth";
-import type { Prisma } from "@prisma/client/primary";
+import { findSessionAgentId } from "@/lib/session-agent";
+import {
+  formatTicketActivityNotificationTitle,
+  isNotifiableTicketActivity,
+} from "@/lib/staff-notification-copy";
 import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { customerTicketWhereBySessionEmail } from "@/modules/requests/customer-pending-resolution";
 import {
   isItProjectEnvelope,
@@ -9,15 +15,9 @@ import {
   phaseDelayNotifyAssignees,
   resolvePhaseEffectiveTargetDate,
 } from "@/modules/tasks/it-project-subkpis";
-import { getTaskTargetDueDate } from "@/modules/tasks/kpi-subkpis";
 import { DEFAULT_TIME_ZONE, normalizeTimeZone } from "@/modules/tasks/kpi-recurrence";
-import { prisma } from "@/modules/platform/db/prisma";
-import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
-import { findSessionAgentId } from "@/lib/session-agent";
-import {
-  formatTicketActivityNotificationTitle,
-  isNotifiableTicketActivity,
-} from "@/lib/staff-notification-copy";
+import { getTaskTargetDueDate } from "@/modules/tasks/kpi-subkpis";
+import { listPendingVerificationKpiIdsForOrgChartHead } from "@/modules/tasks/task-completion-verification-access";
 import {
   getOperatorActionableApprovalLevel,
   hasHierarchicalApprovals,
@@ -26,12 +26,12 @@ import {
   listPendingTravelApprovalsForAgent,
   listPendingTravelConfirmationsForAgent,
 } from "@/modules/work-plans/travel-order-db";
-import { listPendingVerificationKpiIdsForOrgChartHead } from "@/modules/tasks/task-completion-verification-access";
-import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import {
   listIssuerReviewAttentionCases,
   listRecipientAttentionCases,
 } from "@/modules/workforce/cases/cases-db";
+import type { Prisma } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 export type StaffNotifKind =
   | "ticket"
@@ -328,27 +328,9 @@ export async function loadStaffNotificationFeed(args: {
       ? await findSessionAgentId({ email, name })
       : null;
 
-  const personnelWhere = role === "Personnel" ? await personnelRequestBoardWhere(operator?.id) : null;
-
-  let sectionBoardWhere: Prisma.TicketWhereInput | null = null;
-  if (role === "Personnel" || role === "Admin" || role === "HighAdmin") {
-    const { sectionScopedTicketWhere } = await import("@/modules/platform/scope/org-chart-section-scope");
-    sectionBoardWhere = await sectionScopedTicketWhere({
-      email,
-      agentId: operator?.id,
-    });
-  }
-
-  const ticketWhere: Prisma.TicketWhereInput | null =
-    role === "Customer"
-      ? customerTicketWhereBySessionEmail(email)
-      : sectionBoardWhere
-        ? sectionBoardWhere
-        : personnelWhere
-          ? personnelWhere
-          : isElevatedUserRole(role) || role === "Admin"
-            ? {}
-            : null;
+  const ticketWhere = role === "Customer"
+    ? customerTicketWhereBySessionEmail(email)
+    : await resolveListScopeWhere({ session: args.session, module: "requests" });
 
   const casesModuleOn = await isSystemModuleEnabled("cases").catch(() => false);
 

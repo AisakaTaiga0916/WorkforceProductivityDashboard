@@ -1,24 +1,23 @@
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 /**
  * Work → Reports: three segregated lenses (Tasks | Projects | Work Plans).
  * Each lens has its own query and metrics — there is no blended "work score".
  */
 
-import type { Session } from "next-auth";
-import { DateTime } from "luxon";
 import { prisma } from "@/modules/platform/db/prisma";
-import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { loadTaskBoardLaneRows } from "@/modules/tasks/task-board-lane-counts";
-import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
-import { listProjectsForViewer, resolveProjectViewer } from "@/modules/projects/project-service";
 import {
   isProjectAtRisk,
   isProjectPhaseDelayed,
 } from "@/modules/projects/project-metrics";
+import { listProjectsForViewer, resolveProjectViewer } from "@/modules/projects/project-service";
 import { PROJECT_STATUSES, PROJECT_STATUS_LABELS } from "@/modules/projects/project-status";
-import { findTravelOrdersVisibleToAgent } from "@/modules/work-plans/travel-order-db";
-import { TRAVEL_ORDER_STATUS, parseApprovalLevels } from "@/modules/work-plans/travel-order";
-import { median, hoursBetween, type ReportRange } from "@/modules/reports/report-range";
+import { hoursBetween, median, type ReportRange } from "@/modules/reports/report-range";
 import type { ReportViewer } from "@/modules/reports/report-scope";
+import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
+import { loadTaskBoardLaneRows } from "@/modules/tasks/task-board-lane-counts";
+import { TRAVEL_ORDER_STATUS, parseApprovalLevels } from "@/modules/work-plans/travel-order";
+import { DateTime } from "luxon";
+import type { Session } from "next-auth";
 
 export const WORK_REPORT_LENSES = ["tasks", "projects", "work-plans"] as const;
 export type WorkReportLens = (typeof WORK_REPORT_LENSES)[number];
@@ -226,11 +225,10 @@ export type ProjectWorkReport = {
 };
 
 export async function loadProjectWorkReport(input: WorkReportInput): Promise<ProjectWorkReport> {
-  const { session, viewer, range, teamAgentIds } = input;
+  const { session, range, teamAgentIds } = input;
   const projectViewer = await resolveProjectViewer(session);
   const today = todayYmd(range.timeZone);
   const projects = (await listProjectsForViewer(projectViewer)).filter((p) => {
-    if (viewer.companyFilterId && p.scopedCompanyTeamId !== viewer.companyFilterId) return false;
     if (!teamAgentIds) return true;
     const people = [
       p.leadAgentId,
@@ -315,63 +313,16 @@ const PLAN_STATUS_LABELS: Record<string, string> = {
   [TRAVEL_ORDER_STATUS.CANCELLED]: "Cancelled",
 };
 
-async function loadVisiblePlans(session: Session, viewer: ReportViewer): Promise<PlanRow[]> {
-  const perms = await resolveOpsPermissions(session);
-  const select = {
-    id: true,
-    status: true,
-    approvalLevels: true,
-    createdAt: true,
-    companyTeamId: true,
-    createdByAgentId: true,
-  } as const;
-  if (viewer.global) {
-    return prisma.travelOrder.findMany({
-      where: viewer.companyFilterId ? { companyTeamId: viewer.companyFilterId } : {},
-      select,
-    });
-  }
-  if (perms.managerScope?.isManager) {
-    // Managers report on their own plans plus plans involving their downline.
-    const rows = await findTravelOrdersVisibleToAgent({
-      companyTeamId: viewer.companyFilterId,
-      agentId: perms.operator?.id ?? null,
-      managerAgentIds: perms.managerScope.agentIds,
-    });
-    return rows.map((r) => ({
-      id: r.id,
-      status: r.status,
-      approvalLevels: r.approvalLevels,
-      createdAt: r.createdAt,
-      companyTeamId: r.companyTeamId,
-      createdByAgentId: r.createdByAgentId,
-    }));
-  }
-  if (perms.canAssignWork) {
-    // Company admins report on every plan in the current company.
-    return prisma.travelOrder.findMany({
-      where: { companyTeamId: viewer.companyFilterId ?? "__none__" },
-      select,
-    });
-  }
-  // Personnel: same stakeholder visibility as Work → Work Plans.
-  const rows = await findTravelOrdersVisibleToAgent({
-    companyTeamId: viewer.companyFilterId,
-    agentId: perms.operator?.id ?? null,
+async function loadVisiblePlans(session: Session): Promise<PlanRow[]> {
+  return prisma.travelOrder.findMany({
+    where: await resolveListScopeWhere({ session, module: "work_plans" }),
+    select: { id: true, status: true, approvalLevels: true, createdAt: true, companyTeamId: true, createdByAgentId: true },
   });
-  return rows.map((r) => ({
-    id: r.id,
-    status: r.status,
-    approvalLevels: r.approvalLevels,
-    createdAt: r.createdAt,
-    companyTeamId: r.companyTeamId,
-    createdByAgentId: r.createdByAgentId,
-  }));
 }
 
 export async function loadWorkPlanWorkReport(input: WorkReportInput): Promise<WorkPlanWorkReport> {
-  const { session, viewer, range, teamAgentIds } = input;
-  const plans = (await loadVisiblePlans(session, viewer)).filter(
+  const { session, range, teamAgentIds } = input;
+  const plans = (await loadVisiblePlans(session)).filter(
     (p) => !teamAgentIds || (p.createdByAgentId != null && teamAgentIds.has(p.createdByAgentId)),
   );
 

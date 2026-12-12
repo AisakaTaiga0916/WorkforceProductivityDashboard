@@ -1,32 +1,38 @@
-import { loadJobOrderOutputActionsForAgent } from "@/modules/requests/job-order-workers-server";
-import type { Session } from "next-auth";
-import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
-import { prisma } from "@/modules/platform/db/prisma";
 import { findSessionAgentId } from "@/lib/session-agent";
-import { getTicketSlaState } from "@/modules/requests/sla";
+import { WORK_APPROVALS_PARAM } from "@/lib/work-deep-link-params";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { hasPermission, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
+import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { resolveListScopeContext, resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import {
+  resolveViewerDepartmentScopeLabel
+} from "@/modules/platform/scope/org-chart-section-scope";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
+import { isProjectAtRisk } from "@/modules/projects/project-metrics";
+import {
+  listProjectsForViewer,
+  resolveProjectViewer,
+} from "@/modules/projects/project-service";
+import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
+import { loadJobOrderOutputActionsForAgent } from "@/modules/requests/job-order-workers-server";
 import {
   loadTicketBoardLaneEnteredAtMap,
   loadTicketForConfirmationEnteredAtMap,
   loadTicketLastActivityAtMap,
 } from "@/modules/requests/request-board-columns";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
-import {
-  resolveViewerDepartmentScopeLabel,
-  sectionScopedTicketWhere,
-} from "@/modules/platform/scope/org-chart-section-scope";
-import { countTaskBoardLanes } from "@/modules/tasks/task-board-lane-counts";
-import {
-  listPendingTravelApprovalsForAgent,
-  listPendingTravelConfirmationsForAgent,
-} from "@/modules/work-plans/travel-order-db";
 import { requestTypeAcronym } from "@/modules/requests/request-types";
-import { formatTicketStatusLabel } from "@/modules/requests/ticket-status-label";
+import { getTicketSlaState } from "@/modules/requests/sla";
 import { formatTicketPriorityLabel } from "@/modules/requests/ticket-priority-label";
-import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
+import { formatTicketStatusLabel } from "@/modules/requests/ticket-status-label";
+import {
+  itProjectChecklistProgressFromRaw,
+  usesProjectTimelineTracker,
+} from "@/modules/tasks/it-project-subkpis";
+import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
 import { taskKanbanDerivedStatus } from "@/modules/tasks/kpi-cycle-state";
 import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
+import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
 import {
   hasSubKpiAssignedTo,
   isFieldAssignmentTask,
@@ -34,21 +40,15 @@ import {
   kpiChecklistProgress,
   taskUsesInvertedRecording,
 } from "@/modules/tasks/kpi-subkpis";
-import {
-  itProjectChecklistProgressFromRaw,
-  usesProjectTimelineTracker,
-} from "@/modules/tasks/it-project-subkpis";
-import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
+import { countTaskBoardLanes } from "@/modules/tasks/task-board-lane-counts";
 import { isCompletionEffectivelyVerified } from "@/modules/tasks/task-completion-verification";
-import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
-import {
-  listProjectsForViewer,
-  resolveProjectViewer,
-} from "@/modules/projects/project-service";
-import { isProjectAtRisk } from "@/modules/projects/project-metrics";
 import { listPendingVerificationKpiIdsForOrgChartHead } from "@/modules/tasks/task-completion-verification-access";
-import { WORK_APPROVALS_PARAM } from "@/lib/work-deep-link-params";
-import { hasPermission, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
+import {
+  listPendingTravelApprovalsForAgent,
+  listPendingTravelConfirmationsForAgent,
+} from "@/modules/work-plans/travel-order-db";
+import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 export type DashboardActionItem = {
   id: string;
@@ -118,24 +118,12 @@ export async function resolveStaffTicketScope(session: Session): Promise<{
     ? await findSessionAgentId({ email: user.email, name: user.name })
     : null;
 
-  let ticketScope: Prisma.TicketWhereInput;
   let scopedCompanyTeamId: string | null = null;
   let departmentScopeLabel: string | null = null;
 
-  if (user.role === "SuperAdmin") {
-    ticketScope = {};
-  } else if (usesSectionBoardScope) {
-    scopedCompanyTeamId = await resolveViewerCompanyId(session);
-    ticketScope = await sectionScopedTicketWhere({
-      email: user.email,
-      agentId: personnelAgent?.id,
-      companyId: scopedCompanyTeamId,
-    });
-    departmentScopeLabel = await resolveViewerDepartmentScopeLabel(user.email);
-  } else {
-    scopedCompanyTeamId = await resolveViewerCompanyId(session);
-    ticketScope = { teamId: scopedCompanyTeamId ?? "__none__" };
-  }
+  scopedCompanyTeamId = await resolveViewerCompanyId(session);
+  const ticketScope = await resolveListScopeWhere({ session, module: "requests" });
+  departmentScopeLabel = await resolveViewerDepartmentScopeLabel(user.email);
 
   const scopedCompanyName =
     user.role !== "SuperAdmin" && scopedCompanyTeamId
@@ -447,9 +435,17 @@ export async function listViewerNeedsActionItems(
       : Promise.resolve([]),
     loadJobOrderOutputActionsForAgent(caseAgentId),
   ]);
+  const [visiblePlans, visibleRequests, visibleTasks] = await Promise.all([
+    prisma.travelOrder.findMany({ where: await resolveListScopeWhere({ session, module: "work_plans" }), select: { id: true } }),
+    prisma.ticket.findMany({ where: await resolveListScopeWhere({ session, module: "requests" }), select: { id: true } }),
+    prisma.kpiMaintenance.findMany({ where: await resolveListScopeWhere({ session, module: "tasks" }), select: { id: true } }),
+  ]);
+  const visibleTaskIds = new Set(visibleTasks.map(row => row.id));
+  const visiblePlanIds = new Set(visiblePlans.map(row => row.id));
+  const visibleRequestIds = new Set(visibleRequests.map(row => row.id));
   const nowIso = new Date().toISOString();
   const items: DashboardActionItem[] = [
-    ...jobOrderOutputActions.map(row => ({
+    ...jobOrderOutputActions.filter(row => visibleRequestIds.has(row.id)).map(row => ({
       id: row.id,
       kind: "ticket" as const,
       title: row.title?.trim() || row.ticketNumber,
@@ -459,7 +455,7 @@ export async function listViewerNeedsActionItems(
       badge: "J.O.",
       updatedAt: row.updatedAt.toISOString(),
     })),
-    ...travelApprovals.map((row) => ({
+    ...travelApprovals.filter(row => visiblePlanIds.has(row.id)).map((row) => ({
       id: `travel-approval-${row.id}`,
       kind: "travel_order" as const,
       title: row.orderRequest?.trim() || "Work plan approval",
@@ -469,7 +465,7 @@ export async function listViewerNeedsActionItems(
       badge: "T.O.",
       updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
     })),
-    ...travelConfirmations.map((row) => ({
+    ...travelConfirmations.filter(row => visiblePlanIds.has(row.id)).map((row) => ({
       id: `travel-confirm-${row.id}`,
       kind: "travel_order" as const,
       title: row.orderRequest?.trim() || "Work plan confirmation",
@@ -479,7 +475,7 @@ export async function listViewerNeedsActionItems(
       badge: "T.O.",
       updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
     })),
-    ...taskVerifications,
+    ...taskVerifications.filter(item => visibleTaskIds.has(item.id.replace(/^task-verify-/, ""))),
     ...accountRequests.map((row) => ({
       id: `account-request-${row.id}`,
       kind: "approval" as const,
@@ -539,11 +535,8 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
   const {
     ticketScope,
     personnelAgentId,
-    isSuperAdmin,
     isPersonnel,
     isAdminView,
-    scopedCompanyName,
-    departmentScopeLabel,
   } = ctx;
 
   /** Overdue dwell applies to every Request Board lane, including For confirmation. */
@@ -686,13 +679,9 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
     projectsAtRisk = projects.filter((project) => isProjectAtRisk(project, today)).length;
   }
 
-  const scopeLabel = isPersonnel
-    ? departmentScopeLabel
-      ? `Your department · ${departmentScopeLabel}`
-      : "Your assigned work"
-    : isSuperAdmin
-      ? "All companies"
-      : departmentScopeLabel ?? scopedCompanyName ?? "Your assigned department";
+  const scopeContext = await resolveListScopeContext(session);
+  const companyLabel = scopeContext.companyAccess.companies.find(company => company.id === scopeContext.companyAccess.currentCompanyId)?.name ?? (scopeContext.companyAccess.global ? "All accessible companies" : "No company");
+  const scopeLabel = `${scopeContext.effectiveListScope === "involved" ? "Your involved work" : scopeContext.effectiveListScope === "team" ? "Your teams" : "Company"} ? ${companyLabel}`;
 
   return {
     greeting: firstName,

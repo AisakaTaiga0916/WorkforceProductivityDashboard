@@ -5,8 +5,7 @@
  * Legacy portal label `Personnel-Guard` remains the kiosk-only session marker.
  */
 
-import type { Session } from "next-auth";
-import { NextResponse } from "next/server";
+import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
 import { PERMISSION_CATALOG } from "@/modules/platform/rbac/permission-catalog";
 import {
@@ -21,7 +20,8 @@ import {
   grantsForRoleDefinition,
   roleDefinitionForKey,
 } from "@/modules/platform/rbac/rbac-seed";
-import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
+import type { Session } from "next-auth";
+import { NextResponse } from "next/server";
 
 export const GATE_PASS_PERMISSION = "work_plans.gate_pass" as const;
 
@@ -81,6 +81,7 @@ export function ensureEmployeeGuardSeeded(): Promise<void> {
     const guardRole = await prismaPrimary.role.upsert({
       where: { key: EMPLOYEE_GUARD_ROLE_KEY },
       create: {
+        allowedListScopes: ["involved", "team"],
         key: roleDef.key,
         name: roleDef.name,
         description: roleDef.description,

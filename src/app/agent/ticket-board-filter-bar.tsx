@@ -156,21 +156,30 @@ export function TicketBoardFilterBar(props: TicketBoardFilterBarProps) {
       let resetAssigned = false;
       for (const def of FIELD_DEFS) {
         const field = fieldMap[def.id];
-        if (!field.visible) continue;
+        if (!field.visible) {
+          params.delete(def.param);
+          continue;
+        }
         const label = byType.get(def.type);
         if (label === undefined) {
-          params.delete(def.param);
+          if (def.id === "section" || def.id === "received") params.set(def.param, "ALL");
+          else params.delete(def.param);
           continue;
         }
         const code = optionValue(field, label);
         if (code === "ALL") params.delete(def.param);
         else params.set(def.param, code);
         if (def.id === "section") {
-          const currentSection = new URLSearchParams(window.location.search).get("section") ?? "ALL";
+          const currentSection = fieldMap.section.value;
           if (code !== currentSection) resetAssigned = true;
         }
       }
       if (resetAssigned) params.delete("assigned");
+      const previous = new URLSearchParams(window.location.search);
+      if (fieldMap.company.visible && params.get("company") !== previous.get("company")) {
+        for (const key of ["section", "assigned", "sentBy", "received"]) params.delete(key);
+      }
+      if (fieldMap.section.visible && (params.get("section") ?? "ALL") !== fieldMap.section.value) params.delete("assigned");
     });
   }
 
@@ -216,8 +225,17 @@ export function TicketBoardFilterBar(props: TicketBoardFilterBarProps) {
     setQuery(filter.params.q ?? "");
     navigate((params) => {
       for (const def of FIELD_DEFS) params.delete(def.param);
+      params.set("section", "ALL");
+      params.set("received", "ALL");
       params.delete("q");
-      for (const [key, value] of Object.entries(filter.params)) params.set(key, value);
+      if (filter.params.q) params.set("q", filter.params.q);
+      for (const def of FIELD_DEFS) {
+        const field = fieldMap[def.id];
+        const value = filter.params[def.param];
+        if (field.visible && field.options.some((option) => option.value === value)) {
+          params.set(def.param, value);
+        }
+      }
     });
   }
 

@@ -2,24 +2,25 @@
 
 import { isElevatedPlatformRole, portalRoleDisplayLabel } from "@/lib/staff-role";
 
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { signOut, useSession } from "next-auth/react";
-import {
-  CreditCard,
-  Shield,
-  Ticket,
-  User,
-  CheckCircle2,
-  Terminal,
-} from "lucide-react";
+import { ListScopeControl } from "@/components/ListScopeControl";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/field";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DEFAULT_PASSWORD_RESET } from "@/lib/default-reset-password";
-import { cn } from "@/lib/cn";
-import { MAX_PROFILE_IMAGE_FILE_BYTES } from "@/lib/profile-image-limits";
 import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
+import { cn } from "@/lib/cn";
+import { DEFAULT_PASSWORD_RESET } from "@/lib/default-reset-password";
+import { MAX_PROFILE_IMAGE_FILE_BYTES } from "@/lib/profile-image-limits";
+import {
+  CheckCircle2,
+  CreditCard,
+  Shield,
+  Terminal,
+  Ticket,
+  User,
+} from "lucide-react";
+import { signOut, useSession } from "next-auth/react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 const BIO_KEY = "admin-account-bio-draft";
 const MAX_BIO = 250;
@@ -466,6 +467,7 @@ export function AccountSettingsShell() {
     >
       {/* Side nav */}
       <aside className="shrink-0 lg:w-56">
+        <ListScopeControl label="Default board scope" />
         <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-600 dark:text-zinc-500">
           Account settings
         </p>

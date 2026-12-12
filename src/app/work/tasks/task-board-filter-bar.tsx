@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Filters, {
@@ -55,10 +55,6 @@ export function TaskBoardFilterBar(props: TaskBoardFilterBarProps) {
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>(() =>
     savedFilterStorageKey ? loadSavedFilters(savedFilterStorageKey) : [],
   );
-
-  useEffect(() => {
-    setQuery(initialQuery);
-  }, [initialQuery]);
 
   function updateSavedFilters(
     next: SavedFilter[] | ((prev: SavedFilter[]) => SavedFilter[]),
@@ -154,16 +150,24 @@ export function TaskBoardFilterBar(props: TaskBoardFilterBarProps) {
       const byType = new Map(updated.map((f) => [f.type, f.value[f.value.length - 1]]));
       for (const def of FIELD_DEFS) {
         const field = fieldMap[def.id];
-        if (!field?.visible) continue;
+        if (!field?.visible) {
+          params.delete(def.param);
+          continue;
+        }
         const label = byType.get(def.type);
         if (label === undefined) {
-          params.delete(def.param);
+          if (def.id === "department") params.set(def.param, "ALL");
+          else params.delete(def.param);
           continue;
         }
         const code = optionValue(field, label);
         if (isEmpty(field, code)) params.delete(def.param);
         else params.set(def.param, code);
       }
+      if (fieldMap.company?.visible && params.get("company") !== new URLSearchParams(window.location.search).get("company")) {
+        params.delete("department");
+      }
+      params.delete("page");
     });
   }
 
@@ -214,8 +218,16 @@ export function TaskBoardFilterBar(props: TaskBoardFilterBarProps) {
     setQuery(filter.params.q ?? "");
     navigate((params) => {
       for (const def of FIELD_DEFS) params.delete(def.param);
+      params.set("department", "ALL");
       params.delete("q");
-      for (const [key, value] of Object.entries(filter.params)) params.set(key, value);
+      if (filter.params.q) params.set("q", filter.params.q);
+      for (const def of FIELD_DEFS) {
+        const field = fieldMap[def.id];
+        const value = filter.params[def.param];
+        if (field?.visible && field.options.some((option) => option.value === value)) {
+          params.set(def.param, value);
+        }
+      }
     });
   }
 

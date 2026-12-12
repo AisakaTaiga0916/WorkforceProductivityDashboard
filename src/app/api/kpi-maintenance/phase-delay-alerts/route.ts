@@ -1,6 +1,8 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { resolveOpsPermissions } from "@/lib/ops-permissions";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import {
   applyPhaseDelayNotifications,
   isItProjectEnvelope,
@@ -9,10 +11,9 @@ import {
   phaseDelayNotifyAssignees,
   resolvePhaseEffectiveTargetDate,
 } from "@/modules/tasks/it-project-subkpis";
-import { getTaskTargetDueDate } from "@/modules/tasks/kpi-subkpis";
 import { normalizeTimeZone } from "@/modules/tasks/kpi-recurrence";
-import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { prisma } from "@/modules/platform/db/prisma";
+import { getTaskTargetDueDate } from "@/modules/tasks/kpi-subkpis";
+import { NextResponse } from "next/server";
 
 type DelayAlert = {
   kpiMaintenanceId: string;
@@ -45,6 +46,7 @@ export async function GET(req: Request) {
   const nowMs = Date.now();
 
   const rows = await prisma.kpiMaintenance.findMany({
+      where: await resolveListScopeWhere({ session, module: "tasks" }),
     select: {
       id: true,
       title: true,

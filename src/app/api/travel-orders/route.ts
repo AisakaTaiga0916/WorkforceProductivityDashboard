@@ -1,17 +1,18 @@
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
-import { hasPermission, permissionDenied, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
-import { isElevatedUserRole } from "@/modules/platform/auth";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { prisma } from "@/modules/platform/db/prisma";
-import { resolveAgentDesignatedCompanyId } from "@/modules/platform/scope/staff-company-scope";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
 import { isPersonnelGuardPortalRole } from "@/lib/staff-role";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { hasPermission, permissionDenied, permissionSubjectFromSession } from "@/modules/platform/rbac/permissions";
+import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { resolveAgentDesignatedCompanyId } from "@/modules/platform/scope/staff-company-scope";
 import {
   findTravelOrdersVisibleToAgent,
   serializeTravelOrder,
 } from "@/modules/work-plans/travel-order-db";
 import { ensureEmployeeGuardSeeded } from "@/modules/work-plans/work-plan-gate-pass-access";
+import { NextResponse } from "next/server";
 
 /** Dev/Windows: add work_plan_meta if migrations have not run yet. */
 let workPlanMetaColumnReady = false;
@@ -35,7 +36,7 @@ async function ensureWorkPlanMetaColumn(): Promise<void> {
  * Personnel-Guard sees SUBMITTED (pending approval) and APPROVED Work Plans.
  * Elevated admins without an agent row get the platform-wide list.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const { session, unauthorized } = await requireRole([
     "SuperAdmin",
     "HighAdmin",
@@ -61,7 +62,7 @@ export async function GET() {
     // SuperAdmin / HighAdmin have no agent row and no company scope — give them the
     // full platform list instead of an empty one.
     const allVisible = !operatorId && isElevatedUserRole(session.user.role);
-    if (!operatorId && !allVisible) {
+    if (!operatorId && !allVisible && gatePassOnly) {
       return NextResponse.json({ travelOrders: [], companyTeamId: null });
     }
 
@@ -79,7 +80,9 @@ export async function GET() {
               return agent?.teamId ?? null;
             })
           : null));
+    const visiblePlans = gatePassOnly ? undefined : await prisma.travelOrder.findMany({ where: await resolveListScopeWhere({ session, module: "work_plans", preference: new URL(req.url).searchParams.get("scope") ?? undefined }), select: { id: true } });
     const rows = await findTravelOrdersVisibleToAgent({
+      visibleIds: visiblePlans?.map(plan => plan.id),
       companyTeamId,
       agentId: operatorId,
       managerAgentIds: perms.managerScope?.agentIds,

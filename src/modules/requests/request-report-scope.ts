@@ -66,9 +66,7 @@ export async function resolveRequestReportContext(
   ]);
 
   const clauses: Prisma.TicketWhereInput[] = [ticketScope];
-  // Super Admin scope is global; the shell company (when set) narrows it. Non-global
-  // scope already follows the current company and keeps team-routed tickets.
-  if (viewer.global && viewer.companyFilterId) clauses.push({ teamId: viewer.companyFilterId });
+  // Shared scope already applies the switcher company, including routed requests.
   if (team.teamAgentIds) {
     clauses.push({
       assignedAgentId: { in: team.teamAgentIds.size > 0 ? [...team.teamAgentIds] : ["__none__"] },

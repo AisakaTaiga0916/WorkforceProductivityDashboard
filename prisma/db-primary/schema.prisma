@@ -117,6 +117,7 @@ model PortalAccount {
   /// Kept in sync with `roleId` until route checks move to permissions.
   role                      String                 @default("Customer") @map("role")
   /// RBAC primary role (one per user). Null = no staff permissions (fail closed).
+  preferredListScope        String                 @default("involved") @map("preferred_list_scope")
   roleId                    String?                @map("role_id")
   rbacRole                  Role?                  @relation(fields: [roleId], references: [id], onDelete: SetNull)
   headPrivileges            Boolean                @default(false) @map("head_privileges")
@@ -1083,6 +1084,7 @@ model HrisUser {
 
 /// RBAC role. System roles (super_admin, admin, employee) cannot be archived.
 model Role {
+  allowedListScopes String[] @default(["involved"]) @map("allowed_list_scopes")
   id          String           @id @default(cuid())
   key         String           @unique @map("key")
   name        String           @map("name")

@@ -1,18 +1,19 @@
-import { Prisma, type TicketStatus } from "@prisma/client/primary";
-import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/access";
+import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
 import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
 import { filterOrgChartSectionsByCompanyTeam } from "@/modules/hierarchy/org-chart-section-display";
 import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-section-roster";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import {
   resolveViewerRequestSectionScope,
   roleUsesCompanyDepartmentTaskAssignScope,
 } from "@/modules/platform/scope/org-chart-section-scope";
-import { prisma } from "@/modules/platform/db/prisma";
-import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
-import { ManualAssignmentBoard } from "./ui";
 import { isItemRequisitionAwaitingCanvass, parseItemRequisitionApprovalMeta } from "@/modules/requests/item-requisition-approval";
+import { Prisma, type TicketStatus } from "@prisma/client/primary";
+import { redirect } from "next/navigation";
+import { ManualAssignmentBoard } from "./ui";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,7 @@ export default async function ManualAssignmentPage() {
     }
   }
 
+  const listWhere = await resolveListScopeWhere({ session, module: "requests" });
   const [unassignedRows, hrisStaff, sectionOptions] = await Promise.all([
     scopeUnavailable
       ? Promise.resolve([])
@@ -67,6 +69,7 @@ export default async function ManualAssignmentPage() {
           where: {
             assignedAgentId: null,
             AND: [
+              listWhere,
               {
                 OR: [
                   { status: { in: ACTIVE_STATUSES } },
@@ -267,6 +270,7 @@ export default async function ManualAssignmentPage() {
       ? []
       : await prisma.ticket.findMany({
           where: {
+            AND: [listWhere],
             status: { in: ACTIVE_STATUSES },
             assignedAgentId: { in: agentsForBoard.map((a) => a.agentId) },
             ...(restrictSectionIds
@@ -378,6 +382,7 @@ export default async function ManualAssignmentPage() {
   });
 
   return (
+    <>
     <ManualAssignmentBoard
       rosterSections={companyRosterSections}
       departmentRosterSections={departmentRosterSections}
@@ -386,5 +391,6 @@ export default async function ManualAssignmentPage() {
       unassigned={unassigned.map(toCard)}
       personnel={personnel}
     />
+    </>
   );
 }

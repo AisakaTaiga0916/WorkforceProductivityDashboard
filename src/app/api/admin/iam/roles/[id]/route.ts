@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { prismaPrimary } from "@/modules/platform/db/prisma";
 import { listIamRoles } from "@/modules/platform/rbac/iam-admin";
 import { requirePermission } from "@/modules/platform/rbac/permissions";
 import { normalizeRoleName, roleArchiveError } from "@/modules/platform/rbac/rbac-policy";
-import { prismaPrimary } from "@/modules/platform/db/prisma";
+import { isListScope } from "@/modules/platform/scope/list-scope-core";
+import { NextResponse } from "next/server";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -23,8 +24,12 @@ export async function PATCH(req: Request, ctx: Ctx) {
     return NextResponse.json({ error: "Role not found." }, { status: 404 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as { name?: unknown; description?: unknown };
-  const data: { name?: string; description?: string | null } = {};
+  const body = (await req.json().catch(() => ({}))) as { name?: unknown; description?: unknown; allowedListScopes?: unknown };
+  const data: { name?: string; description?: string | null; allowedListScopes?: string[] } = {};
+  if (body.allowedListScopes !== undefined) {
+    if (!Array.isArray(body.allowedListScopes) || !body.allowedListScopes.every(isListScope) || !body.allowedListScopes.includes("involved")) return NextResponse.json({ error: "Select valid list scopes including involved." }, { status: 400 });
+    data.allowedListScopes = [...new Set(body.allowedListScopes)];
+  }
   if (body.name !== undefined) {
     if (role.isSystem) {
       return NextResponse.json({ error: "System role names cannot be changed." }, { status: 400 });

@@ -1,14 +1,14 @@
-import Link from "next/link";
-import { BarChart3, SlidersHorizontal } from "lucide-react";
-import type { StaffDashboardHome } from "@/lib/dashboard-home";
-import { BRAND_TITLE } from "@/lib/brand";
 import {
   DashboardFilterPills,
   DashboardSummaryCards,
   type SummaryCard,
 } from "@/components/dashboard/DashboardHomeSections";
 import { DashboardTabs } from "@/components/dashboard/DashboardTabs";
+import { BRAND_TITLE } from "@/lib/brand";
+import type { StaffDashboardHome } from "@/lib/dashboard-home";
 import type { DashboardTabPage, DashboardTabSummary } from "@/modules/dashboard/dashboard-tabs";
+import { BarChart3, SlidersHorizontal } from "lucide-react";
+import Link from "next/link";
 
 type Props = {
   data: StaffDashboardHome;

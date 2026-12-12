@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { prismaPrimary } from "@/modules/platform/db/prisma";
 import {
   listIamRoles,
   permissionCatalogForUi,
@@ -12,7 +12,7 @@ import {
   sanitizePermissionKeys,
 } from "@/modules/platform/rbac/rbac-policy";
 import { SUPER_ADMIN_ROLE_KEY } from "@/modules/platform/rbac/rbac-seed";
-import { prismaPrimary } from "@/modules/platform/db/prisma";
+import { NextResponse } from "next/server";
 
 /**
  * GET /api/admin/iam/roles  (rbac.read)
@@ -60,12 +60,14 @@ export async function POST(req: Request) {
   }
 
   let grants: string[] = [];
+  let allowedListScopes = ["involved"];
   if (typeof body.copyFromRoleId === "string" && body.copyFromRoleId) {
     const source = await prismaPrimary.role.findUnique({
       where: { id: body.copyFromRoleId },
-      select: { key: true, permissions: { select: { permission: { select: { key: true } } } } },
+      select: { key: true, allowedListScopes: true, permissions: { select: { permission: { select: { key: true } } } } },
     });
     if (!source) return NextResponse.json({ error: "Template role not found." }, { status: 404 });
+    allowedListScopes = source.allowedListScopes;
     grants =
       source.key === SUPER_ADMIN_ROLE_KEY
         ? allPermissionKeys()
@@ -79,7 +81,7 @@ export async function POST(req: Request) {
   }
 
   const role = await prismaPrimary.role.create({
-    data: { key, name, description, isSystem: false },
+    data: { key, name, description, isSystem: false, allowedListScopes },
     select: { id: true },
   });
   const keys = sanitizePermissionKeys(grants);

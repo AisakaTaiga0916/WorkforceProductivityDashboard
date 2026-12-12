@@ -1,27 +1,29 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { NextResponse } from "next/server";
-import type { Prisma, TicketStatus } from "@prisma/client/primary";
 import { requireRole } from "@/lib/access";
-import { findSessionAgentId } from "@/lib/session-agent";
+import { countViewerPendingApprovals } from "@/lib/dashboard-home";
 import { isAgentOnDutyFromMergedDb, loadOnDutySnapshot } from "@/lib/load-on-duty-snapshot";
-import { prisma } from "@/modules/platform/db/prisma";
-import { resolveViewerOnDutyCompanyFilter } from "@/modules/platform/scope/staff-company-scope";
-import { getCompanyAccess } from "@/modules/platform/scope/company-access";
-import {
-  resolveViewerDepartmentScopeLabel,
-  roleShowsDesignatedDepartmentLabel,
-  sectionScopedTicketWhere,
-} from "@/modules/platform/scope/org-chart-section-scope";
+import { findSessionAgentId } from "@/lib/session-agent";
+import { withTtlCache } from "@/lib/ttl-cache";
 import {
   formatDepartmentDesignationWithExecutiveTitle,
   resolveExecutiveTitle,
 } from "@/modules/hierarchy/org-chart-executive-titles";
 import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
-import { countTaskBoardLanes } from "@/modules/tasks/task-board-lane-counts";
-import { withTtlCache } from "@/lib/ttl-cache";
-import { countViewerPendingApprovals } from "@/lib/dashboard-home";
-import { getWorkforceViewVisibility } from "@/modules/platform/settings/workforce-view-visibility-db";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { getCompanyAccess } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { resolveListScopeSettings } from "@/modules/platform/scope/list-scope-settings";
+import {
+  resolveViewerDepartmentScopeLabel,
+  roleShowsDesignatedDepartmentLabel
+} from "@/modules/platform/scope/org-chart-section-scope";
+import { resolveViewerOnDutyCompanyFilter } from "@/modules/platform/scope/staff-company-scope";
 import { isWorkforceViewVisible } from "@/modules/platform/settings/workforce-view-visibility";
+import { getWorkforceViewVisibility } from "@/modules/platform/settings/workforce-view-visibility-db";
+import { countTaskBoardLanes } from "@/modules/tasks/task-board-lane-counts";
+import type { TicketStatus } from "@prisma/client/primary";
+import type { Session } from "next-auth";
+import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
@@ -106,7 +108,6 @@ async function buildSidebarSummary(input: {
   currentCompanyName: string | null;
   onDutyCompanyFilter: string | null;
 }): Promise<Omit<SidebarSummary, "showActivity" | "pendingApprovals">> {
-  const isSuperAdmin = input.role === "SuperAdmin";
   const isPersonnel = input.role === "Personnel";
   const usesSectionBoardScope =
     input.role === "Admin" || input.role === "HighAdmin" || input.role === "Personnel";
@@ -120,18 +121,7 @@ async function buildSidebarSummary(input: {
     currentCompanyName: input.currentCompanyName,
   });
 
-  let ticketScope: Prisma.TicketWhereInput;
-  if (isSuperAdmin) {
-    ticketScope = input.currentCompanyId ? { teamId: input.currentCompanyId } : {};
-  } else if (usesSectionBoardScope) {
-    ticketScope = await sectionScopedTicketWhere({
-      email: input.email,
-      agentId: sessionAgent?.id,
-      companyId: input.currentCompanyId,
-    });
-  } else {
-    ticketScope = { teamId: input.currentCompanyId ?? "__none__" };
-  }
+  const ticketScope = await resolveListScopeWhere({ session: { user: { role: input.role, email: input.email, name: input.name }, expires: "" } as Session, module: "requests" });
 
   const countStatus = (status: TicketStatus) =>
     prisma.ticket.count({ where: { status, ...ticketScope } });
@@ -231,7 +221,8 @@ export async function GET() {
   const currentCompanyId = access.currentCompanyId;
   const currentCompanyName =
     access.companies.find((c) => c.id === currentCompanyId)?.name ?? null;
-  const cacheKey = `sidebar-summary:${role}:${email.toLowerCase()}:company=${currentCompanyId ?? "all"}:activity=${showActivity ? "1" : "0"}`;
+  const scopes = await resolveListScopeSettings(session);
+  const cacheKey = `sidebar-summary:${scopes.role?.id}:${scopes.allowedListScopes.join(",")}:${scopes.readableModules.join(",")}:${scopes.effectiveListScope}:${role}:${email.toLowerCase()}:company=${currentCompanyId ?? "all"}:activity=${showActivity ? "1" : "0"}`;
 
   const result = await withTtlCache(cacheKey, 30_000, async () => {
     const [summary, pendingApprovals] = await Promise.all([
@@ -252,7 +243,7 @@ export async function GET() {
   return NextResponse.json(
     { ...result, showActivity },
     {
-      headers: { "cache-control": "private, max-age=10, stale-while-revalidate=20" },
+      headers: { "cache-control": "private, no-store" },
     },
   );
 }

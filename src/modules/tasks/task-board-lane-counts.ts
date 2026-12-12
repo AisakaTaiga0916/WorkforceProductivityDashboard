@@ -1,31 +1,22 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
-import { taskKanbanDerivedStatus } from "@/modules/tasks/kpi-cycle-state";
-import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
 import {
   itProjectChecklistProgressFromRaw,
   usesProjectTimelineTracker,
 } from "@/modules/tasks/it-project-subkpis";
 import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
+import { taskKanbanDerivedStatus } from "@/modules/tasks/kpi-cycle-state";
+import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
+import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
 import {
-  hasSubKpiAssignedTo,
   isProjectTask,
   kpiChecklistProgress,
-  taskUsesInvertedRecording,
+  taskUsesInvertedRecording
 } from "@/modules/tasks/kpi-subkpis";
-import { prisma } from "@/modules/platform/db/prisma";
-import { findSessionAgentId } from "@/lib/session-agent";
-import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-company-scope";
-import {
-  kpiRowInSectionAgentScope,
-  resolveViewerOrgChartSectionScope,
-  roleUsesCompanyDepartmentTaskAssignScope,
-  roleUsesOrgChartSectionBoardScope,
-  type ViewerSectionScope,
-} from "@/modules/platform/scope/org-chart-section-scope";
-import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
 import { isCompletionEffectivelyVerified } from "@/modules/tasks/task-completion-verification";
 import type { Prisma } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 export type TaskBoardLaneCounts = {
   current: number;
@@ -87,17 +78,6 @@ export type TaskBoardLaneRow = Prisma.KpiMaintenanceGetPayload<{ select: typeof 
   isTimelineProject: boolean;
 };
 
-async function companyScopeWhere(companyTeamId: string): Promise<Prisma.KpiMaintenanceWhereInput> {
-  const agentIds = await loadAgentIdsForCompanyTeam(companyTeamId);
-  const companyScopeOr: Prisma.KpiMaintenanceWhereInput[] = [
-    { assignedAgentId: null, scopedCompanyTeamId: companyTeamId },
-  ];
-  if (agentIds.length > 0) {
-    companyScopeOr.unshift({ assignedAgentId: { in: agentIds } });
-  }
-  return { OR: companyScopeOr };
-}
-
 /**
  * Task Board cards with their derived lane, scoped like the agent task board
  * for the signed-in role. Shared by lane counts and Work → Reports (Tasks).
@@ -112,70 +92,11 @@ export async function loadTaskBoardLaneRows(input: {
   globalCompanyTeamId?: string | null;
   timeZone?: string;
 }): Promise<TaskBoardLaneRow[]> {
-  const isSuperAdmin = isElevatedUserRole(input.role);
-  const isPersonnel = input.role === "Personnel";
-  const operator = await findSessionAgentId({ email: input.email, name: input.name });
   const timeZone = input.timeZone?.trim() || DEFAULT_TIME_ZONE;
   const nowMs = Date.now();
-
-  let where: Prisma.KpiMaintenanceWhereInput = {};
-  let sectionAgentIdSet: Set<string> | null = null;
-  let sectionAgentEmails: string[] | null = null;
-  let managerScope: ViewerSectionScope | null = null;
-
-  if (roleUsesCompanyDepartmentTaskAssignScope(input.role)) {
-    const scope = await resolveViewerOrgChartSectionScope(input.email);
-    if (scope.isManager) managerScope = scope;
-  }
-
-  if (managerScope) {
-    if (managerScope.agentIds.length === 0) return [];
-    sectionAgentIdSet = new Set(managerScope.agentIds);
-    sectionAgentEmails = managerScope.agentEmails ?? [];
-    const or: Prisma.KpiMaintenanceWhereInput[] = [
-      { assignedAgentId: { in: managerScope.agentIds } },
-    ];
-    for (const email of sectionAgentEmails) {
-      or.push({ createdBy: { equals: email, mode: "insensitive" } });
-    }
-    where = { OR: or };
-  } else if (roleUsesOrgChartSectionBoardScope(input.role) && !isPersonnel) {
-    const sectionScope = await resolveViewerOrgChartSectionScope(input.email);
-    if (sectionScope.agentIds.length === 0) return [];
-    sectionAgentIdSet = new Set(sectionScope.agentIds);
-    sectionAgentEmails = sectionScope.agentEmails ?? [];
-    where = { assignedAgentId: { in: sectionScope.agentIds } };
-  } else if (!isSuperAdmin && !isPersonnel) {
-    const scopedCompanyTeamId =
-      input.companyTeamId !== undefined
-        ? input.companyTeamId
-        : await resolveStaffCompanyTeamId(input.email);
-    if (!scopedCompanyTeamId) return [];
-    where = await companyScopeWhere(scopedCompanyTeamId);
-  } else if (isSuperAdmin && input.globalCompanyTeamId) {
-    where = await companyScopeWhere(input.globalCompanyTeamId);
-  }
-
-  let rows = await prisma.kpiMaintenance.findMany({ where, select: LANE_ROW_SELECT });
-
-  if (sectionAgentIdSet) {
-    rows = rows.filter((row) =>
-      kpiRowInSectionAgentScope(row, sectionAgentIdSet!, sectionAgentEmails),
-    );
-  }
-
-  if (isPersonnel && !managerScope) {
-    if (!operator?.id) return [];
-    const { kpiIdsWhereAgentIsTravelOrderTraveler } = await import("@/modules/work-plans/travel-order-db");
-    const travelerKpiIds = await kpiIdsWhereAgentIsTravelOrderTraveler(operator.id);
-    rows = rows.filter(
-      (row) =>
-        row.assignedAgentId === operator.id ||
-        hasSubKpiAssignedTo(row.subKpis, operator.id) ||
-        travelerKpiIds.has(row.id),
-    );
-  }
-
+  const session = { user: { role: input.role, email: input.email, name: input.name }, expires: "" } as Session;
+  const where = await resolveListScopeWhere({ session, module: "tasks" });
+  const rows = await prisma.kpiMaintenance.findMany({ where, select: LANE_ROW_SELECT });
   const verificationEnabled = await isTaskCompletionVerificationEnabled();
   return rows.map((row) => {
     const p = progressForRow(row, verificationEnabled);

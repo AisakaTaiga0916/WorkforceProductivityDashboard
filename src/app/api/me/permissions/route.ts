@@ -1,19 +1,18 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/access";
+import { findSessionAgentWithTeam } from "@/lib/session-agent";
 import { ensureHierarchyManageSeeded } from "@/modules/hierarchy/hierarchy-manage-access";
+import { isElevatedUserRole } from "@/modules/platform/auth";
 import {
   getEffectiveAccess,
   permissionSubjectFromSession,
 } from "@/modules/platform/rbac/permissions";
+import { resolveListScopeSettings } from "@/modules/platform/scope/list-scope-settings";
 import { ensureEmployeeGuardSeeded } from "@/modules/work-plans/work-plan-gate-pass-access";
-import { findSessionAgentWithTeam } from "@/lib/session-agent";
+import { NextResponse } from "next/server";
 
 export async function GET() {
   const session = await requireSession();
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const role = session.user.role;
   const operator = await findSessionAgentWithTeam({ email: session.user.email, name: session.user.name });
@@ -27,11 +26,15 @@ export async function GET() {
   /** RBAC: fail-closed server-side; the UI uses these to hide actions it cannot run. */
   const access = await getEffectiveAccess(permissionSubjectFromSession(session));
 
+  const scope = await resolveListScopeSettings(session);
   return NextResponse.json({
+    allowedListScopes: scope.allowedListScopes,
+    preferredListScope: scope.preferredListScope,
+    effectiveListScope: scope.effectiveListScope,
     canAccessAssignmentBoard,
     operatorAgentId: operator?.id ?? null,
     operatorAgentName: operator?.name ?? null,
-    role: access.role ? { key: access.role.key, name: access.role.name } : null,
+    role: access.role ? { id: access.role.id, key: access.role.key, name: access.role.name } : null,
     permissions: [...access.permissions].sort(),
   });
 }

@@ -1,17 +1,5 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
-import type { Session } from "next-auth";
-import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
-import { companyHasLocalLogo } from "@/lib/company-logo";
-import {
-  ACTIVE_COMPANY_WHERE,
-  COMPANY_ORDER_BY,
-} from "@/modules/platform/companies/company-directory";
-import { prisma } from "@/modules/platform/db/prisma";
-import { findSessionAgentWithTeam } from "@/lib/session-agent";
-import { portalCompanyAdminPrivilegesForEmail } from "@/lib/portal-staff";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
 import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
+import { companyHasLocalLogo } from "@/lib/company-logo";
 import {
   collectOrgChartSectionDescendantIds,
   filterOrgChartSectionsByCompanyTeam,
@@ -22,91 +10,19 @@ import {
   type OrgChartSectionOption,
 } from "@/modules/hierarchy/org-chart-section-display";
 import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-section-roster";
-import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
 import {
-  resolveManagerScopeForSessionEmail,
-  resolveOrgChartDownlineScopeForMergedUser,
-  resolveViewerRequestSectionScope,
-} from "@/modules/platform/scope/org-chart-section-scope";
+  ACTIVE_COMPANY_WHERE,
+  COMPANY_ORDER_BY,
+} from "@/modules/platform/companies/company-directory";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveListScopeContext, resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
 import {
   applyGroupBoardDirectionFilters,
   type GroupBoardDirectionFilter,
 } from "@/modules/requests/group-board-direction-filters";
-
-function mergeTeamWhereWithRoster(base?: Prisma.CompanyWhereInput): Prisma.CompanyWhereInput {
-  if (!base) return ACTIVE_COMPANY_WHERE;
-  return { AND: [base, ACTIVE_COMPANY_WHERE] };
-}
-
-/**
- * Companies linked to an org-chart department scope: section companyTeamId
- * (walking parents) plus staff designated companies of people in those sections.
- */
-async function resolveCompanyTeamIdsForOrgChartSections(
-  sectionIds: string[],
-): Promise<string[]> {
-  const ids = [...new Set(sectionIds.map((s) => s.trim()).filter(Boolean))];
-  if (ids.length === 0) return [];
-
-  const [sections, memberships, headed] = await Promise.all([
-    prisma.orgChartSection.findMany({
-      select: { id: true, parentId: true, companyTeamId: true, headNodeId: true },
-    }),
-    prisma.orgChartNodeSectionMembership.findMany({
-      where: { sectionId: { in: ids } },
-      select: { nodeId: true },
-    }),
-    prisma.orgChartSection.findMany({
-      where: { id: { in: ids }, headNodeId: { not: null } },
-      select: { headNodeId: true },
-    }),
-  ]);
-
-  const companyIds = new Set<string>();
-  for (const sid of ids) {
-    const teamId = orgChartSectionCompanyTeamId(sections, sid);
-    if (teamId) companyIds.add(teamId);
-  }
-
-  const nodeIds = new Set<string>();
-  for (const m of memberships) nodeIds.add(m.nodeId);
-  for (const h of headed) {
-    if (h.headNodeId) nodeIds.add(h.headNodeId);
-  }
-
-  if (nodeIds.size > 0) {
-    const nodes = await prisma.orgChartNode.findMany({
-      where: { id: { in: [...nodeIds] } },
-      select: { mergedSourceUserId: true },
-    });
-    const mergedBigints: bigint[] = [];
-    for (const n of nodes) {
-      const key = (n.mergedSourceUserId ?? "").trim();
-      if (!key || !/^\d+$/.test(key)) continue;
-      try {
-        mergedBigints.push(BigInt(key));
-      } catch {
-        /* ignore */
-      }
-    }
-    if (mergedBigints.length > 0) {
-      const portals = await prisma.portalAccount.findMany({
-        where: { mergedSourceUserId: { in: mergedBigints } },
-        select: { staffDesignatedCompanyId: true },
-      });
-      for (const portal of portals) {
-        if (portal.staffDesignatedCompanyId) companyIds.add(portal.staffDesignatedCompanyId);
-      }
-    }
-  }
-
-  if (companyIds.size === 0) return [];
-  const roster = await prisma.company.findMany({
-    where: { AND: [ACTIVE_COMPANY_WHERE, { id: { in: [...companyIds] } }] },
-    select: { id: true },
-  });
-  return roster.map((t) => t.id);
-}
+import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 export type CompanyBoardCardMode = "staff" | "personnel";
 
@@ -143,7 +59,6 @@ export type CompanyBoardColumn = {
 
 export type DepartmentBoardBreadcrumb = { id: string; name: string };
 
-const PERSONNEL_STATUS_FILTER: TicketStatus[] = ACTIVE_REQUEST_STATUSES;
 
 function awaitingCustomer(status: TicketStatus) {
   return status === "FOR_CONFIRMATION" || status === "RESOLVED";
@@ -195,339 +110,21 @@ type CompanyBoardScope =
   | { ok: false; cardMode: CompanyBoardCardMode; emptyHint: string | null };
 
 async function resolveCompanyBoardScope(opts: CompanyBoardScopeOpts): Promise<CompanyBoardScope> {
-  const { session, searchQuery, priorityFilter, companyTeamIds, requestTypeFilter, sentByFilter, receivedFilter } =
-    opts;
-  const q = (searchQuery ?? "").trim();
-  const role = session.user.role;
-  const companyAdminPrivileges = await portalCompanyAdminPrivilegesForEmail(session.user.email);
-  const operator = await findSessionAgentWithTeam({ email: session.user.email, name: session.user.name });
-  const staffCompanyId = await resolveViewerCompanyId(session);
-  const managerScope =
-    !isElevatedUserRole(role) && (role === "Admin" || role === "Personnel")
-      ? await resolveManagerScopeForSessionEmail(session.user.email)
-      : null;
-  const isManager = managerScope?.isManager === true;
+  const ctx = await resolveListScopeContext(opts.session);
+  const teamsRaw = await prisma.company.findMany({ where: { AND: [ACTIVE_COMPANY_WHERE, { id: { in: ctx.companyIds } }] }, orderBy: COMPANY_ORDER_BY, select: { id: true, name: true, logoPath: true, logoImage: true } });
+  const selected = (opts.companyTeamIds ?? []).filter(id => id !== "ALL");
+  const teams = teamsRaw.filter(team => selected.length === 0 || selected.includes(team.id)).map(team => ({ ...team, hasLogo: companyHasLocalLogo(team.name) || Boolean(team.logoPath?.trim() || team.logoImage?.trim()) }));
+  const clauses: Prisma.TicketWhereInput[] = [await resolveListScopeWhere({ session: opts.session, module: "requests" })];
+  if (opts.priorityFilter && opts.priorityFilter !== "ALL") clauses.push({ priority: opts.priorityFilter });
+  if (opts.requestTypeFilter && opts.requestTypeFilter !== "ALL") clauses.push({ requestType: opts.requestTypeFilter });
+  const q = opts.searchQuery?.trim();
+  if (q) clauses.push({ OR: [{ ticketNumber: { contains: q, mode: "insensitive" } }, { title: { contains: q, mode: "insensitive" } }, { contactName: { contains: q, mode: "insensitive" } }] });
+  const ticketWhereBase: Prisma.TicketWhereInput = { AND: clauses };
+  await applyGroupBoardDirectionFilters(ticketWhereBase, { sentBy: opts.sentByFilter ?? null, received: opts.receivedFilter ?? null });
+  return { ok: true, cardMode: "staff", ticketWhereBase, displayTeamIds: teams.map(team => team.id), teams,
+    groupByRequestor: false, excludedTeamIds: [], scopeBySendToCompany: true,
+    sendToCompanyTeamId: ctx.companyAccess.currentCompanyId, restrictSectionIds: null };
 
-  const cardMode: CompanyBoardCardMode =
-    isElevatedUserRole(role) || role === "Admin" || companyAdminPrivileges ? "staff" : "personnel";
-
-  const isAdminScope = !isElevatedUserRole(role) && (role === "Admin" || companyAdminPrivileges);
-  /** HighAdmin Group Board: companies from report-to depts; dept view = those depts only. */
-  const isHighAdminGroupScope = role === "HighAdmin";
-
-  let teamWhere: Prisma.CompanyWhereInput | undefined;
-  let excludedTeamIds: string[] = [];
-  let scopeBySendToCompany = false;
-  let sendToCompanyTeamId: string | null = null;
-  /** Pre-resolved HighAdmin downline — applied after teams load. */
-  let highAdminRestrictSectionIds: string[] | null = null;
-  let highAdminCompanyTeamIds: string[] | null = null;
-
-  if (role === "SuperAdmin") {
-    teamWhere = undefined;
-  } else if (isHighAdminGroupScope) {
-    const mergedId = await resolveMergedSourceUserIdForSessionEmail(session.user.email);
-    const downline = await resolveOrgChartDownlineScopeForMergedUser(mergedId);
-    if (downline.sectionIds.length === 0) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "No teams report to you on the org chart. Ask a SuperAdmin to set team Reports-to.",
-      };
-    }
-    const companyIds = await resolveCompanyTeamIdsForOrgChartSections(downline.sectionIds);
-    if (companyIds.length === 0) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "Teams that report to you have no linked companies yet. Set company on those teams or staff designated companies.",
-      };
-    }
-    highAdminRestrictSectionIds = downline.sectionIds;
-    highAdminCompanyTeamIds = companyIds;
-    teamWhere = { id: { in: companyIds } };
-    excludedTeamIds = [];
-  } else if (isAdminScope) {
-    if (!staffCompanyId) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "Your account has no company access yet. Ask a Super Admin to add one in User Management.",
-      };
-    }
-    /** Admin Group Board: one company card; tickets filtered by send-to department tree. */
-    teamWhere = { id: staffCompanyId };
-    excludedTeamIds = [];
-    scopeBySendToCompany = true;
-    sendToCompanyTeamId = staffCompanyId;
-  } else if (role === "Personnel") {
-    if (!operator?.teamId) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          cardMode === "personnel"
-            ? "Your account is not linked to a company roster yet. Ask an administrator to assign you in Personnel registry."
-            : null,
-      };
-    }
-    teamWhere = { id: operator.teamId };
-  } else {
-    return { ok: false, cardMode, emptyHint: null };
-  }
-
-  const mergedTeamWhere = mergeTeamWhereWithRoster(teamWhere);
-  const selectedIds = (companyTeamIds ?? []).map((s) => s.trim()).filter(Boolean);
-  const selectedNonAll = selectedIds.filter((s) => s !== "ALL");
-  const filterBySpecificCompany = selectedNonAll.length > 0;
-
-  const teamsRaw = await prisma.company.findMany({
-    where: mergedTeamWhere,
-    orderBy: COMPANY_ORDER_BY,
-    select: { id: true, name: true },
-  });
-
-  // Logo columns may exist before Prisma client is regenerated — use raw SQL.
-  const logoRows =
-    teamsRaw.length > 0
-      ? await prisma.$queryRawUnsafe<{ id: string; has_logo: boolean }[]>(
-          `SELECT id,
-                  (COALESCE(NULLIF(TRIM(logo_path), ''), NULL) IS NOT NULL
-                   OR COALESCE(NULLIF(TRIM(logo_image), ''), NULL) IS NOT NULL) AS has_logo
-           FROM teams
-           WHERE id = ANY($1::text[])`,
-          teamsRaw.map((t) => t.id),
-        )
-      : [];
-  const hasLogoById = new Map(logoRows.map((r) => [r.id, Boolean(r.has_logo)]));
-  const teams = teamsRaw.map((t) => ({
-    ...t,
-    hasLogo: companyHasLocalLogo(t.name) || (hasLogoById.get(t.id) ?? false),
-  }));
-
-  const ticketWhereBase: Prisma.TicketWhereInput = {};
-  if (priorityFilter && priorityFilter !== "ALL" && cardMode === "staff") {
-    ticketWhereBase.priority = priorityFilter;
-  }
-  if (requestTypeFilter && requestTypeFilter !== "ALL") {
-    ticketWhereBase.requestType = requestTypeFilter;
-  }
-  if (q) {
-    ticketWhereBase.AND = [
-      {
-        OR: [
-          { ticketNumber: { contains: q, mode: "insensitive" } },
-          { title: { contains: q, mode: "insensitive" } },
-          { contactName: { contains: q, mode: "insensitive" } },
-          { contactEmail: { contains: q, mode: "insensitive" } },
-        ],
-      },
-    ];
-  }
-  if (cardMode === "personnel") {
-    ticketWhereBase.status = { in: PERSONNEL_STATUS_FILTER };
-    if (isManager && managerScope) {
-      const managerClauses: Prisma.TicketWhereInput[] = [];
-      if (managerScope.agentIds.length > 0) {
-        managerClauses.push({ assignedAgentId: { in: managerScope.agentIds } });
-      }
-      const downlineEmails = managerScope.agentEmails.filter(Boolean);
-      if (downlineEmails.length > 0) {
-        managerClauses.push({
-          requestorEmail: { in: downlineEmails, mode: "insensitive" },
-        });
-      }
-      ticketWhereBase.OR =
-        managerClauses.length > 0 ? managerClauses : [{ id: "__none__" }];
-    } else {
-      ticketWhereBase.assignedAgentId = operator?.id ?? "__none__";
-    }
-  }
-
-  await applyGroupBoardDirectionFilters(ticketWhereBase, {
-    sentBy: sentByFilter ?? null,
-    received: receivedFilter ?? null,
-  });
-
-  if (highAdminRestrictSectionIds && highAdminCompanyTeamIds) {
-    const allowedTeamIds = teams.map((t) => t.id);
-    const displayTeamIds = highAdminCompanyTeamIds.filter((id) => allowedTeamIds.includes(id));
-    if (displayTeamIds.length === 0) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "Teams that report to you have no linked companies yet. Set company on those teams or staff designated companies.",
-      };
-    }
-    // Optional company filter from the UI still applies within HighAdmin scope.
-    const filteredDisplay =
-      filterBySpecificCompany
-        ? displayTeamIds.filter((id) => selectedNonAll.includes(id))
-        : displayTeamIds;
-    if (filterBySpecificCompany && filteredDisplay.length === 0) {
-      return { ok: false, cardMode, emptyHint: "No matching company filter in your scope." };
-    }
-    // Include company-only send-to (no department) for companies in this HighAdmin's scope.
-    // Intake "Send to company" stores teamId with orgChartSectionId null — those must still
-    // appear on Group Board company cards (e.g. AGC REQ-2026-00386 / 00387).
-    ticketWhereBase.OR = [
-      { orgChartSectionId: { in: highAdminRestrictSectionIds } },
-      { teamId: { in: filteredDisplay }, orgChartSectionId: null },
-    ];
-    return {
-      ok: true,
-      cardMode,
-      ticketWhereBase,
-      displayTeamIds: filteredDisplay,
-      teams,
-      groupByRequestor: false,
-      excludedTeamIds,
-      scopeBySendToCompany: false,
-      sendToCompanyTeamId: null,
-      restrictSectionIds: highAdminRestrictSectionIds,
-    };
-  }
-
-  if (scopeBySendToCompany && sendToCompanyTeamId) {
-    let restrictSectionIds: string[] | null = null;
-    let sendToSectionIds: string[] = [];
-
-    const viewerScope = await resolveViewerRequestSectionScope(session.user.email);
-
-    if (viewerScope.sectionIds.length > 0) {
-      // Same rule as Assign Requests: department membership is the primary gate.
-      // Do not intersect with section.companyTeamId — many live sections are unlinked
-      // and that emptied Group Board for department heads (e.g. NEO / Accounting).
-      restrictSectionIds = viewerScope.sectionIds;
-      sendToSectionIds = viewerScope.sectionIds;
-    } else if (isAdminScope) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "Your account is not placed on the org chart. Ask a SuperAdmin to assign your team.",
-      };
-    } else {
-      const allSections = await listOrgChartSectionOptions();
-      sendToSectionIds = filterOrgChartSectionsByCompanyTeam(
-        allSections,
-        sendToCompanyTeamId,
-      ).map((s) => s.id);
-    }
-
-    const sendToClauses: Prisma.TicketWhereInput[] = [];
-    if (sendToSectionIds.length > 0) {
-      sendToClauses.push({ orgChartSectionId: { in: sendToSectionIds } });
-    }
-    // Company-only send-to (no department) for the Admin's designated company.
-    // Managers are limited to their combined downline (assignee/requestor below).
-    if (!viewerScope.isManager) {
-      sendToClauses.push({ teamId: sendToCompanyTeamId, orgChartSectionId: null });
-    }
-    if (viewerScope.isManager) {
-      if (viewerScope.agentIds.length > 0) {
-        sendToClauses.push({ assignedAgentId: { in: viewerScope.agentIds } });
-      }
-      const downlineEmails = (viewerScope.agentEmails ?? []).filter(Boolean);
-      if (downlineEmails.length > 0) {
-        sendToClauses.push({
-          requestorEmail: { in: downlineEmails, mode: "insensitive" },
-        });
-      }
-    }
-    if (sendToClauses.length === 0) {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint:
-          "No requests in your designated team yet. Your Group Board is limited to your org-chart team tree.",
-      };
-    }
-    ticketWhereBase.OR = sendToClauses;
-
-    const allowedTeamIds = teams.map((t) => t.id);
-
-    let displayTeamIds: string[];
-    if (allowedTeamIds.includes(sendToCompanyTeamId)) {
-      displayTeamIds = [sendToCompanyTeamId];
-    } else {
-      return {
-        ok: false,
-        cardMode,
-        emptyHint: "Your designated company is not on the roster.",
-      };
-    }
-
-    const groupByRequestor = false;
-    // When department-scoped, do not also require ticket.teamId === designated company.
-    // Send-to department tickets often live on another company team.
-    if (!restrictSectionIds) {
-      ticketWhereBase.teamId =
-        displayTeamIds.length > 0 ? { in: displayTeamIds } : { in: ["__none__"] };
-    }
-
-    return {
-      ok: true,
-      cardMode,
-      ticketWhereBase,
-      displayTeamIds,
-      teams,
-      groupByRequestor,
-      excludedTeamIds,
-      scopeBySendToCompany,
-      sendToCompanyTeamId,
-      restrictSectionIds,
-    };
-  }
-
-  const allowedTeamIds = teams.map((t) => t.id);
-  const selectedFilterTeamIds =
-    selectedNonAll.length > 0
-      ? selectedNonAll.filter((id) => allowedTeamIds.includes(id))
-      : [];
-
-  let displayTeamIds: string[];
-  if (isAdminScope) {
-    const baseDisplay = allowedTeamIds.filter((id) => !excludedTeamIds.includes(id));
-    displayTeamIds = filterBySpecificCompany
-      ? baseDisplay.filter((id) => selectedFilterTeamIds.includes(id))
-      : baseDisplay;
-    if (filterBySpecificCompany && displayTeamIds.length === 0) {
-      return { ok: false, cardMode, emptyHint: "No matching company filter in your scope." };
-    }
-  } else if (filterBySpecificCompany) {
-    if (selectedFilterTeamIds.length === 0) {
-      return { ok: false, cardMode, emptyHint: "No matching company filter in your scope." };
-    }
-    displayTeamIds = selectedFilterTeamIds.filter((id) => allowedTeamIds.includes(id));
-    ticketWhereBase.teamId = { in: selectedFilterTeamIds };
-  } else {
-    displayTeamIds = allowedTeamIds;
-  }
-
-  const groupByRequestor = isAdminScope || filterBySpecificCompany;
-
-  if (!groupByRequestor) {
-    ticketWhereBase.teamId =
-      displayTeamIds.length > 0 ? { in: displayTeamIds } : { in: ["__none__"] };
-  }
-
-  return {
-    ok: true,
-    cardMode,
-    ticketWhereBase,
-    displayTeamIds,
-    teams,
-    groupByRequestor,
-    excludedTeamIds,
-    scopeBySendToCompany,
-    sendToCompanyTeamId,
-    restrictSectionIds: null,
-  };
 }
 
 /** Counts cards actually placed on the board (includes capped closed cards). */

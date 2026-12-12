@@ -1,21 +1,21 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { TaskStatus } from "@prisma/client/primary";
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { resolveOpsPermissions } from "@/lib/ops-permissions";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
-import { triggerEfficiencyRecomputeBackground } from "@/modules/tasks/efficiency/trigger-efficiency-recompute";
+import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
 import {
   normalizeDelayPenaltyFrequency,
   penaltyAccrualUnits,
   type DelayPenaltyFrequency,
 } from "@/modules/tasks/delay-penalty-frequency";
-import { prisma } from "@/modules/platform/db/prisma";
-import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
-import { DateTime } from "luxon";
+import { triggerEfficiencyRecomputeBackground } from "@/modules/tasks/efficiency/trigger-efficiency-recompute";
 import { DEFAULT_TIME_ZONE } from "@/modules/tasks/kpi-recurrence";
-import { resolveAgentCompanyIds } from "@/modules/platform/scope/staff-company-scope";
+import { TaskStatus } from "@prisma/client/primary";
+import { DateTime } from "luxon";
+import { NextResponse } from "next/server";
 
 const statusSet = new Set(Object.values(TaskStatus));
 
@@ -45,28 +45,13 @@ function taskItemAccruedPenalty(args: {
   return Math.max(0, Math.round(rate * units));
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const { session, unauthorized } = await requireRole(["Admin", "Personnel"]);
   if (unauthorized || !session) return unauthorized;
   const perms = await resolveOpsPermissions(session);
-  const role = session.user.role;
-
-  // SuperAdmin / HighAdmin retain the elevated global queue policy. Admin keeps
-  // assignment permissions, but list visibility remains team + involvement.
-  const teamIds = perms.operator?.id
-    ? await resolveAgentCompanyIds(perms.operator.id).catch(() => [])
-    : [];
-  const where = isElevatedUserRole(role)
-    ? {}
-    : {
-        OR: [
-          ...(perms.operator?.id ? [{ assignedAgentId: perms.operator.id }] : []),
-          ...(session.user.email ? [{ createdBy: { equals: session.user.email, mode: "insensitive" as const } }] : []),
-          ...(teamIds.length > 0
-            ? [{ assignedAgent: { is: { teamId: { in: teamIds } } } }]
-            : []),
-        ],
-      };
+  const denied = await permissionDenied(session, "tasks.read");
+  if (denied) return denied;
+  const where = await resolveListScopeWhere({ session, module: "task_items", preference: new URL(req.url).searchParams.get("scope") ?? undefined });
   const rows = await prisma.taskItem.findMany({
     where,
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],

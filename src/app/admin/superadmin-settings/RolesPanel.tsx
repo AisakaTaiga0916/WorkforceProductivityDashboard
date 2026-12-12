@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Check, Columns3, Lock, Plus, RotateCcw, Save, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, Select, Textarea } from "@/components/ui/field";
-import type { IamPermissionGroup, IamRole } from "@/modules/platform/rbac/iam-admin";
 import { cn } from "@/lib/cn";
+import type { IamPermissionGroup, IamRole } from "@/modules/platform/rbac/iam-admin";
+import { LIST_SCOPES, LIST_SCOPE_LABELS } from "@/modules/platform/scope/list-scope-core";
+import { Archive, Check, Columns3, Lock, Plus, RotateCcw, Save, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const SUPER_ADMIN_KEY = "super_admin";
 
@@ -27,6 +28,7 @@ export function RolesPanel() {
   const [viewerPerms, setViewerPerms] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draftKeys, setDraftKeys] = useState<Set<string>>(new Set());
+  const [draftScopes, setDraftScopes] = useState<string[]>(["involved"]);
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [compare, setCompare] = useState(false);
@@ -43,7 +45,7 @@ export function RolesPanel() {
   const can = (key: string) => viewerPerms.has(key);
   const grantsDirty = selected ? !sameKeys(draftKeys, selected.permissionKeys) : false;
   const detailsDirty = selected
-    ? draftName !== selected.name || draftDescription !== (selected.description ?? "")
+    ? JSON.stringify(draftScopes) !== JSON.stringify(selected.allowedListScopes) || draftName !== selected.name || draftDescription !== (selected.description ?? "")
     : false;
 
   const selectedIdRef = useRef<string | null>(null);
@@ -51,6 +53,7 @@ export function RolesPanel() {
     selectedIdRef.current = role?.id ?? null;
     setSelectedId(role?.id ?? null);
     setDraftKeys(new Set(role?.permissionKeys ?? []));
+    setDraftScopes(role?.allowedListScopes ?? ["involved"]);
     setDraftName(role?.name ?? "");
     setDraftDescription(role?.description ?? "");
   }, []);
@@ -85,7 +88,7 @@ export function RolesPanel() {
   }, [applyRoles]);
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   async function call(
@@ -314,6 +317,12 @@ export function RolesPanel() {
                   disabled={!can("rbac.update")}
                   onChange={(e) => setDraftDescription(e.target.value)}
                 />
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">Allowed list scopes</legend>
+                  {LIST_SCOPES.map(scope => <label key={scope} className="mr-4 inline-flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={draftScopes.includes(scope)} disabled={scope === "involved" || !can("rbac.update")} onChange={event => setDraftScopes(prev => event.target.checked ? [...prev, scope] : prev.filter(value => value !== scope))} />{LIST_SCOPE_LABELS[scope]}
+                  </label>)}
+                </fieldset>
                 <div className="flex flex-wrap gap-2">
                   {can("rbac.update") ? (
                     <Button
@@ -329,6 +338,7 @@ export function RolesPanel() {
                             body: JSON.stringify({
                               ...(selected.isSystem ? {} : { name: draftName }),
                               description: draftDescription,
+                              allowedListScopes: draftScopes,
                             }),
                           },
                           "Role details saved.",

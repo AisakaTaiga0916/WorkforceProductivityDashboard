@@ -1,91 +1,30 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import type { Prisma } from "@prisma/client/primary";
-import { TicketCategory, TicketPriority } from "@prisma/client/primary";
-import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/access";
-import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
-import {
-  customerTicketWhereBySessionEmail,
-  issueConcernIntakeLockMessage,
-  requestorHasIntakeBlockingTicket,
-} from "@/modules/requests/customer-pending-resolution";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
-import { logActivity } from "@/modules/requests/ticket-actions";
-import { prisma } from "@/modules/platform/db/prisma";
-import { resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-company-scope";
+import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
+import { shouldNotifyAdminOnCreate, shouldNotifySuperAdminOnCreate } from "@/lib/triggers";
 import {
   orgChartSectionExists,
   resolveCompanyTeamIdForOrgChartSection,
   resolveDeepestOrgChartSectionIdForMergedUser,
 } from "@/modules/hierarchy/org-chart-section-roster";
-import { findSessionAgentId } from "@/lib/session-agent";
-import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
-import { addHours, getSlaPolicy } from "@/modules/requests/sla";
-import { nextTicketNumber } from "@/modules/requests/ticket-number";
-import { shouldNotifyAdminOnCreate, shouldNotifySuperAdminOnCreate } from "@/lib/triggers";
 import {
-  IntakeContactError,
-  isValidWorkEmail,
-  resolveTicketContactFields,
-} from "@/modules/requests/ticket-intake-contact";
-import { resolveCustomerRequestTeam, resolveRosterTeamByExactName, resolveRosterTeamById } from "@/modules/requests/ticket-intake-request-team";
-import type { IntakeScreenshotMetaItem } from "@/modules/requests/ticket-intake-screenshots-meta";
-import { persistTicketScreenshots, validateScreenshotFiles } from "@/modules/requests/ticket-intake-screenshots";
-import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
-import { runForConfirmationReminderSweep } from "@/modules/requests/confirmation-reminders";
-import { parseRequestTypeId, requestTypeLabel } from "@/modules/requests/request-types";
+  resolveFtrAssigneesFromPositions,
+  resolveMergedSourceUserIdForSessionEmail,
+} from "@/modules/platform/approvals/approval-position-resolver";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
+import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { resolveStaffCompanyTeamId } from "@/modules/platform/scope/staff-company-scope";
 import { isRequestTypeHiddenFromIntake } from "@/modules/platform/settings/intake-request-type-visibility";
 import { getIntakeRequestTypeVisibility } from "@/modules/platform/settings/intake-request-type-visibility-db";
+import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
+import { runForConfirmationReminderSweep } from "@/modules/requests/confirmation-reminders";
 import {
-  formatPaymentRequestDescription,
-  formatPaymentRequestTitle,
-  formatPaymentPeso,
-  normalizePaymentAmountInput,
-  MODE_OF_PAYMENT_CHECK,
-  paymentModeRequiresBankDetails,
-} from "@/modules/requests/request-for-payment";
-import {
-  formatItemRequisitionDescription,
-  formatItemRequisitionTitle,
-  parseRequisitionItemsPayload,
-  validateItemRequisitionFields,
-} from "@/modules/requests/item-requisition";
-import {
-  applyPaymentApprovalAssignees,
-  currentPaymentStepBoardAssigneeId,
-  PAYMENT_APPROVAL_STEP_LABELS,
-  paymentApprovalStartStep,
-  paymentProceduralStatusLabel,
-  type PaymentApprovalAssignees,
-  type PaymentApprovalStep,
-} from "@/modules/requests/request-for-payment-approval";
-import {
-  initPaymentApprovalMetaIfNeeded,
-  savePaymentApprovalMeta,
-} from "@/modules/requests/payment-approval-db";
-import {
-  applyItemRequisitionApprovalAssignees,
-  currentItemRequisitionStepBoardAssigneeId,
-  itemRequisitionProceduralStatusLabel,
-  normalizeItemRequisitionApprovedBySeats,
-  type ItemRequisitionApprovalAssignees,
-} from "@/modules/requests/item-requisition-approval";
-import { resolveIntakeApprovalRecommendations } from "@/modules/requests/intake-approval-recommendations";
-import {
-  initItemRequisitionApprovalMetaIfNeeded,
-  saveItemRequisitionApprovalMeta,
-} from "@/modules/requests/item-requisition-approval-db";
-import {
-  formatFundTransferRequestDescription,
-  formatFundTransferRequestTitle,
-  validateFundTransferRequestFields,
-} from "@/modules/requests/fund-transfer-request";
-import {
-  formatJobOrderDescription,
-  formatJobOrderTitle,
-  parseJobOrderNatureList,
-  validateJobOrderFields,
-} from "@/modules/requests/job-order";
+  customerTicketWhereBySessionEmail,
+  issueConcernIntakeLockMessage,
+  requestorHasIntakeBlockingTicket,
+} from "@/modules/requests/customer-pending-resolution";
 import {
   applyFundTransferApprovalAssignees,
   currentFundTransferStepBoardAssigneeId,
@@ -97,6 +36,34 @@ import {
   stampFundTransferCreatorOnCreate,
 } from "@/modules/requests/fund-transfer-approval-db";
 import {
+  formatFundTransferRequestDescription,
+  formatFundTransferRequestTitle,
+  validateFundTransferRequestFields,
+} from "@/modules/requests/fund-transfer-request";
+import { resolveIntakeApprovalRecommendations, resolveRequestorTeamLeadAgentId } from "@/modules/requests/intake-approval-recommendations";
+import {
+  formatItemRequisitionDescription,
+  formatItemRequisitionTitle,
+  parseRequisitionItemsPayload,
+  validateItemRequisitionFields,
+} from "@/modules/requests/item-requisition";
+import {
+  applyItemRequisitionApprovalAssignees,
+  currentItemRequisitionStepBoardAssigneeId,
+  itemRequisitionProceduralStatusLabel,
+  normalizeItemRequisitionApprovedBySeats
+} from "@/modules/requests/item-requisition-approval";
+import {
+  initItemRequisitionApprovalMetaIfNeeded,
+  saveItemRequisitionApprovalMeta,
+} from "@/modules/requests/item-requisition-approval-db";
+import {
+  formatJobOrderDescription,
+  formatJobOrderTitle,
+  parseJobOrderNatureList,
+  validateJobOrderFields,
+} from "@/modules/requests/job-order";
+import {
   applyJobOrderApprovalAssignees,
   currentJobOrderStepBoardAssigneeId,
   jobOrderProceduralStatusLabel,
@@ -107,11 +74,42 @@ import {
   stampJobOrderCreatorOnCreate,
 } from "@/modules/requests/job-order-approval-db";
 import {
-  resolveFtrAssigneesFromPositions,
-  resolveMergedSourceUserIdForSessionEmail,
-} from "@/modules/platform/approvals/approval-position-resolver";
-import { resolveRequestorTeamLeadAgentId } from "@/modules/requests/intake-approval-recommendations";
+  initPaymentApprovalMetaIfNeeded,
+  savePaymentApprovalMeta,
+} from "@/modules/requests/payment-approval-db";
+import {
+  formatPaymentPeso,
+  formatPaymentRequestDescription,
+  formatPaymentRequestTitle,
+  MODE_OF_PAYMENT_CHECK,
+  normalizePaymentAmountInput,
+  paymentModeRequiresBankDetails,
+} from "@/modules/requests/request-for-payment";
+import {
+  applyPaymentApprovalAssignees,
+  currentPaymentStepBoardAssigneeId,
+  PAYMENT_APPROVAL_STEP_LABELS,
+  paymentApprovalStartStep,
+  paymentProceduralStatusLabel,
+  type PaymentApprovalAssignees,
+  type PaymentApprovalStep,
+} from "@/modules/requests/request-for-payment-approval";
+import { parseRequestTypeId, requestTypeLabel } from "@/modules/requests/request-types";
+import { addHours, getSlaPolicy } from "@/modules/requests/sla";
 import { saveTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
+import { logActivity } from "@/modules/requests/ticket-actions";
+import {
+  IntakeContactError,
+  isValidWorkEmail,
+  resolveTicketContactFields,
+} from "@/modules/requests/ticket-intake-contact";
+import { resolveCustomerRequestTeam, resolveRosterTeamByExactName, resolveRosterTeamById } from "@/modules/requests/ticket-intake-request-team";
+import { persistTicketScreenshots, validateScreenshotFiles } from "@/modules/requests/ticket-intake-screenshots";
+import type { IntakeScreenshotMetaItem } from "@/modules/requests/ticket-intake-screenshots-meta";
+import { nextTicketNumber } from "@/modules/requests/ticket-number";
+import type { Prisma } from "@prisma/client/primary";
+import { TicketCategory, TicketPriority } from "@prisma/client/primary";
+import { NextResponse } from "next/server";
 
 function pickAgentId(v: unknown): string | null {
   if (v === null || v === "") return null;
@@ -158,42 +156,17 @@ export async function GET(req: Request) {
   const teamIdParam = searchParams.get("teamId");
   const limitParam = Number.parseInt(searchParams.get("limit") ?? "50", 10);
   const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 50;
-  const operator =
-    session.user.role === "Personnel" || session.user.role === "Admin" || isElevatedUserRole(session.user.role)
-      ? await findSessionAgentId({ email: session.user.email, name: session.user.name })
-      : null;
-
-  const personnelWhere =
-    session.user.role === "Personnel" ? await personnelRequestBoardWhere(operator?.id) : null;
-
-  let sectionBoardWhere: Prisma.TicketWhereInput | null = null;
-  if (
-    session.user.role === "Personnel" ||
-    session.user.role === "Admin" ||
-    session.user.role === "HighAdmin"
-  ) {
-    const { sectionScopedTicketWhere } = await import("@/modules/platform/scope/org-chart-section-scope");
-    sectionBoardWhere = await sectionScopedTicketWhere({
-      email: session.user.email,
-      agentId: operator?.id,
-      companyId: await resolveViewerCompanyId(session),
-    });
+  const listWhere = session.user.role === "Customer"
+    ? customerTicketWhereBySessionEmail(session.user.email ?? "")
+    : await resolveListScopeWhere({ session, module: "requests", preference: searchParams.get("scope") ?? undefined });
+  if (session.user.role !== "Customer") {
+    const denied = await permissionDenied(session, "requests.read");
+    if (denied) return denied;
   }
-
   const tickets = await prisma.ticket.findMany({
     where: {
       ...(status ? { status: status as never } : {}),
-      ...(isElevatedUserRole(session.user.role) && teamIdParam ? { teamId: teamIdParam } : {}),
-      ...(session.user.role === "Customer"
-        ? customerTicketWhereBySessionEmail(session.user.email ?? "")
-        : {
-            OR: [
-              ...(sectionBoardWhere ? [sectionBoardWhere] : personnelWhere ? [personnelWhere] : []),
-              ...(session.user.email
-                ? [{ requestorEmail: { equals: session.user.email, mode: "insensitive" as const } }]
-                : []),
-            ],
-          }),
+      AND: [listWhere, ...(teamIdParam ? [{ teamId: teamIdParam }] : [])],
     },
     orderBy: { createdAt: "desc" },
     select: {

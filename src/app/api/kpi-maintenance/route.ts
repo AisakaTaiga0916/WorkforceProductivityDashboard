@@ -1,18 +1,76 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { KpiFrequency, Prisma } from "@prisma/client/primary";
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { isAgentOnDutyFromMergedDb } from "@/lib/load-on-duty-snapshot";
+import { resolveOpsPermissions } from "@/lib/ops-permissions";
+import { portalCompanyAdminPrivilegesForEmail } from "@/lib/portal-staff";
+import { isPlatformSuperAdminPortalRole } from "@/lib/staff-role";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { ACTIVE_COMPANY_WHERE } from "@/modules/platform/companies/company-directory";
+import { prisma } from "@/modules/platform/db/prisma";
 import {
   hasPermission,
   permissionDenied,
   permissionSubjectFromSession,
 } from "@/modules/platform/rbac/permissions";
+import {
+  getCompanyAccess,
+  resolveViewerCompanyId,
+  viewerCanAccessCompany,
+} from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import {
+  resolveViewerOrgChartSectionScope,
+  roleUsesCompanyDepartmentTaskAssignScope
+} from "@/modules/platform/scope/org-chart-section-scope";
+import {
+  loadAgentIdsForCompanyTeam,
+  resolveAgentCompanyIds,
+  resolveAgentDesignatedCompanyId,
+} from "@/modules/platform/scope/staff-company-scope";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
+import {
+  DEFAULT_TASK_SCHEDULE_SETTINGS,
+  workingDaysForCompany,
+  type TaskScheduleSettings,
+} from "@/modules/platform/settings/task-schedule-settings";
+import { getCompanyWorkingDays, getTaskScheduleSettings } from "@/modules/platform/settings/task-schedule-settings-db";
+import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
+import { isTaskAssignmentOnDutyRequired } from "@/modules/platform/settings/workforce-view-visibility-db";
+import { normalizeDelayPenaltyFrequency } from "@/modules/tasks/delay-penalty-frequency";
+import { triggerEfficiencyRecomputeBackground } from "@/modules/tasks/efficiency/trigger-efficiency-recompute";
+import {
+  applyPhaseDelayNotifications,
+  isItProjectEnvelope,
+  isTimelineProjectKpi,
+  itProjectActivePhase,
+  itProjectAllItems,
+  moveItProjectSubKpiToPhase,
+  parseItProjectSubKpis,
+  setItProjectActivePhase,
+  setItProjectPhaseDueDate,
+  setItProjectSubKpiAssignee,
+  setItProjectSubKpiDone,
+  setItProjectSubKpiItemsAssistanceRequested,
+  setItProjectSubKpiLifecycle,
+  setItProjectSubKpiPenalty,
+  setItProjectSubKpiProjectMeta,
+  setItProjectSubKpiSchedule,
+  setItProjectSubKpiTitle,
+  syncAllPhaseDueDates,
+  updateItProjectPhases,
+  usesProjectTimelineTracker,
+  validateItProjectPhaseDueConstraints,
+  type ItProjectData,
+} from "@/modules/tasks/it-project-subkpis";
+import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
+import { inferKpiPatchAudit, logKpiActivity } from "@/modules/tasks/kpi-activity";
+import { kpiRowInCompanyScope } from "@/modules/tasks/kpi-company-board-scope";
 import {
   nextRolloverEligibleAtUtc,
   recurringIncompleteRolloverEligibleAt,
   recurringIncompleteRolloverHoldDays,
 } from "@/modules/tasks/kpi-cycle-state";
+import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
+import { timeZoneFromPeriodKey, upsertKpiPeriodSnapshot } from "@/modules/tasks/kpi-period-snapshots";
 import { getPeriodStartInclusive } from "@/modules/tasks/kpi-period-window";
 import {
   computePeriodKey,
@@ -23,94 +81,71 @@ import {
 } from "@/modules/tasks/kpi-recurrence";
 import {
   addNamedSegmentToSubKpis,
+  appendSubKpiItem,
   applyPillarOnlyTaskCreate,
+  canAdjustNumericalTarget,
+  canMutateSubKpiAssignee,
   collectAllSubKpiItems,
   collectChecklistProgressItems,
-  getPillarScreenshots,
-  getPillarCompletionRequirements,
-  hasBoardMoveBlockingSubtasks,
-  hasSubKpiAssignedTo,
-  isPillarOnlyTask,
-  pillarScreenshotUploadEnabled,
-  pillarScreenshotsEnabled,
-  type SubKpiItem,
   findSubKpiItem,
+  getPillarCompletionRequirements,
+  getPillarScreenshots,
+  hasBoardMoveBlockingSubtasks,
+  hasItemsInUnassignedSegment,
+  hasSubKpiAssignedTo,
+  invertedRecordingPeriodClear,
+  isPillarOnlyTask,
   mapSubKpiItems,
   markEverySubKpiDone,
   normalizeSubKpis,
+  pillarScreenshotsEnabled,
+  pillarScreenshotUploadEnabled,
   removePillarScreenshot,
+  removeSubKpiItem,
   removeSubKpiItemScreenshot,
   resetAllSubKpiDone,
+  setInvertedRecording,
   setPillarScreenshots,
   setSubKpiItemAssignee,
-  setSubKpiItemsAssistanceRequested,
   setSubKpiItemDone,
+  setSubKpiItemsAssistanceRequested,
   setSubKpiItemScreenshots,
   setSubKpiItemWorkMeta,
   setTaskCount,
   setTaskDailyPenaltyAmount,
   setTaskDelayPenaltyFrequency,
-  setTaskTargetDueDate,
   setTaskPriority,
+  setTaskTargetDueDate,
+  stripSubKpiStartDates,
+  subKpiAssignedToOperator,
+  syncPillarDoneFromRequirements,
   syncScreenshotOnlySubKpiDone,
   syncSubKpiDoneFromRequirements,
-  syncPillarDoneFromRequirements,
-  subKpiAssignedToOperator,
-  appendSubKpiItem,
-  removeSubKpiItem,
+  taskUsesInvertedRecording,
   updateSubKpiItem,
-  stripSubKpiStartDates,
   validateSegmentStructureForPersist,
   validateStructuredUpdate,
   wrapForPersist,
   wrapForPersistWithExistingMeta,
-  setInvertedRecording,
-  canAdjustNumericalTarget,
-  canMutateSubKpiAssignee,
-  hasItemsInUnassignedSegment,
-  invertedRecordingPeriodClear,
-  taskUsesInvertedRecording,
+  type SubKpiItem,
 } from "@/modules/tasks/kpi-subkpis";
 import {
-  applyPhaseDelayNotifications,
-  isItProjectEnvelope,
-  itProjectActivePhase,
-  itProjectAllItems,
-  parseItProjectSubKpis,
-  setItProjectActivePhase,
-  setItProjectSubKpiAssignee,
-  setItProjectSubKpiItemsAssistanceRequested,
-  setItProjectSubKpiDone,
-  setItProjectSubKpiLifecycle,
-  setItProjectSubKpiPenalty,
-  setItProjectSubKpiProjectMeta,
-  setItProjectSubKpiSchedule,
-  setItProjectSubKpiTitle,
-  syncAllPhaseDueDates,
-  updateItProjectPhases,
-  usesProjectTimelineTracker,
-  validateItProjectPhaseDueConstraints,
-  moveItProjectSubKpiToPhase,
-  setItProjectPhaseDueDate,
-  isTimelineProjectKpi,
-  type ItProjectData,
-} from "@/modules/tasks/it-project-subkpis";
-import { isItProjectImplementationPillar } from "@/modules/tasks/it-task-pillar-titles";
-import { kpiRowInCompanyScope } from "@/modules/tasks/kpi-company-board-scope";
-import {
-  kpiRowInSectionAgentScope,
-  resolveViewerOrgChartSectionScope,
-  roleUsesCompanyDepartmentTaskAssignScope,
-} from "@/modules/platform/scope/org-chart-section-scope";
-import { isValidLatLng } from "@/modules/work-plans/travel-order";
-import { normalizeDelayPenaltyFrequency } from "@/modules/tasks/delay-penalty-frequency";
-import { triggerEfficiencyRecomputeBackground } from "@/modules/tasks/efficiency/trigger-efficiency-recompute";
-import { inferKpiPatchAudit, logKpiActivity } from "@/modules/tasks/kpi-activity";
-import { kpiMainTaskLabel } from "@/modules/tasks/kpi-main-task";
-import { isAgentOnDutyFromMergedDb } from "@/lib/load-on-duty-snapshot";
-import { isTaskAssignmentOnDutyRequired } from "@/modules/platform/settings/workforce-view-visibility-db";
-import { isTaskCompletionVerificationEnabled } from "@/modules/platform/settings/task-verification-settings-db";
-import { prisma } from "@/modules/platform/db/prisma";
+  hasBeforeAndAfterScreenshots,
+  hasNumericalRecord,
+  hasScreenshotUpload,
+  isSubKpiCompletionMode,
+  normalizeCompletionRequirements,
+  numericalRecordProgressPercent,
+  resolveSubKpiCompletionMode,
+  resolveSubKpiCompletionRequirements,
+  subKpiRequirementsMet,
+  subKpiRequiresNumerical,
+  subKpiRequiresScreenshots,
+  subKpiRequiresScreenshotUpload,
+  subKpiStoredCompletionRequirements,
+  type SubKpiCompletionMode,
+  type SubKpiCompletionRequirements
+} from "@/modules/tasks/sub-kpi-completion-mode";
 import {
   applySubKpiApproveVerification,
   applySubKpiRejectVerification,
@@ -131,45 +166,6 @@ import {
   listPendingVerificationKpiIdsForOrgChartHead,
   pendingSubKpiItemsForVerification,
 } from "@/modules/tasks/task-completion-verification-access";
-import { ACTIVE_COMPANY_WHERE } from "@/modules/platform/companies/company-directory";
-import {
-  getCompanyAccess,
-  resolveViewerCompanyId,
-  viewerCanAccessCompany,
-} from "@/modules/platform/scope/company-access";
-import { portalCompanyAdminPrivilegesForEmail } from "@/lib/portal-staff";
-import { timeZoneFromPeriodKey, upsertKpiPeriodSnapshot } from "@/modules/tasks/kpi-period-snapshots";
-import { getCompanyWorkingDays, getTaskScheduleSettings } from "@/modules/platform/settings/task-schedule-settings-db";
-import {
-  DEFAULT_TASK_SCHEDULE_SETTINGS,
-  workingDaysForCompany,
-  type TaskScheduleSettings,
-} from "@/modules/platform/settings/task-schedule-settings";
-import { resolveOpsPermissions } from "@/lib/ops-permissions";
-import { isPlatformSuperAdminPortalRole } from "@/lib/staff-role";
-import {
-  loadAgentIdsForCompanyTeam,
-  resolveAgentCompanyIds,
-  resolveAgentDesignatedCompanyId,
-} from "@/modules/platform/scope/staff-company-scope";
-import {
-  hasBeforeAndAfterScreenshots,
-  hasNumericalRecord,
-  hasScreenshotUpload,
-  normalizeCompletionRequirements,
-  numericalRecordProgressPercent,
-  resolveSubKpiCompletionMode,
-  resolveSubKpiCompletionRequirements,
-  subKpiRequiresCheckbox,
-  subKpiRequiresNumerical,
-  subKpiRequiresScreenshots,
-  subKpiRequiresScreenshotUpload,
-  subKpiRequirementsMet,
-  subKpiStoredCompletionRequirements,
-  isSubKpiCompletionMode,
-  type SubKpiCompletionMode,
-  type SubKpiCompletionRequirements,
-} from "@/modules/tasks/sub-kpi-completion-mode";
 import { MAX_TASK_SCREENSHOTS_PER_SLOT } from "@/modules/tasks/task-screenshot-constants";
 import type { TaskScreenshotMetaItem, TaskScreenshotSlot } from "@/modules/tasks/task-screenshot-meta";
 import {
@@ -177,6 +173,9 @@ import {
   persistTaskScreenshot,
   validateTaskScreenshotFile,
 } from "@/modules/tasks/task-screenshots";
+import { isValidLatLng } from "@/modules/work-plans/travel-order";
+import { KpiFrequency, Prisma } from "@prisma/client/primary";
+import { NextResponse } from "next/server";
 
 const allowedFrequencies = new Set(Object.values(KpiFrequency));
 
@@ -328,7 +327,9 @@ export async function GET(req: Request) {
   const timeZone = normalizeTimeZone(searchParams.get("tz"));
 
   const perms = await resolveOpsPermissions(session);
-  const where: Prisma.KpiMaintenanceWhereInput = perms.canAssignWork ? {} : {};
+  const denied = await permissionDenied(session, "tasks.read");
+  if (denied) return denied;
+  const where = await resolveListScopeWhere({ session, module: "tasks", preference: searchParams.get("scope") ?? undefined });
 
   const companyTeamId = searchParams.get("company")?.trim();
   /** When set, company membership is applied in memory so sub-task assignees are included. */
@@ -362,19 +363,6 @@ export async function GET(req: Request) {
     );
   }
 
-  // Admin / Personnel: only tasks assigned within the viewer's org-chart section tree.
-  if (roleUsesCompanyDepartmentTaskAssignScope(session.user.role) && session.user.role !== "Admin") {
-    const sectionScope = await resolveViewerOrgChartSectionScope(session.user.email);
-    const sectionAgentIds = new Set(sectionScope.agentIds);
-    if (perms.canAssignWork) {
-      rows = rows.filter((row) =>
-        kpiRowInSectionAgentScope(row, sectionAgentIds, sectionScope.agentEmails),
-      );
-    }
-    // Personnel already filtered to self below; section membership is enforced by
-    // only seeing their own assignments (they must be in the section to be assigned).
-  }
-
   const {
     kpiIdsWhereAgentIsTravelOrderTraveler,
     kpiIdsWithTravelOrders,
@@ -387,11 +375,6 @@ export async function GET(req: Request) {
   const travelerKpiIds = viewerAgentId
     ? await kpiIdsWhereAgentIsTravelOrderTraveler(viewerAgentId)
     : new Set<string>();
-  const involvedTravelOrderKpiIds = perms.operator?.id
-    ? await import("@/modules/work-plans/travel-order-db").then((m) =>
-        m.kpiIdsWhereAgentIsTravelOrderInvolved(perms.operator!.id).catch(() => new Set<string>()),
-      )
-    : new Set<string>();
 
   const pendingApprovalIdList = await listPendingVerificationKpiIdsForOrgChartHead({
     email: session.user.email,
@@ -399,35 +382,6 @@ export async function GET(req: Request) {
     role: session.user.role,
   });
   const pendingApprovalIds = new Set(pendingApprovalIdList);
-
-  // Staff list reads stay within shared company membership or direct
-  // involvement. Elevated platform roles intentionally keep the existing
-  // global queue policy; Admin still retains its RBAC assignment actions.
-  if (!isElevatedUserRole(session.user.role)) {
-    const companyIds = perms.operator?.id
-      ? await resolveAgentCompanyIds(perms.operator.id).catch(() => [])
-      : [];
-    const memberAgentIds = new Set<string>();
-    for (const companyId of companyIds) {
-      const ids = await loadAgentIdsForCompanyTeam(companyId).catch(() => []);
-      for (const id of ids) memberAgentIds.add(id);
-    }
-    const ownId = perms.operator?.id ?? "";
-    rows = rows.filter((row) => {
-      const inTeam = Boolean(row.scopedCompanyTeamId && companyIds.includes(row.scopedCompanyTeamId)) ||
-        Boolean(row.assignedAgentId && memberAgentIds.has(row.assignedAgentId)) ||
-        [...memberAgentIds].some((id) => hasSubKpiAssignedTo(row.subKpis, id));
-      const involved = Boolean(
-        (ownId && row.assignedAgentId === ownId) ||
-          (ownId && hasSubKpiAssignedTo(row.subKpis, ownId)) ||
-          (ownId && travelerKpiIds.has(row.id)) ||
-          involvedTravelOrderKpiIds.has(row.id) ||
-          pendingApprovalIds.has(row.id) ||
-          (session.user.email && row.createdBy?.trim().toLowerCase() === session.user.email.trim().toLowerCase()),
-      );
-      return inTeam || involved;
-    });
-  }
 
   if (filterByAssigned) {
     rows = filterKpiRowsForViewer(
@@ -444,7 +398,7 @@ export async function GET(req: Request) {
     const missing = pendingApprovalIdList.filter((id) => !present.has(id));
     if (missing.length > 0) {
       const extra = await prisma.kpiMaintenance.findMany({
-        where: { id: { in: missing } },
+        where: { AND: [where, { id: { in: missing } }] },
         include: {
           assignedAgent: { select: { id: true, name: true, team: { select: { id: true, name: true } } } },
         },
@@ -700,27 +654,13 @@ export async function GET(req: Request) {
         kpiRowInCompanyScope(row, companyFilterId, companyAgentIdSet),
       );
     }
-    if (!perms.canAssignWork) {
-      rows = filterKpiRowsForViewer(
-        rows,
-        viewerAgentId,
-        travelerKpiIds,
-        pendingApprovalIds,
-      );
-    } else if (filterByAssigned) {
-      rows = filterKpiRowsForViewer(
-        rows,
-        filterByAssigned,
-        travelerKpiIds,
-        pendingApprovalIds,
-      );
-    }
+    if (filterByAssigned) rows = filterKpiRowsForViewer(rows, filterByAssigned, travelerKpiIds, pendingApprovalIds);
     if (pendingApprovalIds.size > 0) {
       const present = new Set(rows.map((r) => r.id));
       const missing = pendingApprovalIdList.filter((id) => !present.has(id));
       if (missing.length > 0) {
         const extra = await prisma.kpiMaintenance.findMany({
-          where: { id: { in: missing } },
+          where: { AND: [where, { id: { in: missing } }] },
           include: {
             assignedAgent: {
               select: { id: true, name: true, team: { select: { id: true, name: true } } },

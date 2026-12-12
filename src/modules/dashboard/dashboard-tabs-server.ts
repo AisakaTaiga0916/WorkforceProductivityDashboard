@@ -1,9 +1,3 @@
-import { jobOrderPersonalAssignmentWhere } from "@/modules/requests/job-order-workers-server";
-import type { Session } from "next-auth";
-import type { Prisma, TicketStatus } from "@prisma/client/primary";
-import { prisma } from "@/modules/platform/db/prisma";
-import { findSessionAgentId } from "@/lib/session-agent";
-import { invalidateTtlCache, withTtlCache } from "@/lib/ttl-cache";
 import {
   listOpenTasksAssignedToAgent,
   listViewerNeedsActionItems,
@@ -11,18 +5,8 @@ import {
   ticketToActionItem,
   type DashboardActionItem,
 } from "@/lib/dashboard-home";
-import { OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
-import {
-  loadTicketBoardLaneEnteredAtMap,
-  loadTicketForConfirmationEnteredAtMap,
-  loadTicketLastActivityAtMap,
-} from "@/modules/requests/request-board-columns";
-import { getCompanyAccess } from "@/modules/platform/scope/company-access";
-import { getSystemModuleVisibility } from "@/modules/platform/settings/system-modules-db";
-import {
-  getEffectivePermissions,
-  permissionSubjectFromSession,
-} from "@/modules/platform/rbac/permissions";
+import { findSessionAgentId } from "@/lib/session-agent";
+import { invalidateTtlCache, withTtlCache } from "@/lib/ttl-cache";
 import {
   DASHBOARD_PAGE_SIZE,
   DASHBOARD_TABS,
@@ -33,6 +17,24 @@ import {
   type DashboardTabRow,
   type DashboardTabSummary,
 } from "@/modules/dashboard/dashboard-tabs";
+import { prisma } from "@/modules/platform/db/prisma";
+import {
+  getEffectivePermissions,
+  permissionSubjectFromSession,
+} from "@/modules/platform/rbac/permissions";
+import { getCompanyAccess } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { resolveListScopeSettings } from "@/modules/platform/scope/list-scope-settings";
+import { getSystemModuleVisibility } from "@/modules/platform/settings/system-modules-db";
+import { OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
+import { jobOrderPersonalAssignmentWhere } from "@/modules/requests/job-order-workers-server";
+import {
+  loadTicketBoardLaneEnteredAtMap,
+  loadTicketForConfirmationEnteredAtMap,
+  loadTicketLastActivityAtMap,
+} from "@/modules/requests/request-board-columns";
+import type { Prisma, TicketStatus } from "@prisma/client/primary";
+import type { Session } from "next-auth";
 
 const ACTIVE_TICKET_STATUSES: TicketStatus[] = [...OPEN_PIPELINE_STATUSES, "ESCALATED"];
 const SUMMARY_CACHE_MS = 20_000;
@@ -61,6 +63,7 @@ export type DashboardViewer = {
   agentId: string | null;
   currentCompanyId: string | null;
   permissions: ReadonlySet<string>;
+  listScopeCacheKey?: string;
   allowed: DashboardTabId[];
 };
 
@@ -74,6 +77,7 @@ export async function resolveDashboardViewer(session: Session): Promise<Dashboar
   const agentId = agent?.id ?? null;
   return {
     session,
+    listScopeCacheKey: JSON.stringify(await resolveListScopeSettings(session)),
     portalAccountId: session.user.id ?? null,
     agentId,
     currentCompanyId: access.currentCompanyId,
@@ -84,9 +88,7 @@ export async function resolveDashboardViewer(session: Session): Promise<Dashboar
 
 /** Company / team queue scope: Request Board scope; Super Admin follows the company switcher. */
 async function teamTicketScope(viewer: DashboardViewer): Promise<Prisma.TicketWhereInput> {
-  if (viewer.session.user.role === "SuperAdmin") {
-    return viewer.currentCompanyId ? { teamId: viewer.currentCompanyId } : {};
-  }
+
   return (await resolveStaffTicketScope(viewer.session)).ticketScope;
 }
 
@@ -104,8 +106,8 @@ async function loadSeenMap(portalAccountId: string | null): Promise<Map<string, 
   }
 }
 
-function summaryCacheKey(viewer: Pick<DashboardViewer, "portalAccountId" | "session">) {
-  return `dashboard-tabs:${viewer.portalAccountId ?? viewer.session.user.email ?? "anon"}`;
+function summaryCacheKey(viewer: Pick<DashboardViewer, "portalAccountId" | "session" | "listScopeCacheKey">) {
+  return `dashboard-tabs:${viewer.portalAccountId ?? viewer.session.user.email ?? "anon"}:${viewer.listScopeCacheKey ?? ""}`;
 }
 
 export async function markDashboardTabSeen(viewer: DashboardViewer, tab: DashboardTabId) {
@@ -210,16 +212,21 @@ async function tabSource(viewer: DashboardViewer, tab: DashboardTabId): Promise<
       };
     case "assigned_to_me":
       return ticketSource({
-        ...(await jobOrderPersonalAssignmentWhere(viewer.agentId)),
+        AND: [await teamTicketScope(viewer), await jobOrderPersonalAssignmentWhere(viewer.agentId)],
         status: { in: ACTIVE_TICKET_STATUSES },
       });
     case "my_tasks":
       return {
         mode: "memory",
-        load: async () =>
-          viewer.agentId
-            ? (await listOpenTasksAssignedToAgent(viewer.agentId)).map(actionItemToRow)
-            : [],
+        load: async () => {
+          if (!viewer.agentId) return [];
+          const [items, allowed] = await Promise.all([
+            listOpenTasksAssignedToAgent(viewer.agentId),
+            prisma.kpiMaintenance.findMany({ where: await resolveListScopeWhere({ session: viewer.session, module: "tasks" }), select: { id: true } }),
+          ]);
+          const ids = new Set(allowed.map(row => row.id));
+          return items.filter(item => ids.has(item.id)).map(actionItemToRow);
+        },
       };
     case "team_queue":
       return ticketSource({
@@ -229,7 +236,7 @@ async function tabSource(viewer: DashboardViewer, tab: DashboardTabId): Promise<
       return activitySource(
         viewer.allowed.includes("team_queue")
           ? { ticket: await teamTicketScope(viewer) }
-          : { ticket: { assignedAgentId: viewer.agentId ?? "__none__" } },
+          : { ticket: { AND: [await teamTicketScope(viewer), await jobOrderPersonalAssignmentWhere(viewer.agentId)] } },
       );
   }
 }

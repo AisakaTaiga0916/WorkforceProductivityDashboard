@@ -1,60 +1,57 @@
-import { hasJobOrderJobOutputUploaded } from "@/modules/requests/job-order-attachments";
-import { parseIntakeScreenshotMeta } from "@/modules/requests/ticket-intake-screenshots-meta";
-import { jobOrderKpiCreditAgentIds } from "@/modules/requests/job-order-workers";
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import Link from "next/link";
-import { redirect } from "next/navigation";
-import type { TicketPriority, TicketStatus } from "@prisma/client/primary";
-import { Prisma } from "@prisma/client/primary";
-import { requireSession } from "@/lib/access";
-import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
+import { AgentTicketDeepLink } from "@/components/AgentTicketDeepLink";
 import { ModuleDisabledNotice } from "@/components/ModuleDisabledNotice";
-import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
-import { getCompanyBoardAggregates, loadCompanyBoard, loadDepartmentBoard } from "@/modules/requests/company-board";
-import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
-import { loadTicketActivityLogForSession } from "@/modules/requests/ticket-activity-log";
-import { prisma } from "@/modules/platform/db/prisma";
+import { MyRequestsBoard } from "@/components/my-requests/MyRequestsBoard";
+import { OrchestrationQueueNav } from "@/components/OrchestrationQueueNav";
+import { AssigneeColorHighlight } from "@/components/ticket/AssigneeColorHighlight";
+import { requireSession } from "@/lib/access";
 import { loadStaffAssignmentColorsForAgents } from "@/lib/assignee-assignment-color";
+import { BRAND_TITLE } from "@/lib/brand";
 import { personnelAssigneeHighlightStyleFromKey } from "@/lib/personnel-assignment-colors";
 import { portalCompanyAdminPrivilegesForEmail } from "@/lib/portal-staff";
 import { findSessionAgentWithTeam } from "@/lib/session-agent";
 import {
-  getOperatorActionableApprovalLevel,
-  hasHierarchicalApprovals,
-  travelOrderApprovedByLabel,
-} from "@/modules/work-plans/travel-order";
-import { listPendingTravelApprovalsForAgent } from "@/modules/work-plans/travel-order-db";
-import { AgentTicketDeepLink } from "@/components/AgentTicketDeepLink";
-import { AssigneeColorHighlight } from "@/components/ticket/AssigneeColorHighlight";
-import { OrchestrationQueueNav } from "@/components/OrchestrationQueueNav";
-import { BRAND_TITLE } from "@/lib/brand";
-import { formatTicketPriorityLabel } from "@/modules/requests/ticket-priority-label";
-import { isRequestTypeId } from "@/modules/requests/request-types";
-import { visibleIntakeRequestTypes } from "@/modules/platform/settings/intake-request-type-visibility";
-import { getIntakeRequestTypeVisibility } from "@/modules/platform/settings/intake-request-type-visibility-db";
-import {
-  listOrgChartSectionOptions,
   resolveAgentIdsForOrgChartSection,
 } from "@/modules/hierarchy/org-chart-section-roster";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { resolveDepartmentFilter } from "@/modules/platform/scope/board-filter-navigation";
+import { resolveBoardFilterContext } from "@/modules/platform/scope/board-filter-context";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import {
-  sectionScopedTicketWhere,
-  resolveViewerRequestSectionScope,
-  resolveOrgChartDownlineScopeForMergedUser,
-  ticketWhereForOrgChartSectionFilter,
+  ticketWhereForOrgChartSectionFilter
 } from "@/modules/platform/scope/org-chart-section-scope";
+import { visibleIntakeRequestTypes } from "@/modules/platform/settings/intake-request-type-visibility";
+import { getIntakeRequestTypeVisibility } from "@/modules/platform/settings/intake-request-type-visibility-db";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
+import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
+import { getCompanyBoardAggregates, loadCompanyBoard, loadDepartmentBoard } from "@/modules/requests/company-board";
+import {
+  fundTransferProceduralStatusLabel,
+  type FundTransferApprovalMeta,
+} from "@/modules/requests/fund-transfer-approval";
+import { loadFundTransferApprovalMetaMap } from "@/modules/requests/fund-transfer-approval-db";
 import {
   buildGroupBoardDirectionFilterOptions,
   encodeGroupBoardDirectionFilter,
   parseGroupBoardDirectionFilter,
 } from "@/modules/requests/group-board-direction-filters";
-import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
-import { MyRequestsBoard } from "@/components/my-requests/MyRequestsBoard";
-import { AgentKanban, type KanbanTicket } from "./agent-kanban";
 import {
-  RequestBoardEditModeProvider,
-  RequestBoardManageToolbar,
-} from "./request-board-edit-mode";
+  itemRequisitionProceduralStatusLabel,
+  type ItemRequisitionApprovalMeta,
+} from "@/modules/requests/item-requisition-approval";
+import { loadItemRequisitionApprovalMetaMap } from "@/modules/requests/item-requisition-approval-db";
+import {
+  isJobOrderAwaitingExecutionAssignee,
+  jobOrderProceduralStatusLabel,
+  type JobOrderApprovalMeta,
+} from "@/modules/requests/job-order-approval";
+import {
+  loadJobOrderApprovalMetaMap,
+  reconcileJobOrdersAwaitingExecutionAssignee,
+} from "@/modules/requests/job-order-approval-db";
+import { hasJobOrderJobOutputUploaded } from "@/modules/requests/job-order-attachments";
+import { jobOrderKpiCreditAgentIds } from "@/modules/requests/job-order-workers";
+import { loadPaymentApprovalMetaMap } from "@/modules/requests/payment-approval-db";
 import {
   canManageRequestBoardColumns,
   listRequestBoardColumns,
@@ -64,34 +61,32 @@ import {
   resolveTicketBoardColumnId,
 } from "@/modules/requests/request-board-columns";
 import { paymentProceduralStatusLabel, type PaymentApprovalMeta } from "@/modules/requests/request-for-payment-approval";
-import { loadPaymentApprovalMetaMap } from "@/modules/requests/payment-approval-db";
-import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
-import {
-  itemRequisitionProceduralStatusLabel,
-  type ItemRequisitionApprovalMeta,
-} from "@/modules/requests/item-requisition-approval";
-import { loadItemRequisitionApprovalMetaMap } from "@/modules/requests/item-requisition-approval-db";
-import {
-  fundTransferProceduralStatusLabel,
-  type FundTransferApprovalMeta,
-} from "@/modules/requests/fund-transfer-approval";
-import { loadFundTransferApprovalMetaMap } from "@/modules/requests/fund-transfer-approval-db";
-import {
-  jobOrderProceduralStatusLabel,
-  isJobOrderAwaitingExecutionAssignee,
-  type JobOrderApprovalMeta,
-} from "@/modules/requests/job-order-approval";
-import {
-  loadJobOrderApprovalMetaMap,
-  reconcileJobOrdersAwaitingExecutionAssignee,
-} from "@/modules/requests/job-order-approval-db";
-import { loadTeamLeadApprovalMetaMap } from "@/modules/requests/team-lead-approval-db";
+import { isRequestTypeId } from "@/modules/requests/request-types";
 import type { TeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval";
-import { CompanyKanban } from "./company-kanban";
-import { RequestKanbanFlowToggle } from "./request-kanban-flow-toggle";
-import { AgentKpiKanbanFlow } from "./kpi-kanban-flow";
+import { loadTeamLeadApprovalMetaMap } from "@/modules/requests/team-lead-approval-db";
+import { loadTicketActivityLogForSession } from "@/modules/requests/ticket-activity-log";
+import { parseIntakeScreenshotMeta } from "@/modules/requests/ticket-intake-screenshots-meta";
+import { formatTicketPriorityLabel } from "@/modules/requests/ticket-priority-label";
+import {
+  getOperatorActionableApprovalLevel,
+  hasHierarchicalApprovals,
+  travelOrderApprovedByLabel,
+} from "@/modules/work-plans/travel-order";
+import { listPendingTravelApprovalsForAgent } from "@/modules/work-plans/travel-order-db";
+import type { TicketPriority, TicketStatus } from "@prisma/client/primary";
+import { Prisma } from "@prisma/client/primary";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { AgentKanban, type KanbanTicket } from "./agent-kanban";
 import { BoardTableToggle } from "./board-table-toggle";
+import { CompanyKanban } from "./company-kanban";
+import { AgentKpiKanbanFlow } from "./kpi-kanban-flow";
+import {
+  RequestBoardEditModeProvider,
+  RequestBoardManageToolbar,
+} from "./request-board-edit-mode";
 import { RequestBoardPanes } from "./request-board-panes";
+import { RequestKanbanFlowToggle } from "./request-kanban-flow-toggle";
 import { TicketActivityLogPanel } from "./ticket-activity-log-panel";
 import { TicketBoardFilterBar } from "./ticket-board-filter-bar";
 
@@ -197,12 +192,16 @@ export default async function AgentHome({
   const companyBoardLayer =
     isCompanyBoard && firstQuery(params.layer) === "department" ? "department" : "company";
   const companyParam = firstQuery(params.company);
-  const sectionParam = firstQuery(params.section)?.trim() ?? "ALL";
-  const selectedSection = sectionParam || "ALL";
+  const filterContext = await resolveBoardFilterContext(session);
+  const selectedSection = boardTab === "ticket"
+    ? resolveDepartmentFilter(firstQuery(params.section), filterContext.defaultSectionId, filterContext.sections.map((section) => section.id)) ?? "ALL"
+    : firstQuery(params.section)?.trim() || "ALL";
   const departmentParentSectionId =
     companyBoardLayer === "department" && selectedSection !== "ALL" ? selectedSection : null;
   const sentByRaw = isCompanyBoard ? firstQuery(params.sentBy)?.trim() ?? "ALL" : "ALL";
-  const receivedRaw = isCompanyBoard ? firstQuery(params.received)?.trim() ?? "ALL" : "ALL";
+  const receivedRaw = isCompanyBoard
+    ? firstQuery(params.received)?.trim() ?? (filterContext.defaultSectionId ? `dept:${filterContext.defaultSectionId}` : "ALL")
+    : "ALL";
   const sentByFilter = isCompanyBoard ? parseGroupBoardDirectionFilter(sentByRaw) : null;
   const receivedFilter = isCompanyBoard ? parseGroupBoardDirectionFilter(receivedRaw) : null;
   const viewMode = session.user.role === "Personnel" ? "board" : requestedViewMode;
@@ -257,74 +256,13 @@ export default async function AgentHome({
 
   const showTopTicketFilters = boardTab !== "kpi";
 
-  const viewerCompanyId = await resolveViewerCompanyId(session);
-
-  const adminScopedCompanyId =
-    isCompanyBoard &&
-    !isElevatedUserRole(session.user.role) &&
-    (session.user.role === "Admin" || companyCoordinator)
-      ? viewerCompanyId
-      : null;
-
-  /** Admin/coordinator own queue — used on Company Board only. */
-  const adminTicketQueueCompanyId =
-    !isElevatedUserRole(session.user.role) &&
-    (session.user.role === "Admin" || companyCoordinator)
-      ? viewerCompanyId
-      : null;
-
-  const rosterTeamsForFilter = isCompanyBoard
-    ? (await listActiveCompanies()).filter((t) =>
-        adminScopedCompanyId ? t.id === adminScopedCompanyId : true,
-      )
-    : [];
-  /** Group Board company: URL filter, else the switcher's current company (global users only). */
-  const selectedCompany =
-    companyParam && (companyParam === "ALL" || rosterTeamsForFilter.some((t) => t.id === companyParam))
-      ? companyParam
-      : isElevatedUserRole(session.user.role) && viewerCompanyId
-        ? viewerCompanyId
-        : "ALL";
-
-  const viewerSectionScopeForFilter =
-    session.user.role === "Personnel" ||
-    session.user.role === "Admin" ||
-    session.user.role === "HighAdmin"
-      ? await resolveViewerRequestSectionScope(session.user.email)
-      : null;
-  const orgChartSectionsForTicketFilter =
-    boardTab === "ticket"
-      ? viewerSectionScopeForFilter
-        ? await (async () => {
-            if (viewerSectionScopeForFilter.sectionIds.length === 0) return [];
-            const all = await listOrgChartSectionOptions();
-            return all.filter((s) => viewerSectionScopeForFilter.sectionIds.includes(s.id));
-          })()
-        : await listOrgChartSectionOptions()
-      : [];
-
-  /** Departments available for Group Board Sent by / Received filters. */
-  const orgChartSectionsForGroupBoardFilter = isCompanyBoard
-    ? await (async () => {
-        const all = await listOrgChartSectionOptions();
-        if (session.user.role === "HighAdmin") {
-          const mergedId = await resolveMergedSourceUserIdForSessionEmail(session.user.email);
-          const downline = await resolveOrgChartDownlineScopeForMergedUser(mergedId);
-          if (downline.sectionIds.length === 0) return [];
-          const allowed = new Set(downline.sectionIds);
-          return all.filter((s) => allowed.has(s.id));
-        }
-        if (session.user.role === "Admin" || companyCoordinator) {
-          const scope =
-            viewerSectionScopeForFilter ??
-            (await resolveViewerRequestSectionScope(session.user.email));
-          if (scope.sectionIds.length === 0) return [];
-          const allowed = new Set(scope.sectionIds);
-          return all.filter((s) => allowed.has(s.id));
-        }
-        return all;
-      })()
-    : [];
+  const rosterTeamsForFilter = isCompanyBoard ? filterContext.companies : [];
+  const selectedCompany = filterContext.currentCompanyId ?? (
+    companyParam && rosterTeamsForFilter.some((company) => company.id === companyParam)
+      ? companyParam : "ALL"
+  );
+  const orgChartSectionsForTicketFilter = boardTab === "ticket" ? filterContext.sections : [];
+  const orgChartSectionsForGroupBoardFilter = isCompanyBoard ? filterContext.sections : [];
   const groupBoardDirectionFilterOptions = isCompanyBoard
     ? buildGroupBoardDirectionFilterOptions({
         companies: rosterTeamsForFilter,
@@ -349,7 +287,7 @@ export default async function AgentHome({
     selectedSection === "ALL" ||
     (boardTab === "ticket"
       ? orgChartSectionsForTicketFilter.some((s) => s.id === selectedSection)
-      : true);
+      : orgChartSectionsForGroupBoardFilter.some((s) => s.id === selectedSection));
   const effectiveSection = selectedSectionValid ? selectedSection : "ALL";
   const ticketSectionSelected = boardTab === "ticket" && effectiveSection !== "ALL";
   const ticketAssignedFilterActive =
@@ -370,7 +308,7 @@ export default async function AgentHome({
       const [dep, agg, logs] = await Promise.all([
         loadDepartmentBoard({
           ...companyBoardOpts,
-          parentSectionId: departmentParentSectionId,
+          parentSectionId: selectedSectionValid ? departmentParentSectionId : null,
         }),
         getCompanyBoardAggregates(companyBoardOpts),
         loadTicketActivityLogForSession({ session, limit: 120 }),
@@ -418,40 +356,7 @@ export default async function AgentHome({
         ? selectedAssigned
         : "ALL";
 
-  const whereBase: Prisma.TicketWhereInput = {};
-  if (
-    session.user.role === "Admin" ||
-    session.user.role === "Personnel" ||
-    session.user.role === "HighAdmin"
-  ) {
-    /** Admin / HighAdmin / Personnel: section tree + company-only send-to + personal. */
-    Object.assign(
-      whereBase,
-      await sectionScopedTicketWhere({
-        email: session.user.email,
-        agentId: operator?.id,
-        companyId: viewerCompanyId,
-      }),
-    );
-  } else if (isElevatedUserRole(session.user.role)) {
-    /** SuperAdmin: all departments (no company roster scope). */
-  } else {
-    let companyScope: Prisma.TicketWhereInput | null = null;
-    if (adminTicketQueueCompanyId) {
-      companyScope = { teamId: adminTicketQueueCompanyId };
-    }
-
-    const personalRfpScope =
-      operator?.id != null ? await personnelRequestBoardWhere(operator.id) : null;
-
-    if (companyScope && personalRfpScope) {
-      whereBase.OR = [companyScope, personalRfpScope];
-    } else if (companyScope) {
-      Object.assign(whereBase, companyScope);
-    } else if (personalRfpScope) {
-      Object.assign(whereBase, personalRfpScope);
-    }
-  }
+  const whereBase: Prisma.TicketWhereInput = { AND: [await resolveListScopeWhere({ session, module: "requests" })] };
   if (effectiveAssigned === "UNASSIGNED") {
     if (session.user.role !== "Personnel") {
       whereBase.assignedAgentId = null;
@@ -472,7 +377,7 @@ export default async function AgentHome({
       whereBase,
       await ticketWhereForOrgChartSectionFilter({
         sectionId: effectiveSection,
-        allowedSectionIds: viewerSectionScopeForFilter?.sectionIds ?? null,
+        allowedSectionIds: filterContext.sections.map((section) => section.id),
       }),
     );
   }

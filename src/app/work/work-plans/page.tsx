@@ -1,10 +1,10 @@
-import { requireSession } from "@/lib/access";
-import { redirect } from "next/navigation";
-import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { ModuleDisabledNotice } from "@/components/ModuleDisabledNotice";
-import { findSessionAgentWithTeam } from "@/lib/session-agent";
-import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { WorkPlansWorkspace } from "@/components/task-board/TravelOrdersQuickAccess";
+import { requireSession } from "@/lib/access";
+import { resolveOpsPermissions } from "@/lib/ops-permissions";
+import { findSessionAgentWithTeam } from "@/lib/session-agent";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +29,12 @@ export default async function WorkPlansPage({
   ]);
 
   return (
+    <>
     <WorkPlansWorkspace
       operatorAgentId={operator?.id ?? null}
       canAssignWork={Boolean(perms.canAssignWork)}
       focusTravelOrderId={focusTravelOrderId}
     />
+    </>
   );
 }

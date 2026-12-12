@@ -1,15 +1,19 @@
-import { NextResponse } from "next/server";
-import { DateTime } from "luxon";
 import { requireRole } from "@/lib/access";
+import { isStaffPortalRole } from "@/lib/staff-role";
 import { sortByCompanyOrder } from "@/modules/platform/companies/company-directory";
+import { prisma } from "@/modules/platform/db/prisma";
 import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
+import { loadEffectiveCompaniesByPortalEmail } from "@/modules/platform/scope/staff-company-scope";
+import { workingDaysForCompany } from "@/modules/platform/settings/task-schedule-settings";
+import { getTaskScheduleSettings } from "@/modules/platform/settings/task-schedule-settings-db";
 import {
   itProjectStatusProgress,
   normalizeItProjectPriority,
   normalizeItProjectStatus,
   parseItProjectSubKpis,
 } from "@/modules/tasks/it-project-subkpis";
-import { collectAllSubKpiItems, getTaskPriority, normalizeSubKpis, type SubKpiItem } from "@/modules/tasks/kpi-subkpis";
+import { IT_PROJECT_IMPLEMENTATION_TITLE } from "@/modules/tasks/it-task-pillar-titles";
 import { getPeriodStartInclusive } from "@/modules/tasks/kpi-period-window";
 import {
   DEFAULT_TIME_ZONE,
@@ -17,13 +21,10 @@ import {
   isKpiMetricsWorkingDay,
   type KpiFrequencyCode,
 } from "@/modules/tasks/kpi-recurrence";
-import { getTaskScheduleSettings } from "@/modules/platform/settings/task-schedule-settings-db";
-import { workingDaysForCompany } from "@/modules/platform/settings/task-schedule-settings";
-import { IT_PROJECT_IMPLEMENTATION_TITLE } from "@/modules/tasks/it-task-pillar-titles";
-import { prisma } from "@/modules/platform/db/prisma";
-import { loadEffectiveCompaniesByPortalEmail } from "@/modules/platform/scope/staff-company-scope";
-import { isStaffPortalRole } from "@/lib/staff-role";
+import { collectAllSubKpiItems, getTaskPriority, normalizeSubKpis, type SubKpiItem } from "@/modules/tasks/kpi-subkpis";
 import { TaskStatus } from "@prisma/client/primary";
+import { DateTime } from "luxon";
+import { NextResponse } from "next/server";
 
 const TASK_ITEM_PREFIX = "TSK";
 
@@ -198,6 +199,7 @@ export async function GET() {
 
   const [taskRows, taskItemRows, staffCompanyRows, agents] = await Promise.all([
     prisma.kpiMaintenance.findMany({
+      where: await resolveListScopeWhere({ session, module: "tasks" }),
       select: {
         id: true,
         title: true,
@@ -218,6 +220,7 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
     }),
     prisma.taskItem.findMany({
+      where: await resolveListScopeWhere({ session, module: "task_items" }),
       orderBy: { updatedAt: "desc" },
       select: {
         id: true,

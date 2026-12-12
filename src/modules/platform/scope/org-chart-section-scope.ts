@@ -5,20 +5,20 @@
  * portal role. **Personnel vs Admin** for staff follows the org chart:
  * department / sub-department heads → Admin; other staff → Personnel.
  */
-import { Prisma } from "@prisma/client/primary";
-import { roleIdPatchForLegacyChange } from "@/modules/platform/rbac/rbac-role-sync";
-import { prisma } from "@/modules/platform/db/prisma";
-import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
-import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
-import {
-  resolveOrgChartSectionIdsForMergedUser,
-  resolveAgentIdsForOrgChartSection,
-} from "@/modules/hierarchy/org-chart-section-roster";
-import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { hasSubKpiAssignedTo } from "@/modules/tasks/kpi-subkpis";
-import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
 import { normalizePortalRole } from "@/lib/staff-role";
+import { loadHrisAssignableStaff } from "@/modules/hierarchy/hris-staff-roster";
+import {
+  resolveAgentIdsForOrgChartSection,
+  resolveOrgChartSectionIdsForMergedUser,
+} from "@/modules/hierarchy/org-chart-section-roster";
+import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { prisma } from "@/modules/platform/db/prisma";
+import { roleIdPatchForLegacyChange } from "@/modules/platform/rbac/rbac-role-sync";
+import { resolveStaffCompanyIds } from "@/modules/platform/scope/staff-company-scope";
+import { personnelRequestBoardWhere } from "@/modules/requests/rfp-request-board";
+import { hasSubKpiAssignedTo } from "@/modules/tasks/kpi-subkpis";
+import { Prisma } from "@prisma/client/primary";
 
 /** Pure helper: membership / filter roots → self + nested sub-departments. */
 export function collectOrgChartDescendantIds(
@@ -758,6 +758,7 @@ async function resolveCompanyTeamIdsForViewerSectionScope(
  * procedural / transfer scope.
  * SuperAdmin keeps unrestricted board scope (all teams).
  */
+/** @deprecated Lists must use resolveListScopeWhere; retained for legacy callers/tests. */
 export async function sectionScopedTicketWhere(input: {
   email: string | null | undefined;
   agentId: string | null | undefined;

@@ -1,14 +1,13 @@
-import { isElevatedUserRole } from "@/modules/platform/auth";
-import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/access";
-import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { ModuleDisabledNotice } from "@/components/ModuleDisabledNotice";
+import { requireSession } from "@/lib/access";
 import { buildOrgChartDepartmentFilterOptions } from "@/modules/hierarchy/org-chart-section-display";
-import { listOrgChartSectionOptions } from "@/modules/hierarchy/org-chart-section-roster";
-import { listActiveCompanies } from "@/modules/platform/companies/company-directory";
-import { resolveViewerCompanyId } from "@/modules/platform/scope/company-access";
+import { isElevatedUserRole } from "@/modules/platform/auth";
+import { resolveDepartmentFilter } from "@/modules/platform/scope/board-filter-navigation";
+import { resolveBoardFilterContext } from "@/modules/platform/scope/board-filter-context";
+import { isSystemModuleEnabled } from "@/modules/platform/settings/system-modules-db";
 import { TASK_FREQUENCY_DONUT_KEYS } from "@/modules/tasks/task-metrics-task-type";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AgentKpiKanbanFlow, type TaskBoardLane } from "../../agent/kpi-kanban-flow";
 import { TaskBoardFilterBar } from "./task-board-filter-bar";
 
@@ -79,39 +78,19 @@ export default async function WorkTasksPage({
 
   const isElevated = isElevatedUserRole(session.user.role);
   const isAdminRole = isElevated || session.user.role === "Admin";
-  const showCompanyFilter = isAdminRole;
-
-  const [allTeams, orgChartSections, viewerCompanyId] = await Promise.all([
-    showCompanyFilter
-      ? listActiveCompanies()
-      : Promise.resolve([] as Array<{ id: string; name: string }>),
-    listOrgChartSectionOptions(),
-    resolveViewerCompanyId(session),
-  ]);
-
-  const scopedAdminCompanyId = session.user.role === "Admin" ? viewerCompanyId : null;
-
-  const companies =
-    session.user.role === "Admin" && scopedAdminCompanyId
-      ? allTeams.filter((t) => t.id === scopedAdminCompanyId)
-      : allTeams;
-
+  const filterContext = await resolveBoardFilterContext(session);
+  const companies = filterContext.companies;
+  const orgChartSections = filterContext.sections;
+  const showCompanyFilter = filterContext.canFilterCompany;
   const companyFromUrl = (firstQuery(params.company) ?? "").trim();
-  const companyFilterTeamId = (() => {
-    if (session.user.role === "Admin" && scopedAdminCompanyId) return scopedAdminCompanyId;
-    if (!showCompanyFilter) return null;
-    if (companyFromUrl === "ALL") return null;
-    if (!companyFromUrl) return viewerCompanyId;
-    return companies.some((c) => c.id === companyFromUrl) ? companyFromUrl : null;
-  })();
-
-  const departmentFromUrl = (firstQuery(params.department) ?? "").trim();
-  const departmentFilterSectionId =
-    departmentFromUrl &&
-    departmentFromUrl !== "ALL" &&
-    orgChartSections.some((s) => s.id === departmentFromUrl)
-      ? departmentFromUrl
-      : null;
+  const companyFilterTeamId = filterContext.currentCompanyId ?? (
+    companies.some((company) => company.id === companyFromUrl) ? companyFromUrl : null
+  );
+  const departmentOptions = buildOrgChartDepartmentFilterOptions(orgChartSections, companyFilterTeamId);
+  const departmentFilterSectionId = resolveDepartmentFilter(
+    firstQuery(params.department), filterContext.defaultSectionId,
+    departmentOptions.map((option) => option.value),
+  );
 
   const categoryOptions = [
     { value: "all", label: "All categories" },
@@ -130,17 +109,17 @@ export default async function WorkTasksPage({
   ];
 
   const companyOptions = companies.map((c) => ({ value: c.id, label: c.name }));
-  const departmentOptions = buildOrgChartDepartmentFilterOptions(orgChartSections, companyFilterTeamId);
 
   return (
     <section className="min-w-0">
       <div className="mb-3 sm:mb-4">
         <TaskBoardFilterBar
+          key={searchQuery}
           initialQuery={searchQuery}
           placeholder="Search tasks by title"
           savedFilterStorageKey={`saved-task-filters:${session.user.email}:v2`}
           company={
-            showCompanyFilter && companies.length > 0 && session.user.role !== "Admin"
+            showCompanyFilter
               ? {
                   visible: true,
                   value: companyFilterTeamId || "ALL",

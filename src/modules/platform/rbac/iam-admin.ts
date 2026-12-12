@@ -3,8 +3,8 @@
  * Authorization (`requirePermission`) is the caller's job.
  */
 
-import type { Prisma } from "@prisma/client/primary";
 import { prismaPrimary } from "@/modules/platform/db/prisma";
+import type { Prisma } from "@prisma/client/primary";
 import {
   ACCOUNT_STATUS_ACTIVE,
   ACCOUNT_STATUS_INACTIVE,
@@ -28,6 +28,7 @@ export type IamRole = {
   archived: boolean;
   userCount: number;
   permissionKeys: string[];
+  allowedListScopes: string[];
 };
 
 export async function listIamRoles(includeArchived = false): Promise<IamRole[]> {
@@ -41,12 +42,14 @@ export async function listIamRoles(includeArchived = false): Promise<IamRole[]> 
       description: true,
       isSystem: true,
       archivedAt: true,
+      allowedListScopes: true,
       permissions: { select: { permission: { select: { key: true } } } },
       _count: { select: { users: true } },
     },
   });
   return roles.map((r) => ({
     id: r.id,
+    allowedListScopes: r.allowedListScopes,
     key: r.key,
     name: r.name,
     description: r.description,

@@ -1,6 +1,6 @@
+import { PrismaClient as PrismaClientAuth } from "@prisma/client/auth";
 import { PrismaClient as PrismaClientPrimary } from "@prisma/client/primary";
 import { PrismaClient as PrismaClientSecondary } from "@prisma/client/secondary";
-import { PrismaClient as PrismaClientAuth } from "@prisma/client/auth";
 
 const globalForPrisma = globalThis as unknown as {
   prismaPrimary: PrismaClientPrimary | undefined;
@@ -10,7 +10,7 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 /** Bump when primary schema adds models/fields that existing HMR clients would miss. */
-const PRIMARY_CLIENT_SCHEMA_REV = 12;
+const PRIMARY_CLIENT_SCHEMA_REV = 13;
 
 const logLevels: ("error" | "warn")[] =
   process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"];

@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client/primary";
+import { collectWorkPlanParticipantAgentIds } from "@/modules/work-plans/work-plan-participants";
 import { prisma } from "@/modules/platform/db/prisma";
 import {
   agentIdsFromApprovalLevels,
@@ -8,17 +8,17 @@ import {
   hasHierarchicalApprovals,
   isApprovalHierarchySatisfied,
   normalizeApprovalLevelsForStore,
-  parseApprovedByAgentIds,
   parseApprovalLevels,
+  parseApprovedByAgentIds,
   parseTravelerAgentIds,
   parseTravelOrderAttachments,
   parseTravelOrderFileAttachments,
   TRAVEL_ORDER_STATUS,
+  type TravelOrderAgentRef,
   type TravelOrderApprovalLevelDto,
   type TravelOrderApprovalLevelStored,
   type TravelOrderAttachment,
   type TravelOrderFileAttachment,
-  type TravelOrderAgentRef,
 } from "@/modules/work-plans/travel-order";
 import {
   normalizeWorkPlanMetaForStore,
@@ -26,6 +26,7 @@ import {
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
+import { Prisma } from "@prisma/client/primary";
 
 /** Missing/partial travel-order schema must not take down Task Board or nav badges. */
 function isMissingTravelOrderSchemaError(error: unknown): boolean {
@@ -280,9 +281,10 @@ function mapOrderBase(
   );
   const storedLevels = parseApprovalLevels(order.approval_levels);
   const createdByAgentId = order.created_by_agent_id;
-  const travelerAgentIds = parseTravelerAgentIds(
-    order.traveler_agent_ids,
+  const travelerAgentIds = collectWorkPlanParticipantAgentIds(
+    order.work_plan_meta,
     createdByAgentId,
+    parseTravelerAgentIds(order.traveler_agent_ids, createdByAgentId),
   );
   const primary = mapAgent(order.agent_id, order.agent_name, order.agent_email);
   const creator = mapAgent(
@@ -615,15 +617,7 @@ export async function createTravelOrderWithLocations(input: {
         ).trim() || null
       : null;
   const travelerAgentIds = isWorkPlan
-    ? parseTravelerAgentIds(
-        [
-          createdByAgentId,
-          workPlanMeta?.personInChargeAgentId,
-          includesTravel ? workPlanMeta?.travel?.driverAgentId : null,
-          personnelDriverAgentId,
-        ].filter((v): v is string => Boolean(v)),
-        createdByAgentId,
-      )
+    ? collectWorkPlanParticipantAgentIds(workPlanMeta, createdByAgentId, input.travelerAgentIds)
     : parseTravelerAgentIds(input.travelerAgentIds ?? [], createdByAgentId);
   const vehicleFromMeta =
     personnelDriverVehicle ||
@@ -1013,6 +1007,8 @@ export async function findTravelOrdersVisibleToAgent(input: {
    * elevated admins such as SuperAdmin who may have no agent or company row).
    */
   allVisible?: boolean;
+  /** Pre-authorized list scope ids. Never supplied by the client. */
+  visibleIds?: readonly string[];
 }): Promise<TravelOrderRow[]> {
   const companyTeamId = input.companyTeamId?.trim() || null;
   const agentId = input.agentId?.trim() || null;
@@ -1024,6 +1020,7 @@ export async function findTravelOrdersVisibleToAgent(input: {
     ),
   ];
   if (
+    input.visibleIds === undefined &&
     !input.gatePassOnly &&
     !input.allVisible &&
     !companyTeamId &&
@@ -1103,7 +1100,9 @@ export async function findTravelOrdersVisibleToAgent(input: {
   `;
 
       let whereSql: Prisma.Sql;
-      if (input.gatePassOnly) {
+      if (input.visibleIds !== undefined) {
+        whereSql = input.visibleIds.length ? Prisma.sql`t.id IN (${Prisma.join([...input.visibleIds])})` : Prisma.sql`FALSE`;
+      } else if (input.gatePassOnly) {
         // Employee Guard list: pending approvals + approved (Gate Pass still only
         // acts on running / gate-pass-eligible rows in the UI).
         whereSql = Prisma.sql`(

@@ -1,3 +1,4 @@
+import { seedListScopes } from "../src/modules/platform/scope/list-scope-core";
 /**
  * IAM seed with full wipe (dev / staging).
  *
@@ -22,13 +23,14 @@
  *   IAM_BREAK_GLASS_EMAIL / _USERNAME / _PASSWORD
  *   MERGED_IMPORT_DATABASE_URL                merged dump (MySQL) to import from
  */
-import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { importMergedUsers, readMergedDump } from "../src/modules/platform/auth/merged-user-import";
+import { prismaPrimary } from "../src/modules/platform/db/prisma";
 import {
   ACCOUNT_STATUS_ACTIVE,
   accountStatusIsActive,
 } from "../src/modules/platform/rbac/account-status";
-import { importMergedUsers, readMergedDump } from "../src/modules/platform/auth/merged-user-import";
 import { PERMISSION_CATALOG } from "../src/modules/platform/rbac/permission-catalog";
 import {
   RBAC_ROLE_DEFINITIONS,
@@ -39,7 +41,6 @@ import {
   planSeedRoleKey,
   type RolePromotions,
 } from "../src/modules/platform/rbac/rbac-seed";
-import { prismaPrimary } from "../src/modules/platform/db/prisma";
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has("--dry-run");
@@ -101,7 +102,8 @@ async function wipeAndSeedRoles(): Promise<Map<string, string>> {
     const roleIdByKey = new Map<string, string>();
     for (const def of RBAC_ROLE_DEFINITIONS) {
       const role = await tx.role.create({
-        data: { key: def.key, name: def.name, description: def.description, isSystem: true },
+        data: { key: def.key,
+        allowedListScopes: seedListScopes(def.key), name: def.name, description: def.description, isSystem: true },
       });
       roleIdByKey.set(def.key, role.id);
       const rows = grantsForRoleDefinition(def).map((key) => ({
