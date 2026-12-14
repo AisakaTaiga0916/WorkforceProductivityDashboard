@@ -22,7 +22,7 @@ import { loadAgentIdsForCompanyTeam, resolveStaffCompanyTeamId } from "@/modules
 import type { RequestTypeId } from "@/modules/requests/request-types";
 
 
-/** Resolve the requestor's own active Org Chart team lead (display lead, then head). */
+/** Resolve the requestor's team lead, or the team's saved reports-to manager. */
 export async function resolveRequestorTeamLeadAgentId(opts: {
   requestorSectionId?: string | null;
   requestorMergedSourceUserId?: string | null;
@@ -38,7 +38,7 @@ export async function resolveRequestorTeamLeadAgentId(opts: {
       : await resolveDeepestOrgChartSectionIdForMergedUser(mergedId);
   if (!sectionId) return null;
   const maps = await loadStaffMaps();
-  const seat = await selectedSectionLeadSeat(
+  const seat = await requestorSectionApproverSeat(
     "requestorTeamLeadAgentId",
     "Requestor team lead",
     sectionId,
@@ -822,6 +822,19 @@ async function selectedSectionLeadSeat(
   };
 }
 
+/** Teams without a lead approve through their explicit manager (for example, their GM). */
+async function requestorSectionApproverSeat(
+  key: string,
+  label: string,
+  sectionId: string | null,
+  sectionName: string | null,
+  maps: Awaited<ReturnType<typeof loadStaffMaps>>,
+): Promise<IntakeApprovalRecommendationSeat> {
+  const lead = await selectedSectionLeadSeat(key, label, sectionId, sectionName, maps);
+  if (lead.agentId || !sectionId) return lead;
+  return directParentHeadSeat(key, label, sectionId, sectionName, maps);
+}
+
 /** Resolve the selected team's explicit reports-to person, then its immediate parent head. */
 async function directParentHeadSeat(
   key: string,
@@ -1065,13 +1078,12 @@ export async function resolveIntakeApprovalRecommendations(opts: {
     // The third seat is the send-to lead's post-execution confirmation, not a separate intake approver.
     if (!opts.skipNotedBy) {
       seats.push(
-        await selectedSectionHeadSeat(
+        await requestorSectionApproverSeat(
           "notedByAgentId",
           "Approved By",
           requestorSectionId,
           requestorNames.sectionName,
           maps,
-          "Select your department to recommend the requestor’s team lead.",
         ),
       );
     }
