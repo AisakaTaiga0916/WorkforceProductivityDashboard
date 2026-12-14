@@ -29,6 +29,7 @@ export function parseWorkPlanDraftPayload(raw: unknown): WorkPlanDraft {
     workPlan?: unknown;
     approvalLevels?: unknown;
     confirmationByAgentId?: unknown;
+    layoutMode?: unknown;
   };
   return emptyWorkPlanDraft({
     workPlan: (body.workPlan && typeof body.workPlan === "object"
@@ -39,6 +40,10 @@ export function parseWorkPlanDraftPayload(raw: unknown): WorkPlanDraft {
       : [],
     confirmationByAgentId:
       typeof body.confirmationByAgentId === "string" ? body.confirmationByAgentId : "",
+    layoutMode:
+      body.layoutMode === "simple" || body.layoutMode === "full"
+        ? body.layoutMode
+        : undefined,
   });
 }
 
@@ -60,6 +65,7 @@ function draftToJson(draft: WorkPlanDraft): Prisma.InputJsonValue {
       workPlan: draft.workPlan,
       approvalLevels: draft.approvalLevels,
       confirmationByAgentId: draft.confirmationByAgentId,
+      layoutMode: draft.layoutMode === "simple" ? "simple" : "full",
     }),
   ) as Prisma.InputJsonValue;
 }

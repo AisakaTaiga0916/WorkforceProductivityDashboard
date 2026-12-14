@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, Trash2, UserPlus } from "lucide-react";
+import {
+  Car,
+  ContactRound,
+  Loader2,
+  Trash2,
+  User,
+  UserPlus,
+  Users,
+  UsersRound,
+} from "lucide-react";
 import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
 import { Input } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
@@ -52,7 +61,7 @@ type Props = {
   onChange: (next: WorkPlanMeta) => void;
 };
 
-/** III. Personnel — Only me / Me + others, PIC strip, roster + Add team. */
+/** III. Personnel — Only Me / With team, PIC strip, Add People + Add Team. */
 export function WorkPlanPeopleSection({
   meta,
   agents,
@@ -181,7 +190,7 @@ export function WorkPlanPeopleSection({
       });
       if (extras.length > 0) {
         const ok = window.confirm(
-          `Switch to “Only me”? This removes ${extras.length} other ${
+          `Switch to “Only Me”? This removes ${extras.length} other ${
             extras.length === 1 ? "person" : "people"
           } from the list.`,
         );
@@ -189,7 +198,7 @@ export function WorkPlanPeopleSection({
       }
       const self = requestorRow(requestor, meta.requestingParty);
       if (!self.name.trim()) {
-        setHint("Could not resolve the current requestor for Only me mode.");
+        setHint("Could not resolve the current requestor for Only Me mode.");
         return;
       }
       patchPersonnel([self], { personnelMode: "only_me" });
@@ -321,14 +330,14 @@ export function WorkPlanPeopleSection({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <div
-          className="inline-flex rounded-xl border border-zinc-300 bg-zinc-100 p-1.5 shadow-inner dark:border-zinc-600 dark:bg-zinc-950"
+          className="inline-flex h-9 items-center rounded-lg border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-600 dark:bg-zinc-950"
           role="radiogroup"
           aria-label="Personnel mode"
         >
           {(
             [
-              { id: "only_me", label: "Only Me" },
-              { id: "me_and_others", label: "Me + others" },
+              { id: "only_me", label: "Only Me", Icon: User },
+              { id: "me_and_others", label: "With team", Icon: Users },
             ] as const
           ).map((opt) => (
             <button
@@ -339,12 +348,13 @@ export function WorkPlanPeopleSection({
               disabled={disabled}
               onClick={() => setMode(opt.id)}
               className={cn(
-                "min-w-36 rounded-lg px-4 py-2.5 text-sm font-bold transition-colors",
+                "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors",
                 mode === opt.id
-                  ? "bg-orange-600 text-white shadow-md ring-1 ring-orange-500 dark:bg-orange-500 dark:text-white"
+                  ? "bg-orange-600 text-white shadow-sm dark:bg-orange-500"
                   : "text-zinc-700 hover:bg-white hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white",
               )}
             >
+              <opt.Icon className="size-3.5 shrink-0" aria-hidden />
               {opt.label}
             </button>
           ))}
@@ -354,65 +364,61 @@ export function WorkPlanPeopleSection({
             <Button
               type="button"
               variant={addPickerOpen ? "default" : "outline"}
-              size="sm"
               disabled={disabled || meta.personnel.length >= 20}
               aria-expanded={addPickerOpen}
               onClick={() => void openRosterPicker()}
+              className="h-9 gap-1.5 px-2.5 text-xs"
             >
               {rosterRefreshing ? (
-                <Loader2
-                  className="mr-1 h-3.5 w-3.5 animate-spin"
-                  aria-hidden
-                />
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
               ) : (
-                <Plus className="mr-1 h-3.5 w-3.5" />
+                <ContactRound className="size-3.5" aria-hidden />
               )}
-              {rosterRefreshing ? "Loading roster…" : "Add from roster"}
+              {rosterRefreshing ? "Loading people…" : "Add People"}
             </Button>
             <Button
               type="button"
               variant={teamPickerOpen ? "default" : "outline"}
-              size="sm"
               disabled={disabled}
               aria-expanded={teamPickerOpen}
               onClick={() => {
                 setTeamPickerOpen((open) => !open);
                 setAddPickerOpen(false);
               }}
+              className="h-9 gap-1.5 px-2.5 text-xs"
             >
-              <UserPlus className="mr-1 h-3.5 w-3.5" />
-              Add team
+              <UsersRound className="size-3.5" aria-hidden />
+              Add Team
             </Button>
-          </>
-        ) : null}
-        {mode === "me_and_others" ? (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={meta.driverPresent}
-            aria-label="Driver present"
-            disabled={disabled}
-            onClick={() => setDriverPresent(!meta.driverPresent)}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-800 transition hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
-          >
-            Driver present
-            <span
-              aria-hidden="true"
-              className={cn(
-                "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
-                meta.driverPresent
-                  ? "bg-orange-600 dark:bg-orange-500"
-                  : "bg-zinc-400 dark:bg-zinc-600",
-              )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={meta.driverPresent}
+              aria-label="Driver Present"
+              disabled={disabled}
+              onClick={() => setDriverPresent(!meta.driverPresent)}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-800 transition hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
             >
+              <Car className="size-3.5 shrink-0" aria-hidden />
+              Driver Present
               <span
+                aria-hidden="true"
                 className={cn(
-                  "inline-block size-4 rounded-full bg-white shadow transition-transform",
-                  meta.driverPresent ? "translate-x-4" : "translate-x-0.5",
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                  meta.driverPresent
+                    ? "bg-orange-600 dark:bg-orange-500"
+                    : "bg-zinc-400 dark:bg-zinc-600",
                 )}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  className={cn(
+                    "inline-block size-4 rounded-full bg-white shadow transition-transform",
+                    meta.driverPresent ? "translate-x-4" : "translate-x-0.5",
+                  )}
+                />
+              </span>
+            </button>
+          </>
         ) : null}
       </div>
 
@@ -452,7 +458,7 @@ export function WorkPlanPeopleSection({
 
       {mode === "me_and_others" && addPickerOpen ? (
         <CompanyUserSearchField
-          label="Add from roster"
+          label="Add People"
           users={agents}
           value=""
           disabled={disabled || rosterRefreshing}
@@ -467,7 +473,7 @@ export function WorkPlanPeopleSection({
         <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900/40">
           <label className="min-w-[12rem] flex-1 space-y-1">
             <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
-              Add team members
+              Add Team members
             </span>
             <select
               className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"

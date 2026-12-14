@@ -31,6 +31,10 @@ import {
   parseImplementationPeriodDates,
   parseWorkPlanAmount,
   sumWorkPlanBudgetLines,
+  applyWorkPlanSimpleSubmitDefaults,
+  isWorkPlanSectionComplete,
+  isWorkPlanTripTicketLayout,
+  resolveWorkPlanLayoutMode,
   validateWorkPlanDraft,
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
   WORK_PLAN_FORMAT_VERSION,
@@ -761,6 +765,7 @@ describe("work plan approval seats", () => {
           {
             startedAt: "2026-12-01T01:00:00.000Z",
             endedAt: "2026-12-01T02:00:00.000Z",
+            attachments: [{ id: "photo-1" }],
           },
         ],
       }),
@@ -894,5 +899,217 @@ describe("work plan wizard", () => {
       "results",
       "approval",
     ]);
+  });
+
+  it("requires at least one expected result for Full results step completeness", () => {
+    const draft = emptyWorkPlanDraft({
+      workPlan: emptyWorkPlanMeta({
+        ...completeMeta(),
+        expectedResults: [{ deliverable: "", targetDate: "" }],
+      }),
+      approvalLevels: [{ level: 1, agentId: "mgr1", optional: false }],
+      confirmationByAgentId: "confirm1",
+      layoutMode: "full",
+    });
+    assert.equal(isWorkPlanSectionComplete("results", draft), false);
+    assert.equal(
+      isWorkPlanSectionComplete("results", {
+        ...draft,
+        workPlan: emptyWorkPlanMeta({
+          ...completeMeta(),
+          expectedResults: [
+            { deliverable: "Done", targetDate: "2026-10-31" },
+          ],
+        }),
+      }),
+      true,
+    );
+  });
+});
+
+describe("work plan simple layout", () => {
+  it("defaults new drafts to simple with budget skipped", () => {
+    const draft = emptyWorkPlanDraft();
+    assert.equal(draft.layoutMode, "simple");
+    assert.equal(draft.workPlan.budgetNotRequired, true);
+  });
+
+  it("resumes drafts without layoutMode as full", () => {
+    assert.equal(
+      resolveWorkPlanLayoutMode({
+        workPlan: completeMeta(),
+        approvalLevels: [],
+        confirmationByAgentId: "",
+      }),
+      "full",
+    );
+    const resumed = emptyWorkPlanDraft({
+      workPlan: completeMeta(),
+      approvalLevels: [{ level: 1, agentId: "mgr1", optional: false }],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.equal(resumed.layoutMode, "full");
+  });
+
+  it("preserves approvalLevels when only layoutMode changes", () => {
+    const draft = emptyWorkPlanDraft({
+      workPlan: completeMeta(),
+      approvalLevels: [
+        { level: 1, agentId: "mgr1", optional: false },
+        { level: 2, agentId: "mgr2", optional: false },
+      ],
+      confirmationByAgentId: "confirm1",
+      layoutMode: "simple",
+    });
+    const toggled = emptyWorkPlanDraft({ ...draft, layoutMode: "full" });
+    assert.deepEqual(
+      toggled.approvalLevels.map((l) => l.agentId),
+      ["mgr1", "mgr2"],
+    );
+    assert.equal(toggled.workPlan.purposeObjective, draft.workPlan.purposeObjective);
+    assert.equal(toggled.layoutMode, "full");
+  });
+
+  it("accepts simple submit without justification or expected results", () => {
+    const draft = emptyWorkPlanDraft({
+      layoutMode: "simple",
+      workPlan: emptyWorkPlanMeta({
+        departmentBusinessUnit: "IT",
+        requestingParty: "Ops",
+        requestingPartySectionId: "sec-1",
+        personInChargeAgentId: "pic1",
+        personInChargeName: "Jane",
+        purposeObjective: "Site visit",
+        venues: [{ label: "HQ", startAt: "", endAt: "" }],
+        personnel: [
+          {
+            name: "Jane",
+            positionDepartment: "Ops",
+            responsibilityRole: "Requestor",
+            isDriver: false,
+          },
+        ],
+        justification: "",
+        expectedResults: [{ deliverable: "", targetDate: "" }],
+        budgetNotRequired: true,
+      }),
+      approvalLevels: [{ level: 1, agentId: "mgr1", optional: false }],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.equal(validateWorkPlanDraft(draft, { mode: "simple" }), null);
+    const prepared = applyWorkPlanSimpleSubmitDefaults(draft);
+    assert.equal(prepared.workPlan.activityProposedWorkPlan, "Site visit");
+    assert.equal(prepared.workPlan.budgetNotRequired, true);
+    assert.ok(prepared.workPlan.datePrepared.trim());
+    assert.equal(prepared.workPlan.layoutMode, "simple");
+    assert.equal(isWorkPlanTripTicketLayout(prepared.workPlan), true);
+    assert.equal(
+      isWorkPlanTripTicketLayout(emptyWorkPlanMeta({ layoutMode: "full" })),
+      false,
+    );
+  });
+
+  it("still requires purpose, location, party, and approvals in simple mode", () => {
+    const base = emptyWorkPlanDraft({
+      layoutMode: "simple",
+      workPlan: emptyWorkPlanMeta({
+        departmentBusinessUnit: "IT",
+        requestingParty: "Ops",
+        requestingPartySectionId: "sec-1",
+        personInChargeAgentId: "pic1",
+        personInChargeName: "Jane",
+        purposeObjective: "Site visit",
+        venues: [{ label: "HQ", startAt: "", endAt: "" }],
+        personnel: [
+          {
+            name: "Jane",
+            positionDepartment: "Ops",
+            responsibilityRole: "Requestor",
+            isDriver: false,
+          },
+        ],
+        budgetNotRequired: true,
+      }),
+      approvalLevels: [{ level: 1, agentId: "mgr1", optional: false }],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.match(
+      validateWorkPlanDraft(
+        {
+          ...base,
+          workPlan: emptyWorkPlanMeta({
+            ...base.workPlan,
+            purposeObjective: "",
+          }),
+        },
+        { mode: "simple" },
+      ) ?? "",
+      /Purpose/i,
+    );
+    assert.match(
+      validateWorkPlanDraft(
+        {
+          ...base,
+          workPlan: emptyWorkPlanMeta({
+            ...base.workPlan,
+            venues: [{ label: "", startAt: "", endAt: "" }],
+            venueLocation: "",
+          }),
+        },
+        { mode: "simple" },
+      ) ?? "",
+      /location/i,
+    );
+    assert.match(
+      validateWorkPlanDraft(
+        {
+          ...base,
+          workPlan: emptyWorkPlanMeta({
+            ...base.workPlan,
+            requestingPartySectionId: null,
+          }),
+        },
+        { mode: "simple" },
+      ) ?? "",
+      /Requesting Party/i,
+    );
+  });
+
+  it("validates gate pass only when included in simple mode", () => {
+    const draft = emptyWorkPlanDraft({
+      layoutMode: "simple",
+      workPlan: emptyWorkPlanMeta({
+        departmentBusinessUnit: "IT",
+        requestingParty: "Ops",
+        requestingPartySectionId: "sec-1",
+        personInChargeAgentId: "pic1",
+        personInChargeName: "Jane",
+        purposeObjective: "Site visit",
+        venues: [{ label: "HQ", startAt: "", endAt: "" }],
+        personnel: [
+          {
+            name: "Jane",
+            positionDepartment: "Ops",
+            responsibilityRole: "Requestor",
+            isDriver: false,
+          },
+        ],
+        budgetNotRequired: true,
+        gatePassIncluded: true,
+        travel: {
+          locations: [],
+          vehicle: "",
+          plateNumber: "",
+          driverPresent: false,
+          driverAgentId: "",
+          driverLicenseNo: "",
+          estDepartureAt: "not-a-date",
+          estArrivalAt: "",
+        },
+      }),
+      approvalLevels: [{ level: 1, agentId: "mgr1", optional: false }],
+      confirmationByAgentId: "confirm1",
+    });
+    assert.match(validateWorkPlanDraft(draft, { mode: "simple" }) ?? "", /./);
   });
 });

@@ -44,7 +44,7 @@ type WorkPlanFormFieldsProps = {
   agents?: AgentOpt[];
   refreshRoster?: () => Promise<boolean>;
   disabled?: boolean;
-  /** Current user / requestor for “Only me” people mode. */
+  /** Current user / requestor for “Only Me” people mode. */
   requestor?: AgentOpt | null;
   /** Org-chart / shell defaults to seed company + section selects. */
   requestorDefaults?: WorkPlanRequestorDefaults | null;

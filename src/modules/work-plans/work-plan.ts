@@ -80,12 +80,12 @@ export function isWorkPlanSectionComplete(
       return isWorkPlanBudgetSectionComplete(m);
     case "justification":
       return Boolean(m.justification.trim());
-    case "results": // If a row is partially filled, both deliverable and target date are required. // Expected results / deliverables are optional — empty section is OK.
-    {
+    case "results": {
+      // Align with Full submit: at least one complete row.
       const filled = m.expectedResults.filter(
         (r) => r.deliverable.trim() || r.targetDate.trim(),
       );
-      if (filled.length === 0) return true;
+      if (filled.length === 0) return false;
       return filled.every((r) => r.deliverable.trim() && r.targetDate.trim());
     }
     case "approval":
@@ -246,6 +246,20 @@ export type WorkPlanMeta = {
    * is always written as false.
    */
   tripTicket: boolean;
+  /**
+   * Intake layout persisted on submit.
+   * `"simple"` = Trip Ticket view (Purpose, Locations, Personnel, Approvals).
+   * `"full"` = full Work Plan document. Omitted on legacy rows → treat as full.
+   */
+  layoutMode?: WorkPlanLayoutMode | null;
+};
+
+/** Create UI layout — hide vs show fields; never clears draft data. */
+export type WorkPlanLayoutMode = "simple" | "full";
+
+export type ValidateWorkPlanDraftOptions = {
+  /** Defaults to `"full"` for backward compatibility. */
+  mode?: WorkPlanLayoutMode;
 };
 
 /** Create-time draft for Work Plan (UI + offline). */
@@ -255,7 +269,41 @@ export type WorkPlanDraft = {
   approvalLevels: TravelOrderApprovalLevelDraft[];
   /** Management confirmer after the approval chain (To be Confirmed by). */
   confirmationByAgentId: string;
+  /**
+   * Intake layout. New drafts default to `"simple"`; resumed drafts without a
+   * stored value use `"full"`.
+   */
+  layoutMode: WorkPlanLayoutMode;
 };
+
+export function normalizeWorkPlanLayoutMode(
+  raw: unknown,
+): WorkPlanLayoutMode | null {
+  return raw === "simple" || raw === "full" ? raw : null;
+}
+
+/**
+ * Resolve layout for emptyWorkPlanDraft.
+ * - Explicit simple/full wins
+ * - Hydrating any prior draft content without mode → full (legacy resume)
+ * - Brand-new draft → simple
+ */
+export function resolveWorkPlanLayoutMode(
+  partial?: Partial<WorkPlanDraft> | null,
+): WorkPlanLayoutMode {
+  const explicit = normalizeWorkPlanLayoutMode(partial?.layoutMode);
+  if (explicit) return explicit;
+  if (
+    partial &&
+    (partial.workPlan != null ||
+      partial.approvalLevels != null ||
+      (typeof partial.confirmationByAgentId === "string" &&
+        partial.confirmationByAgentId.trim().length > 0))
+  ) {
+    return "full";
+  }
+  return "simple";
+}
 
 /** A Work Plan draft saved to the account (server), resumable from any device. */
 export type WorkPlanSavedDraftDto = {
@@ -658,9 +706,17 @@ export function emptyWorkPlanMeta(
       gatePassIncluded === true || partial?.travel
         ? emptyWorkPlanTravelBlock(partial?.travel ?? undefined)
         : null,
-    // Trip Ticket is retired: never persisted as on.
+    // Trip Ticket approval-chain flag is retired: never persisted as on.
     tripTicket: false,
+    layoutMode: normalizeWorkPlanLayoutMode(partial?.layoutMode),
   };
+}
+
+/** True when this Work Plan was created / stored as Trip Ticket (simple) intake. */
+export function isWorkPlanTripTicketLayout(
+  meta: Pick<WorkPlanMeta, "layoutMode"> | null | undefined,
+): boolean {
+  return meta?.layoutMode === "simple";
 }
 
 export function emptyWorkPlanDraft(
@@ -688,8 +744,19 @@ export function emptyWorkPlanDraft(
     }
   }
 
+  const layoutMode = resolveWorkPlanLayoutMode(partial);
+  const workPlanPartial = partial?.workPlan;
+  const seedBudgetSkip =
+    layoutMode === "simple" &&
+    (workPlanPartial == null ||
+      typeof (workPlanPartial as { budgetNotRequired?: unknown })
+        .budgetNotRequired !== "boolean");
+
   return {
-    workPlan: emptyWorkPlanMeta(partial?.workPlan),
+    workPlan: emptyWorkPlanMeta({
+      ...(workPlanPartial ?? {}),
+      ...(seedBudgetSkip ? { budgetNotRequired: true } : {}),
+    }),
     approvalLevels: Array.isArray(partial?.approvalLevels)
       ? partial!.approvalLevels!.map((lvl, i) => ({
           level:
@@ -710,6 +777,42 @@ export function emptyWorkPlanDraft(
       typeof partial?.confirmationByAgentId === "string"
         ? partial.confirmationByAgentId.trim()
         : "",
+    layoutMode,
+  };
+}
+
+/**
+ * Fill payload fields Simple intake does not collect so Full validators / store
+ * stay coherent. Does not clear user-entered Full-only fields.
+ */
+export function applyWorkPlanSimpleSubmitDefaults(
+  draft: WorkPlanDraft,
+): WorkPlanDraft {
+  const m = draft.workPlan;
+  const purpose = m.purposeObjective.trim();
+  const today = workPlanTodayDate();
+  const implementationDay =
+    (m.implementationStartAt ?? "").trim() ||
+    (m.implementationEndAt ?? "").trim() ||
+    today;
+  const activity = m.activityProposedWorkPlan.trim() || purpose;
+  return {
+    ...draft,
+    layoutMode: "simple",
+    workPlan: emptyWorkPlanMeta({
+      ...m,
+      purposeObjective: purpose,
+      activityProposedWorkPlan: activity,
+      datePrepared: m.datePrepared.trim() || today,
+      implementationStartAt: implementationDay,
+      implementationEndAt: implementationDay,
+      implementationPeriod: formatWorkPlanImplementationPeriod(
+        implementationDay,
+        implementationDay,
+      ),
+      budgetNotRequired: true,
+      layoutMode: "simple",
+    }),
   };
 }
 
@@ -937,9 +1040,101 @@ export function workPlanApprovalSeatLabel(
   return "Approved by";
 }
 
+function validateWorkPlanPersonnel(m: WorkPlanMeta): string | null {
+  const namedPersonnel = m.personnel.filter((p) => p.name.trim());
+  if (namedPersonnel.length === 0) {
+    return "Add at least one person under Personnel Involved.";
+  }
+  if (m.personnelMode === "only_me" && namedPersonnel.length !== 1) {
+    return "Only Me mode allows exactly one person (the requestor).";
+  }
+  for (let i = 0; i < namedPersonnel.length; i++) {
+    const p = namedPersonnel[i]!;
+    if (!p.responsibilityRole.trim()) {
+      return `Responsibility / Role is required for personnel row ${i + 1}.`;
+    }
+  }
+  if (m.driverPresent && !namedPersonnel.some((p) => p.isDriver)) {
+    return "Select at least one driver among Personnel Involved.";
+  }
+  if (m.driverPresent) {
+    const drivers = namedPersonnel.filter((p) => p.isDriver);
+    for (const driver of drivers) {
+      const who = driver.name.trim() || "personnel";
+      if (!(driver.vehicle ?? "").trim()) {
+        return `Enter a vehicle for driver ${who}.`;
+      }
+      if (!(driver.plateNumber ?? "").trim()) {
+        return `Enter a plate number for driver ${who}.`;
+      }
+    }
+  }
+  return null;
+}
+
+function validateWorkPlanApprovals(draft: WorkPlanDraft): string | null {
+  if (draft.approvalLevels.length === 0) {
+    return "Add at least one approver.";
+  }
+  for (const lvl of draft.approvalLevels) {
+    if (!lvl.agentId.trim()) {
+      return "Assign an approver.";
+    }
+  }
+  const ids = draft.approvalLevels.map((l) => l.agentId.trim()).filter(Boolean);
+  if (new Set(ids).size !== ids.length) {
+    return "Each approval seat must be a different person.";
+  }
+  if (!draft.confirmationByAgentId.trim()) {
+    return "Select who will confirm this travel order.";
+  }
+  return null;
+}
+
+function validateWorkPlanGatePassFields(m: WorkPlanMeta): string | null {
+  return validateTravelOrderGatePass(
+    emptyGatePassDraft({
+      included: m.gatePassIncluded === true,
+      estDepartureAt: m.travel?.estDepartureAt ?? "",
+      estArrivalAt: m.travel?.estArrivalAt ?? "",
+    }),
+  );
+}
+
 /** Validate Work Plan create draft. Returns error message or null. */
-export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
-  const m = draft.workPlan;
+export function validateWorkPlanDraft(
+  draft: WorkPlanDraft,
+  options?: ValidateWorkPlanDraftOptions,
+): string | null {
+  const mode = options?.mode === "simple" ? "simple" : "full";
+  const prepared =
+    mode === "simple" ? applyWorkPlanSimpleSubmitDefaults(draft) : draft;
+  const m = prepared.workPlan;
+
+  if (mode === "simple") {
+    if (!m.purposeObjective.trim()) {
+      return "Purpose / Objective is required.";
+    }
+    if (workPlanVenueLabels(m).length === 0) {
+      return "Add at least one location.";
+    }
+    if (!m.requestingParty.trim() || !m.requestingPartySectionId?.trim()) {
+      return "Choose a Requesting Party team.";
+    }
+    if (!m.personInChargeName?.trim() && !m.personInChargeAgentId?.trim()) {
+      return "Person-in-Charge is required.";
+    }
+    // Department / activity / dates are defaulted for Simple submit; still guard empties.
+    if (!m.departmentBusinessUnit.trim()) {
+      return "Department / Business Unit is required.";
+    }
+    const personnelError = validateWorkPlanPersonnel(m);
+    if (personnelError) return personnelError;
+    const gatePassError = validateWorkPlanGatePassFields(m);
+    if (gatePassError) return gatePassError;
+    return validateWorkPlanApprovals(prepared);
+  }
+
   if (!m.departmentBusinessUnit.trim()) {
     return "Department / Business Unit is required.";
   }
@@ -969,34 +1164,8 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
     return "Add at least one location.";
   }
 
-  const namedPersonnel = m.personnel.filter((p) => p.name.trim());
-  if (namedPersonnel.length === 0) {
-    return "Add at least one person under Personnel Involved.";
-  }
-  if (m.personnelMode === "only_me" && namedPersonnel.length !== 1) {
-    return "Only me mode allows exactly one person (the requestor).";
-  }
-  for (let i = 0; i < namedPersonnel.length; i++) {
-    const p = namedPersonnel[i]!;
-    if (!p.responsibilityRole.trim()) {
-      return `Responsibility / Role is required for personnel row ${i + 1}.`;
-    }
-  }
-  if (m.driverPresent && !namedPersonnel.some((p) => p.isDriver)) {
-    return "Select at least one driver among Personnel Involved.";
-  }
-  if (m.driverPresent) {
-    const drivers = namedPersonnel.filter((p) => p.isDriver);
-    for (const driver of drivers) {
-      const who = driver.name.trim() || "personnel";
-      if (!(driver.vehicle ?? "").trim()) {
-        return `Enter a vehicle for driver ${who}.`;
-      }
-      if (!(driver.plateNumber ?? "").trim()) {
-        return `Enter a plate number for driver ${who}.`;
-      }
-    }
-  }
+  const personnelError = validateWorkPlanPersonnel(m);
+  if (personnelError) return personnelError;
 
   if (!m.budgetNotRequired) {
     const filledBudget = m.budgetLines.filter(
@@ -1038,33 +1207,9 @@ export function validateWorkPlanDraft(draft: WorkPlanDraft): string | null {
     }
   }
 
-  // Gate Pass fields are only validated when included (or when data is present).
-  const gatePassError = validateTravelOrderGatePass(
-    emptyGatePassDraft({
-      included: m.gatePassIncluded === true,
-      estDepartureAt: m.travel?.estDepartureAt ?? "",
-      estArrivalAt: m.travel?.estArrivalAt ?? "",
-    }),
-  );
+  const gatePassError = validateWorkPlanGatePassFields(m);
   if (gatePassError) return gatePassError;
-
-  if (draft.approvalLevels.length === 0) {
-    return "Add at least one approver.";
-  }
-  for (const lvl of draft.approvalLevels) {
-    if (!lvl.agentId.trim()) {
-      return "Assign an approver.";
-    }
-  }
-  const ids = draft.approvalLevels.map((l) => l.agentId.trim()).filter(Boolean);
-  if (new Set(ids).size !== ids.length) {
-    return "Each approval seat must be a different person.";
-  }
-  if (!draft.confirmationByAgentId.trim()) {
-    return "Select who will confirm this travel order.";
-  }
-
-  return null;
+  return validateWorkPlanApprovals(prepared);
 }
 
 /** Normalize meta before persist (totals, trim empty trailing rows). */
@@ -1168,5 +1313,6 @@ export function normalizeWorkPlanMetaForStore(
     gatePassIncluded,
     travel,
     tripTicket: false,
+    layoutMode: normalizeWorkPlanLayoutMode(meta.layoutMode),
   });
 }

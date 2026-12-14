@@ -1170,6 +1170,7 @@ export function travelOrderDraftToFieldAssignmentPayload(input: {
       title: mainTask.replace(/\s+/g, " ").toUpperCase() || "TRAVEL ORDER",
       mainTask,
       orderRequest,
+      layoutMode: wp.layoutMode === "simple" ? "simple" : "full",
       workPlanJson: JSON.stringify(wp.workPlan),
       approvalLevels: JSON.stringify(
         wp.approvalLevels.map((lvl) => ({

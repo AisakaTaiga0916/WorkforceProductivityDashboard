@@ -28,9 +28,11 @@ import {
   removeTravelOrderUploadDir,
 } from "@/modules/work-plans/travel-order-uploads";
 import {
+  applyWorkPlanSimpleSubmitDefaults,
   deriveWorkPlanOrderRequest,
   emptyWorkPlanDraft,
   emptyWorkPlanMeta,
+  normalizeWorkPlanLayoutMode,
   normalizeWorkPlanMetaForStore,
   validateWorkPlanDraft,
   workPlanVenueLabels,
@@ -138,12 +140,27 @@ export async function POST(req: Request) {
   const confirmationByAgentId = String(
     form.get("confirmationByAgentId") ?? "",
   ).trim();
-  const draft = emptyWorkPlanDraft({
+  const layoutMode =
+    normalizeWorkPlanLayoutMode(form.get("layoutMode")) ?? "full";
+  let draft = emptyWorkPlanDraft({
     workPlan: workPlanParsed,
     approvalLevels: approvalLevelsDraft,
     confirmationByAgentId,
+    layoutMode,
   });
-  const validationError = validateWorkPlanDraft(draft);
+  if (layoutMode === "simple") {
+    draft = applyWorkPlanSimpleSubmitDefaults(draft);
+  } else {
+    draft = {
+      ...draft,
+      layoutMode: "full",
+      workPlan: emptyWorkPlanMeta({
+        ...draft.workPlan,
+        layoutMode: "full",
+      }),
+    };
+  }
+  const validationError = validateWorkPlanDraft(draft, { mode: layoutMode });
   if (validationError) {
     return NextResponse.json({ error: validationError }, { status: 400 });
   }

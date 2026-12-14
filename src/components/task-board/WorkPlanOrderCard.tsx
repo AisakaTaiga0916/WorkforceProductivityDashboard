@@ -25,6 +25,7 @@ import {
   displayWorkPlanImplementationPeriod,
   formatWorkPlanAmount,
   isWorkPlanOrder,
+  isWorkPlanTripTicketLayout,
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
@@ -99,6 +100,7 @@ export function WorkPlanOrderCard({
 }: WorkPlanOrderCardProps) {
   if (!isWorkPlanOrder(order) || !order.workPlanMeta) return null;
   const meta: WorkPlanMeta = order.workPlanMeta;
+  const tripTicketLayout = isWorkPlanTripTicketLayout(meta);
   const showDetails = view !== "approvals";
   const showApprovals = view !== "details";
   const levels = order.approvalLevels ?? [];
@@ -141,21 +143,28 @@ export function WorkPlanOrderCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-orange-800 dark:text-orange-200">
-            Travel Order for Management Approval
+            {tripTicketLayout
+              ? "Trip Ticket"
+              : "Travel Order for Management Approval"}
           </p>
           <p className="mt-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {order.orderRequest || "Travel Order"}
+            {order.orderRequest ||
+              (tripTicketLayout ? "Trip Ticket" : "Travel Order")}
           </p>
           <p className="mt-0.5 text-xs text-zinc-500">
             Status: {order.status}
             {order.kpiTitle ? ` · ${order.kpiTitle}` : ""}
           </p>
           <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span>
-              {displayWorkPlanImplementationPeriod(meta) || "Period —"}
-            </span>
+            {!tripTicketLayout ? (
+              <span>
+                {displayWorkPlanImplementationPeriod(meta) || "Period —"}
+              </span>
+            ) : null}
             <span>{personnelCount} personnel</span>
-            <span>Budget ₱{meta.totalEstimatedBudget || "0.00"}</span>
+            {!tripTicketLayout ? (
+              <span>Budget ₱{meta.totalEstimatedBudget || "0.00"}</span>
+            ) : null}
             <span>
               Approvals {approvedCount} of {Math.max(levels.length, 1)}
             </span>
@@ -184,77 +193,144 @@ export function WorkPlanOrderCard({
 
       {showDetails ? (
         <>
-          <Section title="I. General Information">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field
-                label="Department / Business Unit"
-                value={meta.departmentBusinessUnit}
-              />
-              <Field label="Requesting Party" value={meta.requestingParty} />
-              <Field
-                label="Person-in-Charge"
-                value={meta.personInChargeName || meta.personInChargeAgentId}
-              />
-              <Field label="Date Prepared" value={meta.datePrepared} />
-              {meta.budgetRequiredBy?.trim() ? (
+          {tripTicketLayout ? (
+            <>
+              <Section title="Purpose">
                 <Field
-                  label="Budget Required By"
-                  value={meta.budgetRequiredBy}
+                  label="Purpose / Objective"
+                  value={meta.purposeObjective}
                 />
-              ) : null}
-            </div>
-          </Section>
-
-          <Section title="II. Travel Order Details">
-            <Field label="Activity" value={meta.activityProposedWorkPlan} />
-            {meta.activityDetail?.trim() ? (
-              <Field label="Detail" value={meta.activityDetail} />
-            ) : null}
-            <Field label="Purpose / Objective" value={meta.purposeObjective} />
-            <Field
-              label="Implementation"
-              value={displayWorkPlanImplementationPeriod(meta)}
-            />
-            {(order.locations?.length ?? 0) === 0 ? (
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
-                  Locations
-                </p>
-                <ul className="mt-1 space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
-                  {(meta.venues?.length ? meta.venues : [])
-                    .filter((v) => v.label.trim())
-                    .map((v, i) => {
-                      const when = [v.startAt, v.endAt]
-                        .map((d) => d.trim())
-                        .filter(Boolean)
-                        .join(" – ");
-                      return (
-                        <li key={`loc-${i}`}>
-                          {v.label.trim()}
-                          {when ? ` · ${when}` : ""}
-                        </li>
-                      );
-                    })}
-                  {(meta.venues ?? []).filter((v) => v.label.trim()).length ===
-                  0 ? (
-                    <li>
-                      {workPlanVenueLabels(meta).join(", ") ||
-                        meta.venueLocation ||
-                        "—"}
-                    </li>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Requesting Party"
+                    value={meta.requestingParty}
+                  />
+                  <Field
+                    label="Person-in-Charge"
+                    value={
+                      meta.personInChargeName || meta.personInChargeAgentId
+                    }
+                  />
+                </div>
+              </Section>
+              <Section title="Locations">
+                {(order.locations?.length ?? 0) === 0 ? (
+                  <ul className="space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
+                    {(meta.venues?.length ? meta.venues : [])
+                      .filter((v) => v.label.trim())
+                      .map((v, i) => (
+                        <li key={`tt-loc-${i}`}>{v.label.trim()}</li>
+                      ))}
+                    {(meta.venues ?? []).filter((v) => v.label.trim())
+                      .length === 0 ? (
+                      <li>
+                        {workPlanVenueLabels(meta).join(", ") ||
+                          meta.venueLocation ||
+                          "—"}
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  <ul className="space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
+                    {order.locations!.map((loc, i) => (
+                      <li key={`tt-order-loc-${loc.id || i}`}>
+                        {loc.label?.trim() || `Location ${i + 1}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Section>
+            </>
+          ) : (
+            <>
+              <Section title="I. General Information">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Department / Business Unit"
+                    value={meta.departmentBusinessUnit}
+                  />
+                  <Field
+                    label="Requesting Party"
+                    value={meta.requestingParty}
+                  />
+                  <Field
+                    label="Person-in-Charge"
+                    value={
+                      meta.personInChargeName || meta.personInChargeAgentId
+                    }
+                  />
+                  <Field label="Date Prepared" value={meta.datePrepared} />
+                  {meta.budgetRequiredBy?.trim() ? (
+                    <Field
+                      label="Budget Required By"
+                      value={meta.budgetRequiredBy}
+                    />
                   ) : null}
-                </ul>
-              </div>
-            ) : null}
-            {meta.expectedOutcome?.trim() ? (
-              <Field
-                label="Expected Outcome / Deliverable"
-                value={meta.expectedOutcome}
-              />
-            ) : null}
-          </Section>
+                </div>
+              </Section>
 
-          <Section title="III. Personnel Involved">
+              <Section title="II. Travel Order Details">
+                <Field
+                  label="Activity"
+                  value={meta.activityProposedWorkPlan}
+                />
+                {meta.activityDetail?.trim() ? (
+                  <Field label="Detail" value={meta.activityDetail} />
+                ) : null}
+                <Field
+                  label="Purpose / Objective"
+                  value={meta.purposeObjective}
+                />
+                <Field
+                  label="Implementation"
+                  value={displayWorkPlanImplementationPeriod(meta)}
+                />
+                {(order.locations?.length ?? 0) === 0 ? (
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
+                      Locations
+                    </p>
+                    <ul className="mt-1 space-y-1 text-sm text-zinc-900 dark:text-zinc-100">
+                      {(meta.venues?.length ? meta.venues : [])
+                        .filter((v) => v.label.trim())
+                        .map((v, i) => {
+                          const when = [v.startAt, v.endAt]
+                            .map((d) => d.trim())
+                            .filter(Boolean)
+                            .join(" – ");
+                          return (
+                            <li key={`loc-${i}`}>
+                              {v.label.trim()}
+                              {when ? ` · ${when}` : ""}
+                            </li>
+                          );
+                        })}
+                      {(meta.venues ?? []).filter((v) => v.label.trim())
+                        .length === 0 ? (
+                        <li>
+                          {workPlanVenueLabels(meta).join(", ") ||
+                            meta.venueLocation ||
+                            "—"}
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
+                ) : null}
+                {meta.expectedOutcome?.trim() ? (
+                  <Field
+                    label="Expected Outcome / Deliverable"
+                    value={meta.expectedOutcome}
+                  />
+                ) : null}
+              </Section>
+            </>
+          )}
+
+          <Section
+            title={
+              tripTicketLayout ? "Personnel" : "III. Personnel Involved"
+            }
+          >
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-xs">
                 <thead>
@@ -330,67 +406,79 @@ export function WorkPlanOrderCard({
             </p>
           </Section>
 
-          <Section title="IV. Budget">
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-xs">
-                <thead>
-                  <tr className="text-zinc-500">
-                    <th className="py-1 pr-2">Particulars / Expense</th>
-                    <th className="py-1 pr-2">Basis / Quantity</th>
-                    <th className="py-1">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {meta.budgetLines.map((line, i) => (
-                    <tr
-                      key={`b-${i}`}
-                      className="border-t border-zinc-200 dark:border-zinc-700"
-                    >
-                      <td className="py-1.5 pr-2">{line.particulars || "—"}</td>
-                      <td className="py-1.5 pr-2">
-                        {line.basisQuantity || "—"}
-                      </td>
-                      <td className="py-1.5">₱{line.amount || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="text-sm font-semibold">
-              TOTAL ESTIMATED BUDGET: ₱
-              {meta.totalEstimatedBudget || formatWorkPlanAmount(0) || "0.00"}
-            </p>
-          </Section>
+          {!tripTicketLayout ? (
+            <>
+              <Section title="IV. Budget">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-left text-xs">
+                    <thead>
+                      <tr className="text-zinc-500">
+                        <th className="py-1 pr-2">Particulars / Expense</th>
+                        <th className="py-1 pr-2">Basis / Quantity</th>
+                        <th className="py-1">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {meta.budgetLines.map((line, i) => (
+                        <tr
+                          key={`b-${i}`}
+                          className="border-t border-zinc-200 dark:border-zinc-700"
+                        >
+                          <td className="py-1.5 pr-2">
+                            {line.particulars || "—"}
+                          </td>
+                          <td className="py-1.5 pr-2">
+                            {line.basisQuantity || "—"}
+                          </td>
+                          <td className="py-1.5">₱{line.amount || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-sm font-semibold">
+                  TOTAL ESTIMATED BUDGET: ₱
+                  {meta.totalEstimatedBudget ||
+                    formatWorkPlanAmount(0) ||
+                    "0.00"}
+                </p>
+              </Section>
 
-          <Section title="V. Justification">
-            <Field label="Justification" value={meta.justification} />
-          </Section>
+              <Section title="V. Justification">
+                <Field label="Justification" value={meta.justification} />
+              </Section>
 
-          <Section title="VI. Expected Results / Key Deliverables">
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-xs">
-                <thead>
-                  <tr className="text-zinc-500">
-                    <th className="py-1 pr-2">No.</th>
-                    <th className="py-1 pr-2">Expected Result / Deliverable</th>
-                    <th className="py-1">Target Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {meta.expectedResults.map((row, i) => (
-                    <tr
-                      key={`r-${i}`}
-                      className="border-t border-zinc-200 dark:border-zinc-700"
-                    >
-                      <td className="py-1.5 pr-2">{i + 1}</td>
-                      <td className="py-1.5 pr-2">{row.deliverable || "—"}</td>
-                      <td className="py-1.5">{row.targetDate || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Section>
+              <Section title="VI. Expected Results / Key Deliverables">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-left text-xs">
+                    <thead>
+                      <tr className="text-zinc-500">
+                        <th className="py-1 pr-2">No.</th>
+                        <th className="py-1 pr-2">
+                          Expected Result / Deliverable
+                        </th>
+                        <th className="py-1">Target Date</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {meta.expectedResults.map((row, i) => (
+                        <tr
+                          key={`r-${i}`}
+                          className="border-t border-zinc-200 dark:border-zinc-700"
+                        >
+                          <td className="py-1.5 pr-2">{i + 1}</td>
+                          <td className="py-1.5 pr-2">
+                            {row.deliverable || "—"}
+                          </td>
+                          <td className="py-1.5">{row.targetDate || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Section>
+            </>
+          ) : null}
 
           {meta.gatePassIncluded || meta.includesTravel ? (
             <Section title="Travel details">
@@ -459,7 +547,11 @@ export function WorkPlanOrderCard({
 
       {showApprovals ? (
         <>
-          <Section title="VII. Management Approval">
+          <Section
+            title={
+              tripTicketLayout ? "Approvals" : "VII. Management Approval"
+            }
+          >
             <div
               className={cn(
                 travelOrderApprovalGridClass(Math.max(levels.length, 1)),

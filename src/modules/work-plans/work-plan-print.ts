@@ -12,6 +12,7 @@ import {
   displayWorkPlanImplementationPeriod,
   formatWorkPlanAmount,
   isWorkPlanOrder,
+  isWorkPlanTripTicketLayout,
   sumWorkPlanBudgetLines,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
@@ -30,6 +31,8 @@ export type WorkPlanPrintModel = {
   title: string;
   status: string;
   createdAtLabel: string;
+  /** Trip Ticket (simple) print omits full Work Plan sections. */
+  tripTicketLayout: boolean;
   general: WorkPlanPrintField[];
   details: WorkPlanPrintField[];
   personnel: Array<{ name: string; position: string; role: string }>;
@@ -119,41 +122,64 @@ export function workPlanFinalPrintBlockedReason(order: {
 export function buildWorkPlanPrintModel(order: TravelOrderDto): WorkPlanPrintModel | null {
   if (!isWorkPlanOrder(order) || !order.workPlanMeta) return null;
   const meta = order.workPlanMeta as WorkPlanMeta;
-
-  const general: WorkPlanPrintField[] = [
-    { label: "Department / Business Unit", value: meta.departmentBusinessUnit },
-    { label: "Requesting Party", value: meta.requestingParty },
-    {
-      label: "Person-in-Charge",
-      value: meta.personInChargeName || meta.personInChargeAgentId || "",
-    },
-    { label: "Date Prepared", value: meta.datePrepared },
-    ...(meta.budgetRequiredBy?.trim()
-      ? [{ label: "Budget Required By", value: meta.budgetRequiredBy }]
-      : []),
-  ];
+  const tripTicketLayout = isWorkPlanTripTicketLayout(meta);
 
   const locationLines = (meta.venues ?? [])
     .map((v) => v.label.trim())
     .filter(Boolean);
-  const details: WorkPlanPrintField[] = [
-    { label: "Activity", value: meta.activityProposedWorkPlan },
-    ...(meta.activityDetail?.trim()
-      ? [{ label: "Detail", value: meta.activityDetail }]
-      : []),
-    { label: "Purpose / Objective", value: meta.purposeObjective },
-    {
-      label: "Implementation",
-      value: displayWorkPlanImplementationPeriod(meta),
-    },
-    {
-      label: "Locations",
-      value: locationLines.join("\n") || meta.venueLocation,
-    },
-    ...(meta.expectedOutcome?.trim()
-      ? [{ label: "Expected Outcome / Deliverable", value: meta.expectedOutcome }]
-      : []),
-  ];
+
+  const general: WorkPlanPrintField[] = tripTicketLayout
+    ? [
+        { label: "Requesting Party", value: meta.requestingParty },
+        {
+          label: "Person-in-Charge",
+          value: meta.personInChargeName || meta.personInChargeAgentId || "",
+        },
+      ]
+    : [
+        { label: "Department / Business Unit", value: meta.departmentBusinessUnit },
+        { label: "Requesting Party", value: meta.requestingParty },
+        {
+          label: "Person-in-Charge",
+          value: meta.personInChargeName || meta.personInChargeAgentId || "",
+        },
+        { label: "Date Prepared", value: meta.datePrepared },
+        ...(meta.budgetRequiredBy?.trim()
+          ? [{ label: "Budget Required By", value: meta.budgetRequiredBy }]
+          : []),
+      ];
+
+  const details: WorkPlanPrintField[] = tripTicketLayout
+    ? [
+        { label: "Purpose / Objective", value: meta.purposeObjective },
+        {
+          label: "Locations",
+          value: locationLines.join("\n") || meta.venueLocation,
+        },
+      ]
+    : [
+        { label: "Activity", value: meta.activityProposedWorkPlan },
+        ...(meta.activityDetail?.trim()
+          ? [{ label: "Detail", value: meta.activityDetail }]
+          : []),
+        { label: "Purpose / Objective", value: meta.purposeObjective },
+        {
+          label: "Implementation",
+          value: displayWorkPlanImplementationPeriod(meta),
+        },
+        {
+          label: "Locations",
+          value: locationLines.join("\n") || meta.venueLocation,
+        },
+        ...(meta.expectedOutcome?.trim()
+          ? [
+              {
+                label: "Expected Outcome / Deliverable",
+                value: meta.expectedOutcome,
+              },
+            ]
+          : []),
+      ];
 
   const personnel = meta.personnel
     .filter((p) => p.name.trim())
@@ -163,15 +189,18 @@ export function buildWorkPlanPrintModel(order: TravelOrderDto): WorkPlanPrintMod
       role: p.responsibilityRole,
     }));
 
-  const budgetLines = meta.budgetLines.map((l) => ({
-    particulars: l.particulars,
-    basis: l.basisQuantity,
-    amount: l.amount,
-  }));
-  const budgetTotal =
-    meta.totalEstimatedBudget ||
-    formatWorkPlanAmount(sumWorkPlanBudgetLines(meta.budgetLines)) ||
-    "0.00";
+  const budgetLines = tripTicketLayout
+    ? []
+    : meta.budgetLines.map((l) => ({
+        particulars: l.particulars,
+        basis: l.basisQuantity,
+        amount: l.amount,
+      }));
+  const budgetTotal = tripTicketLayout
+    ? ""
+    : meta.totalEstimatedBudget ||
+      formatWorkPlanAmount(sumWorkPlanBudgetLines(meta.budgetLines)) ||
+      "0.00";
 
   const approvals: WorkPlanPrintApproval[] = (order.approvalLevels ?? []).map((lvl) => {
     const done = Boolean(lvl.approvedAt);
@@ -196,18 +225,21 @@ export function buildWorkPlanPrintModel(order: TravelOrderDto): WorkPlanPrintMod
   }
 
   return {
-    title: order.orderRequest || "Work Plan",
+    title: order.orderRequest || (tripTicketLayout ? "Trip Ticket" : "Work Plan"),
     status: order.status,
     createdAtLabel: formatWhen(order.createdAt) || "—",
+    tripTicketLayout,
     general,
     details,
     personnel,
     budgetLines,
     budgetTotal,
-    justification: meta.justification || "",
-    expectedResults: (meta.expectedResults ?? [])
-      .filter((r) => r.deliverable.trim() || r.targetDate.trim())
-      .map((r) => ({ deliverable: r.deliverable, targetDate: r.targetDate })),
+    justification: tripTicketLayout ? "" : meta.justification || "",
+    expectedResults: tripTicketLayout
+      ? []
+      : (meta.expectedResults ?? [])
+          .filter((r) => r.deliverable.trim() || r.targetDate.trim())
+          .map((r) => ({ deliverable: r.deliverable, targetDate: r.targetDate })),
     approvals,
   };
 }
@@ -245,9 +277,12 @@ export function buildWorkPlanPrintHtml(model: WorkPlanPrintModel): string {
     `border="1" cellspacing="0" cellpadding="4" class="items" ` +
     `style="width:100%;border-collapse:collapse;border:1px solid #111;margin:6px 0 12px"`;
 
+  const tripTicket = model.tripTicketLayout === true;
   const personnel =
     model.personnel.length > 0
-      ? `<section class="wp-section"><h2>III. Personnel Involved</h2><table ${tableOpen}><thead><tr>${th(
+      ? `<section class="wp-section"><h2>${
+          tripTicket ? "Personnel" : "III. Personnel Involved"
+        }</h2><table ${tableOpen}><thead><tr>${th(
           "Name",
         )}${th("Position / Dept")}${th("Role")}</tr></thead><tbody>${model.personnel
           .map(
@@ -257,29 +292,32 @@ export function buildWorkPlanPrintHtml(model: WorkPlanPrintModel): string {
           .join("")}</tbody></table></section>`
       : "";
 
-  const budget = `<section class="wp-section"><h2>IV. Estimated Budget</h2><table ${tableOpen}><thead><tr>${th(
-    "Particulars",
-  )}${th("Basis / Qty")}${th("Amount")}</tr></thead><tbody>${
-    model.budgetLines.length
-      ? model.budgetLines
-          .map(
-            (l) =>
-              `<tr>${td(l.particulars)}${td(l.basis)}${td(l.amount)}</tr>`,
-          )
-          .join("")
-      : `<tr>${td("—", 'colspan="3"')}</tr>`
-  }</tbody></table><p class="wp-total"><strong>Total estimated budget:</strong> ₱${cell(
-    model.budgetTotal,
-  )}</p></section>`;
+  const budget = tripTicket
+    ? ""
+    : `<section class="wp-section"><h2>IV. Estimated Budget</h2><table ${tableOpen}><thead><tr>${th(
+        "Particulars",
+      )}${th("Basis / Qty")}${th("Amount")}</tr></thead><tbody>${
+        model.budgetLines.length
+          ? model.budgetLines
+              .map(
+                (l) =>
+                  `<tr>${td(l.particulars)}${td(l.basis)}${td(l.amount)}</tr>`,
+              )
+              .join("")
+          : `<tr>${td("—", 'colspan="3"')}</tr>`
+      }</tbody></table><p class="wp-total"><strong>Total estimated budget:</strong> ₱${cell(
+        model.budgetTotal,
+      )}</p></section>`;
 
-  const justification = model.justification.trim()
-    ? `<section class="wp-section"><h2>V. Justification</h2><div class="notes">${escapeHtml(
-        model.justification.trim(),
-      )}</div></section>`
-    : "";
+  const justification =
+    !tripTicket && model.justification.trim()
+      ? `<section class="wp-section"><h2>V. Justification</h2><div class="notes">${escapeHtml(
+          model.justification.trim(),
+        )}</div></section>`
+      : "";
 
   const results =
-    model.expectedResults.length > 0
+    !tripTicket && model.expectedResults.length > 0
       ? `<section class="wp-section"><h2>VI. Expected Results</h2><table ${tableOpen}><thead><tr>${th(
           "Deliverable",
         )}${th("Target date")}</tr></thead><tbody>${model.expectedResults
@@ -335,7 +373,9 @@ export function buildWorkPlanPrintHtml(model: WorkPlanPrintModel): string {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>${escapeHtml(model.title)} — Work Plan print</title>
+  <title>${escapeHtml(model.title)} — ${
+    tripTicket ? "Trip Ticket" : "Work Plan"
+  } print</title>
   <style>${TICKET_PRINT_STYLES}
 ${extraStyles}</style>
 </head>
@@ -344,15 +384,28 @@ ${extraStyles}</style>
     <div class="header">
       <div>
         <div class="ticket-no">${escapeHtml(model.title)}</div>
-        <div class="type">Work Plan for Management Approval</div>
+        <div class="type">${
+          tripTicket
+            ? "Trip Ticket"
+            : "Work Plan for Management Approval"
+        }</div>
       </div>
       <div class="meta-right">
         <div>${escapeHtml(model.createdAtLabel)}</div>
         <div><span class="badge">${escapeHtml(model.status)}</span></div>
       </div>
     </div>
-    ${fieldsHtml("I. General Information", model.general)}
-    ${fieldsHtml("II. Travel Order Details", model.details)}
+    ${
+      tripTicket
+        ? `${fieldsHtml("Purpose", model.details)}${fieldsHtml(
+            "Requesting Party & PIC",
+            model.general,
+          )}`
+        : `${fieldsHtml("I. General Information", model.general)}${fieldsHtml(
+            "II. Travel Order Details",
+            model.details,
+          )}`
+    }
     ${personnel}
     ${budget}
     ${justification}
@@ -360,7 +413,9 @@ ${extraStyles}</style>
     ${approvals}
     <div class="footer">Printed ${escapeHtml(
       new Date().toLocaleString(),
-    )} · Work Plan final approved copy</div>
+    )} · ${
+      tripTicket ? "Trip Ticket" : "Work Plan"
+    } final approved copy</div>
   </div>
 </body>
 </html>`;

@@ -21,6 +21,11 @@ type Props = {
   meta: WorkPlanMeta;
   agents: AgentOpt[];
   disabled?: boolean;
+  /**
+   * `simple` — Requesting Party + PIC only (department/dates stay in the model).
+   * `full` — existing General chrome.
+   */
+  variant?: "full" | "simple";
   /** Soft seed from org-chart path / shell (never overwrites non-empty fields). */
   requestorDefaults?: WorkPlanRequestorDefaults | null;
   onChange: (next: WorkPlanMeta) => void;
@@ -65,9 +70,11 @@ export function WorkPlanGeneralSection({
   meta,
   agents,
   disabled = false,
+  variant = "full",
   requestorDefaults = null,
   onChange,
 }: Props) {
+  const simple = variant === "simple";
   const [companies, setCompanies] = useState<CompanyOpt[]>([]);
   const [sections, setSections] = useState<SectionOpt[]>([]);
   const [loadHint, setLoadHint] = useState<string | null>(null);
@@ -307,42 +314,44 @@ export function WorkPlanGeneralSection({
         <p className="text-xs text-amber-700 dark:text-amber-300">{loadHint}</p>
       ) : null}
 
-      <label className="block space-y-1.5">
-        <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          Department / Business Unit <span className="text-rose-600">*</span>
-        </span>
-        <select
-          className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
-          value={companyId}
-          disabled={disabled || loadingLists}
-          onChange={(e) => {
-            const id = e.target.value;
-            const company = companyOptions.find((c) => c.id === id);
-            const nextSectionStillValid =
-              !id ||
-              !sectionId ||
-              sections.some(
-                (s) =>
-                  s.id === sectionId &&
-                  (!s.companyTeamId || s.companyTeamId === id),
-              );
-            patch({
-              departmentCompanyTeamId: id || null,
-              departmentBusinessUnit: company?.name ?? "",
-              ...(nextSectionStillValid
-                ? {}
-                : { requestingPartySectionId: null, requestingParty: "" }),
-            });
-          }}
-        >
-          <option value="">{companyPlaceholder}</option>
-          {companyOptions.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {!simple ? (
+        <label className="block space-y-1.5">
+          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            Department / Business Unit <span className="text-rose-600">*</span>
+          </span>
+          <select
+            className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+            value={companyId}
+            disabled={disabled || loadingLists}
+            onChange={(e) => {
+              const id = e.target.value;
+              const company = companyOptions.find((c) => c.id === id);
+              const nextSectionStillValid =
+                !id ||
+                !sectionId ||
+                sections.some(
+                  (s) =>
+                    s.id === sectionId &&
+                    (!s.companyTeamId || s.companyTeamId === id),
+                );
+              patch({
+                departmentCompanyTeamId: id || null,
+                departmentBusinessUnit: company?.name ?? "",
+                ...(nextSectionStillValid
+                  ? {}
+                  : { requestingPartySectionId: null, requestingParty: "" }),
+              });
+            }}
+          >
+            <option value="">{companyPlaceholder}</option>
+            {companyOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
       <label className="block space-y-1.5">
         <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
@@ -369,7 +378,11 @@ export function WorkPlanGeneralSection({
           ))}
         </select>
         <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
-          Choose a team you belong to or a team that reports to you.
+          {simple
+            ? sectionOptions.length <= 1
+              ? "Your team is used as Requesting Party when only one applies."
+              : "Pick a team you belong to. Path recommendations follow this party."
+            : "Choose a team you belong to or a team that reports to you."}
         </span>
       </label>
 
@@ -393,36 +406,40 @@ export function WorkPlanGeneralSection({
           }}
         />
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Used for personnel and position budget defaults.
+          {simple
+            ? "Defaults from the Requesting Party when available; you can change it."
+            : "Used for personnel and position budget defaults."}
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-            Date Prepared <span className="text-rose-600">*</span>
-          </span>
-          <DatePickerField
-            value={meta.datePrepared}
-            disabled={disabled}
-            onChange={(e) => patch({ datePrepared: e.target.value })}
-          />
-        </label>
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-            Budget Required By{" "}
-            <span className="font-normal text-zinc-500">(optional)</span>
-          </span>
-          <DatePickerField
-            value={meta.budgetRequiredBy}
-            disabled={disabled}
-            onChange={(e) => patch({ budgetRequiredBy: e.target.value })}
-          />
-          <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
-            Not required when the Budget step is skipped.
-          </span>
-        </label>
-      </div>
+      {!simple ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              Date Prepared <span className="text-rose-600">*</span>
+            </span>
+            <DatePickerField
+              value={meta.datePrepared}
+              disabled={disabled}
+              onChange={(e) => patch({ datePrepared: e.target.value })}
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              Budget Required By{" "}
+              <span className="font-normal text-zinc-500">(optional)</span>
+            </span>
+            <DatePickerField
+              value={meta.budgetRequiredBy}
+              disabled={disabled}
+              onChange={(e) => patch({ budgetRequiredBy: e.target.value })}
+            />
+            <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
+              Not required when the Budget step is skipped.
+            </span>
+          </label>
+        </div>
+      ) : null}
     </div>
   );
 }

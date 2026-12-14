@@ -7,7 +7,7 @@ import { TravelOrderGatePassFields } from "@/components/task-board/TravelOrderGa
 import { WorkPlanApprovalRecommendationGuide } from "@/components/task-board/WorkPlanApprovalRecommendationGuide";
 import { WorkPlanFormFields } from "@/components/task-board/WorkPlanFormFields";
 import { WorkPlanSectionChecklist } from "@/components/task-board/WorkPlanSectionChecklist";
-import { CompanyUserSearchField } from "@/components/tickets/CompanyUserSearchField";
+import { WorkPlanSimpleIntake } from "@/components/task-board/WorkPlanSimpleIntake";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -40,6 +40,7 @@ import {
 import {
   WORK_PLAN_APPROVAL_TOP_ORG_LAYER,
   WORK_PLAN_WIZARD_STEPS,
+  applyWorkPlanSimpleSubmitDefaults,
   buildWorkPlanApprovalLevelsFromSeats,
   deriveWorkPlanOrderRequest,
   emptyWorkPlanDraft,
@@ -52,6 +53,7 @@ import {
   uniqueWorkPlanApprovalPathSeats,
   validateWorkPlanDraft,
   type WorkPlanDraft,
+  type WorkPlanLayoutMode,
   type WorkPlanSectionId,
 } from "@/modules/work-plans/work-plan";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
@@ -136,6 +138,9 @@ export function TravelOrderRequestModal({
   const autoPicAgentIdRef = useRef("");
   const autoPicPartySectionIdRef = useRef("");
   /** Gate Pass is the single source of truth for the optional gate fields. */
+  const layoutMode: WorkPlanLayoutMode =
+    draft.layoutMode === "simple" ? "simple" : "full";
+  const isSimpleLayout = layoutMode === "simple";
   const gatePassIncluded = draft.workPlan.gatePassIncluded === true;
   const gatePassDraft: TravelOrderGatePassDraft = emptyGatePassDraft({
     included: gatePassIncluded,
@@ -782,7 +787,21 @@ export function TravelOrderRequestModal({
     });
   }, [orgPath]);
 
+  function setLayoutMode(mode: WorkPlanLayoutMode) {
+    setDraft((prev) => {
+      if (prev.layoutMode === mode) return prev;
+      return { ...prev, layoutMode: mode };
+    });
+    if (mode === "full") {
+      const incomplete = firstIncompleteStepId();
+      setWizardStepId(incomplete ?? "general");
+    }
+    setError(null);
+  }
+
   async function submit() {
+    const layoutMode: WorkPlanLayoutMode =
+      draft.layoutMode === "simple" ? "simple" : "full";
     // Ensure seat structure exists before validate when org path loaded but levels empty.
     let draftToValidate = draft;
     if (draft.approvalLevels.length === 0 && orgPath?.seats?.length) {
@@ -799,11 +818,30 @@ export function TravelOrderRequestModal({
       setDraft(draftToValidate);
     }
 
-    const validationError = validateWorkPlanDraft(draftToValidate);
+    if (layoutMode === "simple") {
+      draftToValidate = applyWorkPlanSimpleSubmitDefaults(draftToValidate);
+      setDraft(draftToValidate);
+    } else {
+      draftToValidate = {
+        ...draftToValidate,
+        layoutMode: "full",
+        workPlan: {
+          ...draftToValidate.workPlan,
+          layoutMode: "full",
+        },
+      };
+      setDraft(draftToValidate);
+    }
+
+    const validationError = validateWorkPlanDraft(draftToValidate, {
+      mode: layoutMode,
+    });
     if (validationError) {
       setError(validationError);
-      const incomplete = firstIncompleteStepId();
-      if (incomplete) setWizardStepId(incomplete);
+      if (layoutMode === "full") {
+        const incomplete = firstIncompleteStepId();
+        if (incomplete) setWizardStepId(incomplete);
+      }
       return;
     }
 
@@ -819,6 +857,7 @@ export function TravelOrderRequestModal({
       );
       form.set("mainTask", effectiveMainTask.trim());
       form.set("orderRequest", orderRequest);
+      form.set("layoutMode", layoutMode);
       form.set("workPlanJson", JSON.stringify(draftToValidate.workPlan));
       form.set(
         "approvalLevels",
@@ -1024,16 +1063,50 @@ export function TravelOrderRequestModal({
       ) : null}
 
       <div className="-mx-1 space-y-3 border-b border-zinc-200 bg-white px-3 py-3 dark:border-zinc-800 dark:bg-zinc-950">
+        <div
+          className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-900"
+          role="group"
+          aria-label="Work Plan layout"
+        >
+          {(
+            [
+              { id: "simple", label: "Trip Ticket" },
+              { id: "full", label: "Work Plan" },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              disabled={busy}
+              onClick={() => setLayoutMode(option.id)}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
+                layoutMode === option.id
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-zinc-50"
+                  : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
           <div className="min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
             <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              Activity
+              {isSimpleLayout ? "Purpose" : "Activity"}
             </span>
             <p
               className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-              title={draft.workPlan.activityProposedWorkPlan}
+              title={
+                isSimpleLayout
+                  ? draft.workPlan.purposeObjective
+                  : draft.workPlan.activityProposedWorkPlan
+              }
             >
-              {draft.workPlan.activityProposedWorkPlan.trim() || "Not set"}
+              {(isSimpleLayout
+                ? draft.workPlan.purposeObjective
+                : draft.workPlan.activityProposedWorkPlan
+              ).trim() || "Not set"}
             </p>
           </div>
           <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
@@ -1062,134 +1135,238 @@ export function TravelOrderRequestModal({
               {approversFilled}/{approversTotal} required
             </p>
           </div>
-        </div>{" "}
-        <div className="h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-          <div
-            className="h-full rounded-full bg-orange-600 transition-[width]"
-            style={{ width: `${wizardProgress}%` }}
-          />
         </div>
-        <WorkPlanSectionChecklist
-          completeById={completeById}
-          activeId={wizardStep.id}
-          onSelect={goToStep}
-        />
-      </div>
-      <div className="space-y-3">
-        <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-orange-700 dark:text-orange-300">
-          {wizardStep.title}
-        </h3>
-
-        {wizardStep.id === "general" ||
-        wizardStep.id === "details" ||
-        wizardStep.id === "people" ||
-        wizardStep.id === "budget" ||
-        wizardStep.id === "justification" ||
-        wizardStep.id === "results" ? (
-          <WorkPlanFormFields
-            meta={draft.workPlan}
-            agents={allAgents}
-            refreshRoster={refreshWorkPlanRoster}
-            disabled={busy}
-            requestor={requestorAgent}
-            requestorDefaults={orgPath?.defaults ?? null}
-            sectionId={wizardStep.id}
-            onChange={(workPlan) => setDraft((prev) => ({ ...prev, workPlan }))}
-          />
-        ) : null}
-
-        {wizardStep.id === "approval" ? (
-          <div className="space-y-3">
-            <WorkPlanApprovalRecommendationGuide
-              seats={orgPath?.seats ?? []}
-              approvalLevels={approvalLevels}
-              users={approvalAgents}
-              confirmationAgentId={draft.confirmationByAgentId}
-              onApprovalChange={updateApprovalLevel}
-              onConfirmationChange={(agentId) =>
-                setDraft((prev) => ({
-                  ...prev,
-                  confirmationByAgentId: agentId,
-                }))
-              }
-              requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
-              requestingPartyName={
-                orgPath?.requestingPartyName ?? draft.workPlan.requestingParty
-              }
-              confirmation={
-                orgPath?.recommendedConfirmation?.agentId?.trim() ||
-                orgPath?.recommendedConfirmation?.agentName?.trim()
-                  ? orgPath.recommendedConfirmation
-                  : null
-              }
-              loading={orgPathLoading}
-              error={orgPathError ?? orgPath?.blockingError ?? null}
-              disabled={busy || Boolean(orgPath?.blockingError)}
-              usedFallback={orgPath?.usedFallback ?? true}
-              onApply={applyOrgChartRecommendations}
-            />
-            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-              <label className="inline-flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={!gatePassIncluded}
-                  disabled={busy}
-                  onChange={(e) => setGatePassIncluded(!e.target.checked)}
-                />
-                From outside HQ
-              </label>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                When checked, a gate pass is not required.
-              </p>
-              {gatePassIncluded ? (
-                <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
-                  <TravelOrderGatePassFields
-                    value={gatePassDraft}
-                    onChange={setGatePassTimes}
-                    disabled={busy}
-                  />
-                </div>
-              ) : null}
+        {!isSimpleLayout ? (
+          <>
+            <div className="h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-orange-600 transition-[width]"
+                style={{ width: `${wizardProgress}%` }}
+              />
             </div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Approvals run in the order listed. Only the people saved on this
-              work plan can approve — org chart changes later do not rewrite
-              this list. After all approvers sign, the confirmer closes the work
-              plan. Every seat is required; you can change any suggested person
-              {orgPath?.cooIncluded
-                ? ". COO is included, so the COO seat is in the sequence."
-                : "."}
-            </p>
-          </div>
+            <WorkPlanSectionChecklist
+              completeById={completeById}
+              activeId={wizardStep.id}
+              onSelect={goToStep}
+            />
+          </>
         ) : null}
       </div>
+
+      {isSimpleLayout ? (
+        <WorkPlanSimpleIntake
+          meta={draft.workPlan}
+          agents={allAgents}
+          refreshRoster={refreshWorkPlanRoster}
+          disabled={busy}
+          requestor={requestorAgent}
+          requestorDefaults={orgPath?.defaults ?? null}
+          onChange={(workPlan) => setDraft((prev) => ({ ...prev, workPlan }))}
+          approvalsSlot={
+            <div className="space-y-3">
+              <WorkPlanApprovalRecommendationGuide
+                seats={orgPath?.seats ?? []}
+                approvalLevels={approvalLevels}
+                users={approvalAgents}
+                confirmationAgentId={draft.confirmationByAgentId}
+                onApprovalChange={updateApprovalLevel}
+                onConfirmationChange={(agentId) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    confirmationByAgentId: agentId,
+                  }))
+                }
+                requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
+                requestingPartyName={
+                  orgPath?.requestingPartyName ?? draft.workPlan.requestingParty
+                }
+                confirmation={
+                  orgPath?.recommendedConfirmation?.agentId?.trim() ||
+                  orgPath?.recommendedConfirmation?.agentName?.trim()
+                    ? orgPath.recommendedConfirmation
+                    : null
+                }
+                loading={orgPathLoading}
+                error={orgPathError ?? orgPath?.blockingError ?? null}
+                disabled={busy || Boolean(orgPath?.blockingError)}
+                usedFallback={orgPath?.usedFallback ?? true}
+                onApply={applyOrgChartRecommendations}
+              />
+              <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+                <label className="inline-flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={gatePassIncluded}
+                    disabled={busy}
+                    onChange={(e) => setGatePassIncluded(e.target.checked)}
+                  />
+                  Include Gate Pass
+                </label>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Optional. When on, estimated departure and arrival are
+                  collected for the trip.
+                </p>
+                {gatePassIncluded ? (
+                  <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
+                    <TravelOrderGatePassFields
+                      value={gatePassDraft}
+                      onChange={setGatePassTimes}
+                      disabled={busy}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Approvals run in the order listed. Only the people saved on this
+                work plan can approve — org chart changes later do not rewrite
+                this list.
+              </p>
+            </div>
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-orange-700 dark:text-orange-300">
+            {wizardStep.title}
+          </h3>
+
+          {wizardStep.id === "general" ||
+          wizardStep.id === "details" ||
+          wizardStep.id === "people" ||
+          wizardStep.id === "budget" ||
+          wizardStep.id === "justification" ||
+          wizardStep.id === "results" ? (
+            <WorkPlanFormFields
+              meta={draft.workPlan}
+              agents={allAgents}
+              refreshRoster={refreshWorkPlanRoster}
+              disabled={busy}
+              requestor={requestorAgent}
+              requestorDefaults={orgPath?.defaults ?? null}
+              sectionId={wizardStep.id}
+              onChange={(workPlan) =>
+                setDraft((prev) => ({ ...prev, workPlan }))
+              }
+            />
+          ) : null}
+
+          {wizardStep.id === "approval" ? (
+            <div className="space-y-3">
+              <WorkPlanApprovalRecommendationGuide
+                seats={orgPath?.seats ?? []}
+                approvalLevels={approvalLevels}
+                users={approvalAgents}
+                confirmationAgentId={draft.confirmationByAgentId}
+                onApprovalChange={updateApprovalLevel}
+                onConfirmationChange={(agentId) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    confirmationByAgentId: agentId,
+                  }))
+                }
+                requestorOrgLayer={orgPath?.requestorOrgLayer ?? null}
+                requestingPartyName={
+                  orgPath?.requestingPartyName ?? draft.workPlan.requestingParty
+                }
+                confirmation={
+                  orgPath?.recommendedConfirmation?.agentId?.trim() ||
+                  orgPath?.recommendedConfirmation?.agentName?.trim()
+                    ? orgPath.recommendedConfirmation
+                    : null
+                }
+                loading={orgPathLoading}
+                error={orgPathError ?? orgPath?.blockingError ?? null}
+                disabled={busy || Boolean(orgPath?.blockingError)}
+                usedFallback={orgPath?.usedFallback ?? true}
+                onApply={applyOrgChartRecommendations}
+              />
+              <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+                <label className="inline-flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={!gatePassIncluded}
+                    disabled={busy}
+                    onChange={(e) => setGatePassIncluded(!e.target.checked)}
+                  />
+                  From outside HQ
+                </label>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  When checked, a gate pass is not required.
+                </p>
+                {gatePassIncluded ? (
+                  <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
+                    <TravelOrderGatePassFields
+                      value={gatePassDraft}
+                      onChange={setGatePassTimes}
+                      disabled={busy}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Approvals run in the order listed. Only the people saved on this
+                work plan can approve — org chart changes later do not rewrite
+                this list. After all approvers sign, the confirmer closes the
+                work plan. Every seat is required; you can change any suggested
+                person
+                {orgPath?.cooIncluded
+                  ? ". COO is included, so the COO seat is in the sequence."
+                  : "."}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={requestClose}
-        >
-          Cancel
-        </Button>
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
-            disabled={busy || isFirstStep}
-            onClick={goBack}
+            disabled={busy || draftSaving}
+            onClick={requestClose}
           >
-            <ChevronLeft className="mr-1 h-3.5 w-3.5" />
-            Back
+            Cancel
           </Button>
-          {isLastStep ? (
-            <Button type="button" disabled={busy} onClick={() => void submit()}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || draftSaving}
+            onClick={() => void saveDraft()}
+          >
+            {draftSaving ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+            ) : null}
+            Save draft
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {!isSimpleLayout ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || draftSaving || isFirstStep}
+              onClick={goBack}
+            >
+              <ChevronLeft className="mr-1 h-3.5 w-3.5" />
+              Back
+            </Button>
+          ) : null}
+          {isSimpleLayout || isLastStep ? (
+            <Button
+              type="button"
+              disabled={busy || draftSaving}
+              onClick={() => void submit()}
+            >
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Submit for approval
             </Button>
           ) : (
-            <Button type="button" disabled={busy} onClick={goNext}>
+            <Button
+              type="button"
+              disabled={busy || draftSaving}
+              onClick={goNext}
+            >
               Next
               <ChevronRight className="ml-1 h-3.5 w-3.5" />
             </Button>
