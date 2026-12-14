@@ -239,6 +239,8 @@ export type TravelOrderApprovalLevelDto = {
   label?: string | null;
   /** Level 1–2: next approver tagged not present; route to their reports-to. */
   absentNext?: boolean;
+  /** True when the requestor (not a seat holder) tagged the first approver absent. */
+  taggedByRequestor?: boolean;
   absentRemarks?: string | null;
   skippedAgentId?: string | null;
   skippedAgent?: TravelOrderAgentRef | null;
@@ -988,6 +990,7 @@ export type TravelOrderApprovalLevelStored = {
   roleCode?: string | null;
   label?: string | null;
   absentNext?: boolean;
+  taggedByRequestor?: boolean;
   absentRemarks?: string | null;
   skippedAgentId?: string | null;
   routedToAgentId?: string | null;
@@ -1091,6 +1094,7 @@ export function parseApprovalLevels(
     const label =
       typeof r.label === "string" && r.label.trim() ? r.label.trim() : null;
     const absentNext = r.absentNext === true;
+    const taggedByRequestor = r.taggedByRequestor === true;
     const absentRemarks =
       typeof r.absentRemarks === "string" && r.absentRemarks.trim()
         ? r.absentRemarks.trim()
@@ -1124,6 +1128,7 @@ export function parseApprovalLevels(
       ...(absentNext
         ? {
             absentNext: true as const,
+            ...(taggedByRequestor ? { taggedByRequestor: true as const } : {}),
             ...(absentRemarks ? { absentRemarks } : {}),
             ...(skippedAgentId ? { skippedAgentId } : {}),
             ...(routedToAgentId ? { routedToAgentId } : {}),

@@ -51,6 +51,12 @@ export async function PUT(req: Request) {
     )
       ? body.absentNextEligibleTeamIds
       : existing.absentNextEligibleTeamIds,
+    absentNextAllowRequestor: Object.prototype.hasOwnProperty.call(
+      body,
+      "absentNextAllowRequestor",
+    )
+      ? body.absentNextAllowRequestor
+      : existing.absentNextAllowRequestor,
   });
 
   return NextResponse.json(await setWorkPlanApprovalSettings(settings));

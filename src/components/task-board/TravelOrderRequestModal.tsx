@@ -58,7 +58,10 @@ import {
 } from "@/modules/work-plans/work-plan";
 import { collapseDuplicateDesignation } from "@/modules/hierarchy/org-chart-executive-titles";
 import type { WorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
-import { DEFAULT_WORK_PLAN_APPROVAL_SETTINGS } from "@/modules/platform/settings/work-plan-approval-settings";
+import {
+  DEFAULT_WORK_PLAN_APPROVAL_SETTINGS,
+  workPlanPartyAllowsAbsentNext,
+} from "@/modules/platform/settings/work-plan-approval-settings";
 
 type AgentOption = {
   id: string;
@@ -130,6 +133,15 @@ export function TravelOrderRequestModal({
   const [parentBudgetThreshold, setParentBudgetThreshold] = useState(
     DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.parentBudgetThreshold,
   );
+  const [absentNextEligibleTeamIds, setAbsentNextEligibleTeamIds] = useState<
+    string[] | null
+  >(DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextEligibleTeamIds);
+  const [absentNextAllowRequestor, setAbsentNextAllowRequestor] = useState(
+    DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextAllowRequestor,
+  );
+  const [markFirstApproverAbsent, setMarkFirstApproverAbsent] = useState(false);
+  const [firstApproverAbsentRemarks, setFirstApproverAbsentRemarks] =
+    useState("");
   const [wizardStepId, setWizardStepId] =
     useState<WorkPlanSectionId>("general");
   /** Inputs that produced the current approval-level snapshot. */
@@ -206,6 +218,27 @@ export function TravelOrderRequestModal({
   const approversTotal = approvalLevels.length;
   const requestorAgent =
     allAgents.find((a) => a.id === (companyScopeAgentId ?? "").trim()) ?? null;
+
+  const canMarkFirstApproverAbsentAtIntake =
+    absentNextAllowRequestor &&
+    workPlanPartyAllowsAbsentNext(
+      draft.workPlan.requestingPartySectionId,
+      absentNextEligibleTeamIds,
+    ) &&
+    approvalLevels.filter((lvl) => lvl.agentId.trim()).length >= 2;
+
+  const firstApproverDisplayName = (() => {
+    const firstId = approvalLevels[0]?.agentId?.trim() || "";
+    if (!firstId) return "the first approver";
+    const fromAgents =
+      approvalAgents.find((a) => a.id === firstId)?.name?.trim() ||
+      allAgents.find((a) => a.id === firstId)?.name?.trim();
+    if (fromAgents) return fromAgents;
+    const fromSeat = orgPath?.seats?.find(
+      (seat) => seat.agentId?.trim() === firstId,
+    )?.agentName?.trim();
+    return fromSeat || "the first approver";
+  })();
 
   const completeById = useMemo(() => {
     const map: Partial<Record<WorkPlanSectionId, boolean>> = {};
@@ -332,6 +365,8 @@ export function TravelOrderRequestModal({
     setOrgPath(null);
     setOrgPathError(null);
     setWizardStepId("general");
+    setMarkFirstApproverAbsent(false);
+    setFirstApproverAbsentRemarks("");
 
     // Warm-compile create + org-chart path while the user fills the form
     // (dev cold compile often exceeds the short travel-order fetch timeout).
@@ -432,6 +467,55 @@ export function TravelOrderRequestModal({
       cancelled = true;
     };
   }, [open, resumeLocalId]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/system-settings/work-plan-approvals", {
+          cache: "no-store",
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          absentNextEligibleTeamIds?: string[] | null;
+          absentNextAllowRequestor?: boolean;
+        };
+        if (cancelled) return;
+        setAbsentNextAllowRequestor(data.absentNextAllowRequestor === true);
+        if (data.absentNextEligibleTeamIds === undefined) return;
+        if (data.absentNextEligibleTeamIds === null) {
+          setAbsentNextEligibleTeamIds(null);
+          return;
+        }
+        if (Array.isArray(data.absentNextEligibleTeamIds)) {
+          setAbsentNextEligibleTeamIds([
+            ...new Set(
+              data.absentNextEligibleTeamIds
+                .map((id) => (typeof id === "string" ? id.trim() : ""))
+                .filter(Boolean),
+            ),
+          ]);
+        }
+      } catch {
+        // Keep defaults when settings cannot be loaded.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (canMarkFirstApproverAbsentAtIntake) return;
+    if (!markFirstApproverAbsent && !firstApproverAbsentRemarks) return;
+    setMarkFirstApproverAbsent(false);
+    setFirstApproverAbsentRemarks("");
+  }, [
+    canMarkFirstApproverAbsentAtIntake,
+    markFirstApproverAbsent,
+    firstApproverAbsentRemarks,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -845,6 +929,16 @@ export function TravelOrderRequestModal({
       return;
     }
 
+    const wantAbsentFirst =
+      markFirstApproverAbsent && canMarkFirstApproverAbsentAtIntake;
+    if (wantAbsentFirst && !firstApproverAbsentRemarks.trim()) {
+      setError(
+        "Add remarks explaining why the first approver is not present, or uncheck that option.",
+      );
+      if (layoutMode === "full") setWizardStepId("approval");
+      return;
+    }
+
     setBusy(true);
     setError(null);
     try {
@@ -873,6 +967,13 @@ export function TravelOrderRequestModal({
       }
       if (scopedCompanyTeamId)
         form.set("scopedCompanyTeamId", scopedCompanyTeamId);
+      if (wantAbsentFirst) {
+        form.set("absentFirstApprover", "1");
+        form.set(
+          "absentFirstApproverRemarks",
+          firstApproverAbsentRemarks.trim(),
+        );
+      }
 
       const payloadEntries: Record<string, string> = {};
       for (const [k, v] of form.entries()) {
@@ -1028,6 +1129,41 @@ export function TravelOrderRequestModal({
       ),
     }));
   }
+
+  const requestorAbsentFirstControls = canMarkFirstApproverAbsentAtIntake ? (
+    <div className="space-y-2 rounded-xl border border-amber-300/50 bg-amber-500/[0.06] px-3 py-2.5 dark:border-amber-500/30">
+      <label className="inline-flex items-start gap-2 text-sm font-semibold text-amber-950 dark:text-amber-100">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={markFirstApproverAbsent}
+          disabled={busy}
+          onChange={(e) => {
+            setMarkFirstApproverAbsent(e.target.checked);
+            if (!e.target.checked) setFirstApproverAbsentRemarks("");
+          }}
+        />
+        <span>First approver not present</span>
+      </label>
+      <p className="text-xs text-zinc-600 dark:text-zinc-400">
+        As requestor you can mark {firstApproverDisplayName} as not present
+        before submit. Uses the same on-path / drop rules as seat holders.
+      </p>
+      {markFirstApproverAbsent ? (
+        <textarea
+          value={firstApproverAbsentRemarks}
+          rows={2}
+          maxLength={2000}
+          disabled={busy}
+          placeholder="Required — why the first approver is not present"
+          onChange={(event) =>
+            setFirstApproverAbsentRemarks(event.target.value)
+          }
+          className="w-full rounded-md border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 outline-none focus:border-orange-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+        />
+      ) : null}
+    </div>
+  ) : null;
 
   function requestClose() {
     if (
@@ -1192,6 +1328,7 @@ export function TravelOrderRequestModal({
                 usedFallback={orgPath?.usedFallback ?? true}
                 onApply={applyOrgChartRecommendations}
               />
+              {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
                 <label className="inline-flex items-center gap-2 font-semibold">
                   <input
@@ -1280,6 +1417,7 @@ export function TravelOrderRequestModal({
                 usedFallback={orgPath?.usedFallback ?? true}
                 onApply={applyOrgChartRecommendations}
               />
+              {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
                 <label className="inline-flex items-center gap-2 font-semibold">
                   <input

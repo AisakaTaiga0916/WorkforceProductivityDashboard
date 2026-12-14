@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
   applyAbsentNextRouting,
+  applyRequestorAbsentFirstApprover,
   canTagAbsentNextOnLevel,
 } from "@/modules/work-plans/work-plan-absent-next-core";
 import type { TravelOrderApprovalLevelStored } from "@/modules/work-plans/travel-order";
@@ -106,6 +107,62 @@ describe("applyAbsentNextRouting", () => {
   });
 });
 
+describe("applyRequestorAbsentFirstApprover", () => {
+  it("routes the first seat to an on-path reports-to", () => {
+    const next = applyRequestorAbsentFirstApprover({
+      levels: levels(["first", "mid", "boss"]),
+      remarks: "First away",
+      taggedByAgentId: "requestor",
+      routedToAgentId: "boss",
+      taggedAt: "2026-05-01T00:00:00.000Z",
+    });
+    assert.deepEqual(
+      next.map((lvl) => ({ level: lvl.level, agentId: lvl.agentId })),
+      [
+        { level: 1, agentId: "boss" },
+        { level: 2, agentId: "mid" },
+      ],
+    );
+    assert.equal(next[0]?.taggedByRequestor, true);
+    assert.equal(next[0]?.skippedAgentId, "first");
+    assert.equal(next[0]?.routedToAgentId, "boss");
+  });
+
+  it("drops the first seat when reports-to is off-path", () => {
+    const next = applyRequestorAbsentFirstApprover({
+      levels: levels(["first", "mid", "last"]),
+      remarks: "First away",
+      taggedByAgentId: "requestor",
+      routedToAgentId: "outside",
+    });
+    assert.deepEqual(
+      next.map((lvl) => ({ level: lvl.level, agentId: lvl.agentId })),
+      [
+        { level: 1, agentId: "mid" },
+        { level: 2, agentId: "last" },
+      ],
+    );
+    assert.equal(next[0]?.taggedByRequestor, true);
+    assert.equal(next[0]?.skippedAgentId, "first");
+    assert.equal(next[0]?.routedToAgentId, null);
+  });
+
+  it("rejects when an approval already exists", () => {
+    const seeded = levels(["first", "mid"]);
+    seeded[0]!.approvedAt = "2026-05-01T00:00:00.000Z";
+    assert.throws(
+      () =>
+        applyRequestorAbsentFirstApprover({
+          levels: seeded,
+          remarks: "Too late",
+          taggedByAgentId: "requestor",
+          routedToAgentId: "mid",
+        }),
+      /before any approval/,
+    );
+  });
+});
+
 describe("workPlanPartyAllowsHrSeat / settings parse", () => {
   it("treats null allow-list as all Parties", () => {
     assert.equal(workPlanPartyAllowsHrSeat("sec-a", null), true);
@@ -153,6 +210,22 @@ describe("workPlanPartyAllowsHrSeat / settings parse", () => {
         absentNextEligibleTeamIds: [" sec-oic ", "sec-oic"],
       }).absentNextEligibleTeamIds,
       ["sec-oic"],
+    );
+  });
+
+  it("parses absentNextAllowRequestor", () => {
+    assert.equal(
+      parseWorkPlanApprovalSettings({
+        parentBudgetThreshold: 3001,
+      }).absentNextAllowRequestor,
+      false,
+    );
+    assert.equal(
+      parseWorkPlanApprovalSettings({
+        parentBudgetThreshold: 3001,
+        absentNextAllowRequestor: true,
+      }).absentNextAllowRequestor,
+      true,
     );
   });
 });

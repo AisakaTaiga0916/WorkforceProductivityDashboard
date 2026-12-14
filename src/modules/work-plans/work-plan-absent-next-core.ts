@@ -124,3 +124,92 @@ export function applyAbsentNextRouting(input: {
     );
   return renumberLevels(kept);
 }
+
+/**
+ * Requestor marks the first approver as not present before any seat has acted.
+ * Same on-path / drop rules as absent-next, without approving a current seat.
+ * Audit fields are stored on the seat that becomes level 1 after routing.
+ */
+export function applyRequestorAbsentFirstApprover(input: {
+  levels: TravelOrderApprovalLevelStored[];
+  remarks: string;
+  taggedByAgentId: string;
+  routedToAgentId: string | null;
+  taggedAt?: string;
+}): TravelOrderApprovalLevelStored[] {
+  const remarks = input.remarks.trim();
+  if (!remarks) {
+    throw new Error(
+      "Remarks are required when tagging the first approver as not present.",
+    );
+  }
+  if (input.levels.length < 1) {
+    throw new Error("There is no first approver to mark as not present.");
+  }
+  if (input.levels.some((lvl) => Boolean(lvl.approvedAt))) {
+    throw new Error(
+      "The first approver can only be marked not present before any approval is recorded.",
+    );
+  }
+
+  const sorted = [...input.levels].sort((a, b) => a.level - b.level);
+  const first = sorted[0]!;
+  const skippedAgentId = first.agentId?.trim() || "";
+  if (!skippedAgentId) {
+    throw new Error("There is no first approver to mark as not present.");
+  }
+
+  const routedRaw = input.routedToAgentId?.trim() || "";
+  const routedToAgentId =
+    routedRaw && routedRaw !== skippedAgentId ? routedRaw : null;
+  const onLaterSeat = Boolean(
+    routedToAgentId &&
+      sorted.some(
+        (lvl) =>
+          lvl.level > first.level &&
+          (lvl.agentId?.trim() || "") === routedToAgentId,
+      ),
+  );
+  const taggedAt = input.taggedAt ?? new Date().toISOString();
+  const tagFields = {
+    absentNext: true as const,
+    taggedByRequestor: true as const,
+    absentRemarks: remarks,
+    skippedAgentId,
+    routedToAgentId: onLaterSeat ? routedToAgentId : null,
+    taggedByAgentId: input.taggedByAgentId.trim(),
+    taggedAt,
+  };
+
+  if (onLaterSeat && routedToAgentId) {
+    const rewritten = sorted.map((lvl) => {
+      if (lvl.level === first.level) {
+        return {
+          ...lvl,
+          agentId: routedToAgentId,
+          approvedAt: null,
+          approvedByAgentId: null,
+          ...tagFields,
+        };
+      }
+      return lvl;
+    });
+    const deduped = rewritten.filter((lvl) => {
+      if (lvl.level <= first.level) return true;
+      return (lvl.agentId?.trim() || "") !== routedToAgentId;
+    });
+    return renumberLevels(deduped);
+  }
+
+  // Drop the first seat; stamp the audit tag on the new first remaining seat.
+  const rest = sorted.filter((lvl) => lvl.level !== first.level);
+  if (rest.length === 0) {
+    throw new Error(
+      "Cannot mark the only approver as not present — there is no remaining seat.",
+    );
+  }
+  const stamped = rest.map((lvl, index) =>
+    index === 0 ? { ...lvl, ...tagFields } : lvl,
+  );
+  return renumberLevels(stamped);
+}

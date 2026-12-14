@@ -385,7 +385,9 @@ export function NeedsActionApprovalModal({
                         </p>
                         {lvl.absentNext ? (
                           <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                            Next marked not present
+                            {lvl.taggedByRequestor
+                              ? "First approver marked not present by requestor"
+                              : "Next marked not present"}
                             {lvl.skippedAgent?.name
                               ? ` (${lvl.skippedAgent.name})`
                               : ""}

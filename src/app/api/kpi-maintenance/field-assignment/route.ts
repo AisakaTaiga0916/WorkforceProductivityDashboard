@@ -41,6 +41,7 @@ import {
 import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-plan-org-chart-path";
 import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
 import { logWorkPlanActivity } from "@/modules/work-plans/work-plan-activity";
+import { routeRequestorAbsentFirstApprover } from "@/modules/work-plans/work-plan-absent-next";
 
 /**
  * POST /api/kpi-maintenance/field-assignment
@@ -247,7 +248,7 @@ export async function POST(req: Request) {
       /* already validated above */
     }
   }
-  const approvalLevels = normalizeApprovalLevelsForStore(
+  let approvalLevels = normalizeApprovalLevelsForStore(
     draft.approvalLevels.map((lvl) => {
       const label =
         clientLabels.find((c) => c.level === lvl.level)?.label?.trim() ||
@@ -255,6 +256,40 @@ export async function POST(req: Request) {
       return { ...lvl, label };
     }),
   );
+
+  const absentFirstRaw = String(form.get("absentFirstApprover") ?? "")
+    .trim()
+    .toLowerCase();
+  const markFirstApproverAbsent =
+    absentFirstRaw === "1" ||
+    absentFirstRaw === "true" ||
+    absentFirstRaw === "yes";
+  const absentFirstRemarks = String(
+    form.get("absentFirstApproverRemarks") ?? "",
+  ).trim();
+  if (markFirstApproverAbsent) {
+    try {
+      approvalLevels = await routeRequestorAbsentFirstApprover({
+        levels: approvalLevels,
+        remarks: absentFirstRemarks,
+        taggedByAgentId: creatorAgentId,
+        requestingPartySectionId: partyId,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Could not mark the first approver as not present.";
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+    workPlanMeta.approvalPathAudit = {
+      requestingPartySectionId: partyId,
+      approverAgentIds: approvalLevels.map((level) => level.agentId.trim()),
+      confirmerAgentId: draft.confirmationByAgentId.trim(),
+      recordedAt: new Date().toISOString(),
+    };
+  }
+
   const approvedByAgentIds = agentIdsFromApprovalLevels(approvalLevels);
 
   const mainTask =
@@ -445,6 +480,20 @@ export async function POST(req: Request) {
       definitionFrozen: true,
     },
   });
+  if (markFirstApproverAbsent) {
+    await logWorkPlanActivity({
+      orderId: travelOrder.id,
+      kind: "absent_first",
+      summary: "First approver marked not present by requestor at intake",
+      actorAgentId: creatorAgentId,
+      actorLabel: session.user.name,
+      detail: {
+        remarks: absentFirstRemarks,
+        approvalSeatAgentIds: approvedByAgentIds,
+        requestingPartySectionId: partyId,
+      },
+    });
+  }
 
   return NextResponse.json(
     {

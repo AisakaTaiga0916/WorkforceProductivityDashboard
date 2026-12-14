@@ -248,6 +248,11 @@ export function TravelOrderSummaryPanel({
   const [absentNextEligibleTeamIds, setAbsentNextEligibleTeamIds] = useState<
     string[] | null
   >(null);
+  const [absentNextAllowRequestor, setAbsentNextAllowRequestor] =
+    useState(false);
+  const [requestorAbsentRemarks, setRequestorAbsentRemarks] = useState<
+    Record<string, string>
+  >({});
   const [inlinePrompt, setInlinePrompt] = useState<
     (InlinePromptOptions & { value: string }) | null
   >(null);
@@ -433,8 +438,12 @@ export function TravelOrderSummaryPanel({
         if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
           absentNextEligibleTeamIds?: string[] | null;
+          absentNextAllowRequestor?: boolean;
         };
         if (cancelled) return;
+        if (data.absentNextAllowRequestor === true) {
+          setAbsentNextAllowRequestor(true);
+        }
         if (data.absentNextEligibleTeamIds === undefined) return;
         if (data.absentNextEligibleTeamIds === null) {
           setAbsentNextEligibleTeamIds(null);
@@ -691,6 +700,49 @@ export function TravelOrderSummaryPanel({
       const { [next.id]: _, ...rest } = prev;
       return rest;
     });
+  }
+
+  async function markFirstApproverAbsentByRequestor(
+    order: TravelOrderDto,
+    remarks: string,
+  ) {
+    setBusyKey(`absent-first-${order.id}`);
+    setActionError(null);
+    try {
+      const res = await fetch(
+        `/api/kpi-maintenance/${encodeURIComponent(resolveTaskId(order.id))}/travel-orders/${encodeURIComponent(order.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "absent-first-approver",
+            remarks,
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        travelOrder?: TravelOrderDto;
+        error?: string;
+      };
+      if (!res.ok || !body.travelOrder) {
+        throw new Error(
+          body.error ?? "Could not mark the first approver as not present.",
+        );
+      }
+      replaceOrder(body.travelOrder);
+      setRequestorAbsentRemarks((prev) => {
+        const { [order.id]: _, ...rest } = prev;
+        return rest;
+      });
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not mark the first approver as not present.",
+      );
+    } finally {
+      setBusyKey(null);
+    }
   }
 
   async function approveOrder(
@@ -2055,6 +2107,80 @@ export function TravelOrderSummaryPanel({
                         : null}
                     </p>
 
+                    {(() => {
+                      const firstPending =
+                        hierarchical &&
+                        order.status === TRAVEL_ORDER_STATUS.SUBMITTED &&
+                        !levels.some((lvl) => Boolean(lvl.approvedAt)) &&
+                        !levels.some((lvl) => lvl.absentNext === true);
+                      const isRequestor =
+                        Boolean(operatorAgentId) &&
+                        order.createdByAgentId === operatorAgentId;
+                      const canRequestorMarkFirst =
+                        firstPending &&
+                        isRequestor &&
+                        isWorkPlanOrder(order) &&
+                        absentNextAllowRequestor &&
+                        workPlanPartyAllowsAbsentNext(
+                          order.workPlanMeta?.requestingPartySectionId,
+                          absentNextEligibleTeamIds,
+                        ) &&
+                        levels.length >= 1;
+                      if (!canRequestorMarkFirst) return null;
+                      const firstName =
+                        [...levels]
+                          .sort((a, b) => a.level - b.level)[0]
+                          ?.agent?.name?.trim() || "the first approver";
+                      const remarks =
+                        requestorAbsentRemarks[order.id] ?? "";
+                      const trimmed = remarks.trim();
+                      return (
+                        <div className="space-y-2 rounded-lg border border-amber-300/50 bg-amber-500/[0.06] p-3 dark:border-amber-500/30">
+                          <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                            First approver not present?
+                          </p>
+                          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                            Prefer marking this on Approvals when creating the
+                            Work Plan. As requestor you can still mark{" "}
+                            {firstName} as not present here before anyone
+                            approves (same on-path / drop rules).
+                          </p>
+                          <textarea
+                            value={remarks}
+                            rows={2}
+                            maxLength={2000}
+                            disabled={busyKey === `absent-first-${order.id}`}
+                            placeholder="Required — why the first approver is not present"
+                            onChange={(event) =>
+                              setRequestorAbsentRemarks((prev) => ({
+                                ...prev,
+                                [order.id]: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-md border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 outline-none focus:border-orange-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              !trimmed ||
+                              busyKey === `absent-first-${order.id}`
+                            }
+                            onClick={() =>
+                              void markFirstApproverAbsentByRequestor(
+                                order,
+                                trimmed,
+                              )
+                            }
+                            className="inline-flex min-h-9 items-center justify-center rounded-md border border-amber-500/50 bg-amber-600/90 px-3 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                          >
+                            {busyKey === `absent-first-${order.id}`
+                              ? "Saving…"
+                              : "Mark first approver not present"}
+                          </button>
+                        </div>
+                      );
+                    })()}
+
                     {hierarchical ? (
                       <div className="-mx-1 overflow-x-auto px-1 pb-1">
                         <div
@@ -2154,13 +2280,17 @@ export function TravelOrderSummaryPanel({
                                         </p>
                                         {lvl.absentNext ? (
                                           <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                                            Next approver marked not present
+                                            {lvl.taggedByRequestor
+                                              ? "First approver marked not present by requestor"
+                                              : "Next approver marked not present"}
                                             {lvl.skippedAgent?.name
                                               ? ` (${lvl.skippedAgent.name})`
                                               : ""}
                                             {lvl.routedToAgent?.name
                                               ? ` → routed to ${lvl.routedToAgent.name}`
-                                              : " · skipped; approvals stop here"}
+                                              : lvl.taggedByRequestor
+                                                ? " · skipped"
+                                                : " · skipped; approvals stop here"}
                                             {lvl.absentRemarks?.trim()
                                               ? ` · ${lvl.absentRemarks.trim()}`
                                               : ""}
@@ -2168,12 +2298,30 @@ export function TravelOrderSummaryPanel({
                                         ) : null}
                                       </>
                                     ) : unlocked ? (
-                                      <p className="mt-0.5 text-[11px] text-orange-700 dark:text-orange-300">
-                                        Pending — actionable now
-                                        {optional
-                                          ? " · optional; not in the required chain"
-                                          : ""}
-                                      </p>
+                                      <>
+                                        <p className="mt-0.5 text-[11px] text-orange-700 dark:text-orange-300">
+                                          Pending — actionable now
+                                          {optional
+                                            ? " · optional; not in the required chain"
+                                            : ""}
+                                        </p>
+                                        {lvl.absentNext &&
+                                        lvl.taggedByRequestor ? (
+                                          <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                                            First approver marked not present by
+                                            requestor
+                                            {lvl.skippedAgent?.name
+                                              ? ` (${lvl.skippedAgent.name})`
+                                              : ""}
+                                            {lvl.routedToAgent?.name
+                                              ? ` → routed to ${lvl.routedToAgent.name}`
+                                              : " · skipped"}
+                                            {lvl.absentRemarks?.trim()
+                                              ? ` · ${lvl.absentRemarks.trim()}`
+                                              : ""}
+                                          </p>
+                                        ) : null}
+                                      </>
                                     ) : skipped ? (
                                       <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
                                         {optional

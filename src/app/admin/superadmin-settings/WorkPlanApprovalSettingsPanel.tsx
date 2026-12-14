@@ -162,6 +162,11 @@ export function WorkPlanApprovalSettingsPanel() {
     useState<string[] | null>(
       DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextEligibleTeamIds,
     );
+  const [absentNextAllowRequestor, setAbsentNextAllowRequestor] = useState(
+    DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextAllowRequestor,
+  );
+  const [savedAbsentNextAllowRequestor, setSavedAbsentNextAllowRequestor] =
+    useState(DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextAllowRequestor);
   const [sections, setSections] = useState<OrgChartSectionOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -180,6 +185,7 @@ export function WorkPlanApprovalSettingsPanel() {
         parentBudgetThreshold?: number;
         hrEligibleTeamIds?: string[] | null;
         absentNextEligibleTeamIds?: string[] | null;
+        absentNextAllowRequestor?: boolean;
         error?: string;
       };
       if (!settingsRes.ok || typeof data.parentBudgetThreshold !== "number") {
@@ -194,6 +200,9 @@ export function WorkPlanApprovalSettingsPanel() {
       const absentIds = normalizeTeamIds(data.absentNextEligibleTeamIds);
       setAbsentNextEligibleTeamIds(absentIds);
       setSavedAbsentNextEligibleTeamIds(absentIds);
+      const allowRequestor = data.absentNextAllowRequestor === true;
+      setAbsentNextAllowRequestor(allowRequestor);
+      setSavedAbsentNextAllowRequestor(allowRequestor);
 
       if (sectionsRes.ok) {
         const sectionRows = (await sectionsRes.json().catch(() => [])) as Array<{
@@ -239,12 +248,14 @@ export function WorkPlanApprovalSettingsPanel() {
           parentBudgetThreshold: value,
           hrEligibleTeamIds,
           absentNextEligibleTeamIds,
+          absentNextAllowRequestor,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         parentBudgetThreshold?: number;
         hrEligibleTeamIds?: string[] | null;
         absentNextEligibleTeamIds?: string[] | null;
+        absentNextAllowRequestor?: boolean;
         error?: string;
       };
       if (!response.ok || typeof data.parentBudgetThreshold !== "number") {
@@ -267,6 +278,12 @@ export function WorkPlanApprovalSettingsPanel() {
       );
       setAbsentNextEligibleTeamIds(nextAbsent);
       setSavedAbsentNextEligibleTeamIds(nextAbsent);
+      const nextAllowRequestor =
+        data.absentNextAllowRequestor === undefined
+          ? absentNextAllowRequestor
+          : data.absentNextAllowRequestor === true;
+      setAbsentNextAllowRequestor(nextAllowRequestor);
+      setSavedAbsentNextAllowRequestor(nextAllowRequestor);
       setMessage("Work Plan approval settings saved for everyone.");
     } catch {
       setError("Could not save Work Plan approval settings.");
@@ -280,7 +297,8 @@ export function WorkPlanApprovalSettingsPanel() {
     !Number.isFinite(numericThreshold) ||
     numericThreshold !== savedThreshold ||
     teamIdsDirty(hrEligibleTeamIds, savedHrEligibleTeamIds) ||
-    teamIdsDirty(absentNextEligibleTeamIds, savedAbsentNextEligibleTeamIds);
+    teamIdsDirty(absentNextEligibleTeamIds, savedAbsentNextEligibleTeamIds) ||
+    absentNextAllowRequestor !== savedAbsentNextAllowRequestor;
 
   return (
     <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:p-6">
@@ -354,6 +372,31 @@ export function WorkPlanApprovalSettingsPanel() {
           setMessage(null);
         }}
       />
+
+      <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 dark:border-zinc-800 dark:bg-zinc-900/40">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 rounded border-zinc-300 text-orange-600 focus:ring-orange-500"
+          checked={absentNextAllowRequestor}
+          disabled={loading || busy}
+          onChange={(event) => {
+            setAbsentNextAllowRequestor(event.target.checked);
+            setMessage(null);
+          }}
+        />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Allow requestor to mark the first approver not present
+          </span>
+          <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">
+            When enabled, the requestor can mark the first approval seat not
+            present (remarks required) on the Approvals step at intake, or after
+            submit before anyone has approved — same on-path / drop rules as
+            absent-next. Still limited to Parties on the absent-next allow-list
+            above.
+          </span>
+        </span>
+      </label>
 
       {error ? (
         <p className="mt-3 text-sm text-rose-700 dark:text-rose-300">{error}</p>

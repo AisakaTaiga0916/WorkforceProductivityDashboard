@@ -31,6 +31,7 @@ import {
   applyAbsentNextRouting,
   canTagAbsentNextOnLevel,
   resolveReportsToAgentIdForAgent,
+  routeRequestorAbsentFirstApprover,
 } from "@/modules/work-plans/work-plan-absent-next";
 import { getWorkPlanApprovalSettings } from "@/modules/platform/settings/work-plan-approval-settings-db";
 import { workPlanPartyAllowsAbsentNext } from "@/modules/platform/settings/work-plan-approval-settings";
@@ -328,6 +329,9 @@ function mapOrderBase(
       ...(lvl.absentNext
         ? {
             absentNext: true as const,
+            ...(lvl.taggedByRequestor
+              ? { taggedByRequestor: true as const }
+              : {}),
             ...(lvl.absentRemarks ? { absentRemarks: lvl.absentRemarks } : {}),
             ...(lvl.skippedAgentId ? { skippedAgentId: lvl.skippedAgentId } : {}),
             ...(lvl.routedToAgentId ? { routedToAgentId: lvl.routedToAgentId } : {}),
@@ -1892,6 +1896,113 @@ export async function approveTravelOrderSequential(input: {
       SET
         approval_levels = ${JSON.stringify(nextLevels)}::jsonb,
         status = ${fullyDone ? TRAVEL_ORDER_STATUS.APPROVED : TRAVEL_ORDER_STATUS.SUBMITTED},
+        updated_at = ${now}
+      WHERE id = ${input.travelOrderId}
+        AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        AND status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
+    `;
+    if (updatedRows === 0) {
+      throw new Error(
+        "This work plan was updated by someone else. Refresh and try again.",
+      );
+    }
+  });
+
+  const updated = await findTravelOrderById(input.travelOrderId);
+  if (!updated) throw new Error("Travel order could not be updated.");
+  return updated;
+}
+
+/**
+ * Requestor marks the first approver as not present (settings-gated).
+ * Only before any approval seat has acted.
+ */
+export async function markTravelOrderFirstApproverAbsentByRequestor(input: {
+  travelOrderId: string;
+  kpiMaintenanceId: string;
+  requestorAgentId: string;
+  remarks: string;
+}): Promise<TravelOrderRow> {
+  const requestorAgentId = input.requestorAgentId.trim();
+  if (!requestorAgentId) {
+    throw new Error("Only the Work Plan requestor can mark the first approver absent.");
+  }
+  const remarks = input.remarks.trim();
+  if (!remarks) {
+    throw new Error(
+      "Remarks are required when tagging the first approver as not present.",
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<
+      Array<{
+        id: string;
+        status: string;
+        created_by_agent_id: string | null;
+        approval_levels: unknown;
+        work_plan_meta: unknown;
+      }>
+    >`
+      SELECT
+        id,
+        status,
+        created_by_agent_id,
+        COALESCE(approval_levels, '[]'::jsonb) AS approval_levels,
+        work_plan_meta
+      FROM travel_orders
+      WHERE id = ${input.travelOrderId}
+        AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+      FOR UPDATE
+    `;
+    const row = locked[0];
+    if (!row) throw new Error("Travel order not found.");
+    if (row.status !== TRAVEL_ORDER_STATUS.SUBMITTED) {
+      throw new Error(
+        "Only a submitted work plan can have its first approver marked not present.",
+      );
+    }
+    if ((row.created_by_agent_id ?? "").trim() !== requestorAgentId) {
+      throw new Error(
+        "Only the Work Plan requestor can mark the first approver absent.",
+      );
+    }
+
+    const stored = parseApprovalLevels(row.approval_levels).map((l) => ({
+      ...l,
+      optional: false as const,
+    }));
+    if (!hasHierarchicalApprovals(stored)) {
+      throw new Error(
+        "First-approver absent tagging requires hierarchical approval seats.",
+      );
+    }
+    if (stored.some((lvl) => Boolean(lvl.approvedAt))) {
+      throw new Error(
+        "The first approver can only be marked not present before any approval is recorded.",
+      );
+    }
+    if (stored.some((lvl) => lvl.absentNext === true)) {
+      throw new Error(
+        "An absent-next tag is already recorded on this work plan.",
+      );
+    }
+
+    const workPlanMeta = parseWorkPlanMeta(row.work_plan_meta);
+    const partySectionId =
+      workPlanMeta?.requestingPartySectionId?.trim() || "";
+    const nextLevels = await routeRequestorAbsentFirstApprover({
+      levels: stored,
+      remarks,
+      taggedByAgentId: requestorAgentId,
+      requestingPartySectionId: partySectionId,
+    });
+
+    const now = new Date();
+    const updatedRows = await tx.$executeRaw`
+      UPDATE travel_orders
+      SET
+        approval_levels = ${JSON.stringify(nextLevels)}::jsonb,
         updated_at = ${now}
       WHERE id = ${input.travelOrderId}
         AND kpi_maintenance_id = ${input.kpiMaintenanceId}

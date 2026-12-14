@@ -30,6 +30,7 @@ import {
 import {
   approveTravelOrderSequential,
   findTravelOrderById,
+  markTravelOrderFirstApproverAbsentByRequestor,
   serializeTravelOrder,
   updateTravelOrderGatePass,
   updateTravelOrderStatus,
@@ -331,6 +332,70 @@ export async function PATCH(
         { error: "Could not update Gate Pass." },
         { status: 500 },
       );
+    }
+  }
+
+  if (action === "absent-first-approver") {
+    const remarks = typeof body.remarks === "string" ? body.remarks.trim() : "";
+    if (!remarks) {
+      return NextResponse.json(
+        {
+          error:
+            "Remarks are required when tagging the first approver as not present.",
+        },
+        { status: 400 },
+      );
+    }
+    if (remarks.length > 2000) {
+      return NextResponse.json(
+        { error: "Remarks must be 2000 characters or fewer." },
+        { status: 400 },
+      );
+    }
+    if (!operatorId) {
+      return NextResponse.json(
+        { error: "Your account is not linked to a personnel roster row." },
+        { status: 403 },
+      );
+    }
+    try {
+      const updated = await markTravelOrderFirstApproverAbsentByRequestor({
+        travelOrderId,
+        kpiMaintenanceId: id,
+        requestorAgentId: operatorId,
+        remarks,
+      });
+      await logWorkPlanActivity({
+        orderId: travelOrderId,
+        kind: "absent_first",
+        summary: "First approver marked not present by requestor",
+        actorAgentId: operatorId,
+        actorLabel: session.user.name,
+        detail: {
+          remarks,
+          approvalSeatAgentIds: updated.approvalLevels.map(
+            (level) => level.agentId,
+          ),
+          requestingPartySectionId:
+            order.workPlanMeta?.requestingPartySectionId ?? null,
+        },
+      });
+      return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Could not mark the first approver as not present.";
+      const status = message.includes("updated by someone else")
+        ? 409
+        : message.includes("Only") ||
+            message.includes("not enabled") ||
+            message.includes("requestor")
+          ? 403
+          : message.includes("not found")
+            ? 404
+            : 400;
+      return NextResponse.json({ error: message }, { status });
     }
   }
 

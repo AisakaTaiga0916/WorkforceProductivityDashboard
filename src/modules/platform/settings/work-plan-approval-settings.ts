@@ -18,6 +18,11 @@ export type WorkPlanApprovalSettings = {
    * Non-empty = only listed Parties.
    */
   absentNextEligibleTeamIds: string[] | null;
+  /**
+   * When true (and the Party is on the absent-next allow-list), the Work Plan
+   * requestor may mark the first approver as not present before any seat acts.
+   */
+  absentNextAllowRequestor: boolean;
 };
 
 export const DEFAULT_WORK_PLAN_APPROVAL_SETTINGS: WorkPlanApprovalSettings = {
@@ -25,6 +30,7 @@ export const DEFAULT_WORK_PLAN_APPROVAL_SETTINGS: WorkPlanApprovalSettings = {
   // Preserve prior production behavior until Superadmin configures an allow-list.
   hrEligibleTeamIds: null,
   absentNextEligibleTeamIds: null,
+  absentNextAllowRequestor: false,
 };
 
 function parseTeamIdAllowList(
@@ -56,6 +62,7 @@ export function parseWorkPlanApprovalSettings(
   const thresholdRaw = body.parentBudgetThreshold;
   const threshold = typeof thresholdRaw === "number" ? thresholdRaw : Number.NaN;
 
+  const allowRequestorRaw = body.absentNextAllowRequestor;
   return {
     parentBudgetThreshold:
       Number.isFinite(threshold) && threshold >= 0
@@ -71,6 +78,10 @@ export function parseWorkPlanApprovalSettings(
       "absentNextEligibleTeamIds",
       DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextEligibleTeamIds,
     ),
+    absentNextAllowRequestor:
+      typeof allowRequestorRaw === "boolean"
+        ? allowRequestorRaw
+        : DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextAllowRequestor,
   };
 }
 
