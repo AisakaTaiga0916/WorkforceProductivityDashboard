@@ -24,6 +24,8 @@ import {
   isWorkPlanOrder,
   workPlanUsesGatePass,
 } from "@/modules/work-plans/work-plan";
+import { canTagAbsentNextOnLevel } from "@/modules/work-plans/work-plan-absent-next-core";
+import { workPlanPartyAllowsAbsentNext } from "@/modules/platform/settings/work-plan-approval-settings";
 import {
   canApproveTravelOrderNow,
   canCancelTravelOrderNow,
@@ -242,6 +244,10 @@ export function TravelOrderSummaryPanel({
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  /** null = all Parties (legacy). Loaded from Work Plan approval settings. */
+  const [absentNextEligibleTeamIds, setAbsentNextEligibleTeamIds] = useState<
+    string[] | null
+  >(null);
   const [inlinePrompt, setInlinePrompt] = useState<
     (InlinePromptOptions & { value: string }) | null
   >(null);
@@ -416,6 +422,41 @@ export function TravelOrderSummaryPanel({
     const timer = window.setTimeout(() => void reload(), 0);
     return () => window.clearTimeout(timer);
   }, [reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/system-settings/work-plan-approvals", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          absentNextEligibleTeamIds?: string[] | null;
+        };
+        if (cancelled) return;
+        if (data.absentNextEligibleTeamIds === undefined) return;
+        if (data.absentNextEligibleTeamIds === null) {
+          setAbsentNextEligibleTeamIds(null);
+          return;
+        }
+        if (Array.isArray(data.absentNextEligibleTeamIds)) {
+          setAbsentNextEligibleTeamIds([
+            ...new Set(
+              data.absentNextEligibleTeamIds
+                .map((id) => (typeof id === "string" ? id.trim() : ""))
+                .filter(Boolean),
+            ),
+          ]);
+        }
+      } catch {
+        // Keep legacy default (all Parties) if settings cannot be loaded.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const timers = remarksTimers.current;
@@ -652,7 +693,11 @@ export function TravelOrderSummaryPanel({
     });
   }
 
-  async function approveOrder(order: TravelOrderDto, remarks?: string) {
+  async function approveOrder(
+    order: TravelOrderDto,
+    remarks?: string,
+    options?: { absentNext?: boolean },
+  ) {
     setBusyKey(`approve-${order.id}`);
     setActionError(null);
     try {
@@ -661,7 +706,11 @@ export function TravelOrderSummaryPanel({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "approve-level", remarks }),
+          body: JSON.stringify({
+            action: "approve-level",
+            remarks,
+            ...(options?.absentNext === true ? { absentNext: true } : {}),
+          }),
         },
       );
       const body = (await res.json().catch(() => ({}))) as {
@@ -1500,7 +1549,13 @@ export function TravelOrderSummaryPanel({
                     canAssignWork={canAssignWork}
                     gatePassOnly={gatePassOnly}
                     busyKey={busyKey}
-                    onApprove={(o, remarks) => void approveOrder(o, remarks)}
+                    allowAbsentNext={workPlanPartyAllowsAbsentNext(
+                      order.workPlanMeta?.requestingPartySectionId,
+                      absentNextEligibleTeamIds,
+                    )}
+                    onApprove={(o, remarks, options) =>
+                      void approveOrder(o, remarks, options)
+                    }
                     onConfirm={(o) => void confirmOrder(o)}
                     onDecline={(o, reason, asConfirmer) =>
                       void rejectOrder(o, asConfirmer === true, reason)
@@ -2089,13 +2144,29 @@ export function TravelOrderSummaryPanel({
                                           : ""}
                                       </p>
                                     ) : done ? (
-                                      <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-                                        Approved
-                                        {lvl.approvedAt
-                                          ? ` · ${formatCheckedAt(lvl.approvedAt)}`
-                                          : ""}
-                                        {optional ? " · optional" : ""}
-                                      </p>
+                                      <>
+                                        <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                                          Approved
+                                          {lvl.approvedAt
+                                            ? ` · ${formatCheckedAt(lvl.approvedAt)}`
+                                            : ""}
+                                          {optional ? " · optional" : ""}
+                                        </p>
+                                        {lvl.absentNext ? (
+                                          <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                                            Next approver marked not present
+                                            {lvl.skippedAgent?.name
+                                              ? ` (${lvl.skippedAgent.name})`
+                                              : ""}
+                                            {lvl.routedToAgent?.name
+                                              ? ` → routed to ${lvl.routedToAgent.name}`
+                                              : " · skipped; approvals stop here"}
+                                            {lvl.absentRemarks?.trim()
+                                              ? ` · ${lvl.absentRemarks.trim()}`
+                                              : ""}
+                                          </p>
+                                        ) : null}
+                                      </>
                                     ) : unlocked ? (
                                       <p className="mt-0.5 text-[11px] text-orange-700 dark:text-orange-300">
                                         Pending — actionable now
@@ -2142,8 +2213,24 @@ export function TravelOrderSummaryPanel({
                                         approveLabel="Approve"
                                         rejectLabel="Reject"
                                         remarksPlaceholder="Optional for approve — required if you reject"
-                                        onApprove={(remarks) =>
-                                          void approveOrder(order, remarks)
+                                        showAbsentNext={
+                                          isWorkPlanOrder(order) &&
+                                          workPlanPartyAllowsAbsentNext(
+                                            order.workPlanMeta
+                                              ?.requestingPartySectionId,
+                                            absentNextEligibleTeamIds,
+                                          ) &&
+                                          canTagAbsentNextOnLevel(
+                                            lvl.level,
+                                            totalLevels,
+                                          )
+                                        }
+                                        onApprove={(remarks, options) =>
+                                          void approveOrder(
+                                            order,
+                                            remarks,
+                                            options,
+                                          )
                                         }
                                         onReject={(remarks) =>
                                           void rejectOrder(

@@ -18,6 +18,7 @@ import { travelOrderApprovalGridClass } from "@/components/task-board/TravelOrde
 import {
   ApprovalDecisionControls,
   ApprovalStepper,
+  type ApprovalApproveOptions,
 } from "@/components/ui/approval-stepper";
 import { travelOrderApprovalUiSteps } from "@/modules/work-plans/travel-order-ui";
 import { cn } from "@/lib/cn";
@@ -29,6 +30,7 @@ import {
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
+import { canTagAbsentNextOnLevel } from "@/modules/work-plans/work-plan-absent-next-core";
 import { WorkPlanPrintButton } from "@/components/task-board/WorkPlanPrintButton";
 
 type WorkPlanOrderCardProps = {
@@ -39,7 +41,13 @@ type WorkPlanOrderCardProps = {
   /** `full` = document + approvals; page-nav can show one pane at a time. */
   view?: "full" | "details" | "approvals";
   busyKey: string | null;
-  onApprove: (order: TravelOrderDto, remarks?: string) => void;
+  /** Superadmin allow-list: Party may use absent-next on levels 1–2. */
+  allowAbsentNext?: boolean;
+  onApprove: (
+    order: TravelOrderDto,
+    remarks?: string,
+    options?: ApprovalApproveOptions,
+  ) => void;
   onConfirm: (order: TravelOrderDto) => void;
   onDecline: (
     order: TravelOrderDto,
@@ -93,6 +101,7 @@ export function WorkPlanOrderCard({
   gatePassOnly = false,
   view = "full",
   busyKey,
+  allowAbsentNext = false,
   onApprove,
   onConfirm,
   onDecline,
@@ -608,6 +617,20 @@ export function WorkPlanOrderCard({
                         {lvl.remarks.trim()}
                       </p>
                     ) : null}
+                    {lvl.absentNext ? (
+                      <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                        Next approver marked not present
+                        {lvl.skippedAgent?.name
+                          ? ` (${lvl.skippedAgent.name})`
+                          : ""}
+                        {lvl.routedToAgent?.name
+                          ? ` → routed to ${lvl.routedToAgent.name}`
+                          : " · skipped; approvals stop here"}
+                        {lvl.absentRemarks?.trim()
+                          ? ` · ${lvl.absentRemarks.trim()}`
+                          : ""}
+                      </p>
+                    ) : null}
                   </div>
                 );
               })}
@@ -636,7 +659,14 @@ export function WorkPlanOrderCard({
                 approveLabel="Approve"
                 rejectLabel="Reject"
                 requireRemarksOnReject
-                onApprove={(remarks) => onApprove(order, remarks)}
+                showAbsentNext={
+                  allowAbsentNext &&
+                  Boolean(actionable) &&
+                  canTagAbsentNextOnLevel(actionable!.level, levels.length)
+                }
+                onApprove={(remarks, options) =>
+                  onApprove(order, remarks, options)
+                }
                 onReject={(remarks) =>
                   onDecline(order, (remarks ?? "").trim(), false)
                 }

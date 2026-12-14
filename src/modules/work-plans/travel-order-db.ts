@@ -21,11 +21,19 @@ import {
   type TravelOrderFileAttachment,
 } from "@/modules/work-plans/travel-order";
 import {
+  deriveWorkPlanOrderRequest,
   normalizeWorkPlanMetaForStore,
   parseWorkPlanMeta,
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
+import {
+  applyAbsentNextRouting,
+  canTagAbsentNextOnLevel,
+  resolveReportsToAgentIdForAgent,
+} from "@/modules/work-plans/work-plan-absent-next";
+import { getWorkPlanApprovalSettings } from "@/modules/platform/settings/work-plan-approval-settings-db";
+import { workPlanPartyAllowsAbsentNext } from "@/modules/platform/settings/work-plan-approval-settings";
 import { Prisma } from "@prisma/client/primary";
 
 /** Missing/partial travel-order schema must not take down Task Board or nav badges. */
@@ -317,6 +325,19 @@ function mapOrderBase(
         : {}),
       ...(lvl.roleCode ? { roleCode: lvl.roleCode } : {}),
       ...(lvl.label ? { label: lvl.label } : {}),
+      ...(lvl.absentNext
+        ? {
+            absentNext: true as const,
+            ...(lvl.absentRemarks ? { absentRemarks: lvl.absentRemarks } : {}),
+            ...(lvl.skippedAgentId ? { skippedAgentId: lvl.skippedAgentId } : {}),
+            ...(lvl.routedToAgentId ? { routedToAgentId: lvl.routedToAgentId } : {}),
+            ...(lvl.taggedByAgentId ? { taggedByAgentId: lvl.taggedByAgentId } : {}),
+            ...(lvl.taggedAt ? { taggedAt: lvl.taggedAt } : {}),
+            skippedAgent: null,
+            routedToAgent: null,
+            taggedByAgent: null,
+          }
+        : {}),
     })),
     confirmationByAgentId: order.confirmation_by_agent_id,
     createdByAgentId,
@@ -458,6 +479,9 @@ async function hydrateApprovedByAgents(
         [
           l.agentId,
           l.approvedByAgentId,
+          l.skippedAgentId,
+          l.routedToAgentId,
+          l.taggedByAgentId,
           ...(Array.isArray(l.alternateAgentIds) ? l.alternateAgentIds : []),
         ].filter(Boolean) as string[],
     ),
@@ -494,6 +518,15 @@ async function hydrateApprovedByAgents(
           agent: lvl.agentId ? (byId.get(lvl.agentId) ?? null) : null,
           approvedByAgent: lvl.approvedByAgentId
             ? (byId.get(lvl.approvedByAgentId) ?? null)
+            : null,
+          skippedAgent: lvl.skippedAgentId
+            ? (byId.get(lvl.skippedAgentId) ?? null)
+            : null,
+          routedToAgent: lvl.routedToAgentId
+            ? (byId.get(lvl.routedToAgentId) ?? null)
+            : null,
+          taggedByAgent: lvl.taggedByAgentId
+            ? (byId.get(lvl.taggedByAgentId) ?? null)
             : null,
         };
       });
@@ -1670,6 +1703,8 @@ export async function approveTravelOrderSequential(input: {
   operatorAgentId: string | null;
   canAssignWork: boolean;
   remarks?: string | null;
+  /** Level 1–2: skip next seat and route to their org-chart reports-to. */
+  absentNext?: boolean;
 }): Promise<TravelOrderRow> {
   const order = await findTravelOrderById(input.travelOrderId);
   if (!order || order.kpiMaintenanceId !== input.kpiMaintenanceId) {
@@ -1679,7 +1714,8 @@ export async function approveTravelOrderSequential(input: {
     throw new Error("Only a submitted travel order can be approved.");
   }
 
-  // Approve against the **saved snapshot** only — never re-resolve org chart.
+  // Approve against the **saved snapshot** only — never re-resolve org chart
+  // (except explicit absence routing of the next seat at approve-time).
   // All seats required (legacy optional=true ignored).
   const stored: TravelOrderApprovalLevelStored[] = order.approvalLevels.map(
     (l) => ({
@@ -1694,10 +1730,25 @@ export async function approveTravelOrderSequential(input: {
         : {}),
       ...(l.roleCode ? { roleCode: l.roleCode } : {}),
       ...(l.label ? { label: l.label } : {}),
+      ...(l.absentNext
+        ? {
+            absentNext: true as const,
+            ...(l.absentRemarks ? { absentRemarks: l.absentRemarks } : {}),
+            ...(l.skippedAgentId ? { skippedAgentId: l.skippedAgentId } : {}),
+            ...(l.routedToAgentId ? { routedToAgentId: l.routedToAgentId } : {}),
+            ...(l.taggedByAgentId ? { taggedByAgentId: l.taggedByAgentId } : {}),
+            ...(l.taggedAt ? { taggedAt: l.taggedAt } : {}),
+          }
+        : {}),
     }),
   );
 
   if (!hasHierarchicalApprovals(stored)) {
+    if (input.absentNext === true) {
+      throw new Error(
+        "Absent-next routing is only available on hierarchical approval levels 1 and 2.",
+      );
+    }
     const ids = parseApprovedByAgentIds(
       order.approvedByAgentIds,
       order.approvedByAgentId,
@@ -1742,7 +1793,55 @@ export async function approveTravelOrderSequential(input: {
   }
 
   const nowIso = new Date().toISOString();
-  const nextLevels = stored.map((lvl) =>
+  let workingLevels = stored;
+
+  if (input.absentNext === true) {
+    if (!canTagAbsentNextOnLevel(target.level, workingLevels.length)) {
+      throw new Error(
+        "Absent-next routing is only available on approval levels 1 and 2.",
+      );
+    }
+    const partySectionId =
+      order.workPlanMeta?.requestingPartySectionId?.trim() || "";
+    if (!partySectionId) {
+      throw new Error(
+        "Absent-next routing requires a Requesting Party team on this Work Plan.",
+      );
+    }
+    const approvalSettings = await getWorkPlanApprovalSettings();
+    if (
+      !workPlanPartyAllowsAbsentNext(
+        partySectionId,
+        approvalSettings.absentNextEligibleTeamIds,
+      )
+    ) {
+      throw new Error(
+        "Absent-next routing is not enabled for this Requesting Party team. Ask a Superadmin to allow the team in Work Plan approval settings.",
+      );
+    }
+    // Levels 1–2: any current designated seat holder may tag (Party OIC or lead).
+    // Chart OIC is preferred when they hold the seat; we do not require OIC for
+    // later early seats (e.g. team lead on level 2).
+    const nextSeat = workingLevels.find((lvl) => lvl.level === target.level + 1);
+    const skippedAgentId = nextSeat?.agentId?.trim() || "";
+    if (!skippedAgentId) {
+      throw new Error("There is no next approver to mark as not present.");
+    }
+    // Prefer on-path reports-to when already later on the snapshot; otherwise
+    // drop the skipped seat (stop the chain) — never auto-add someone new.
+    const routedToAgentId =
+      await resolveReportsToAgentIdForAgent(skippedAgentId);
+    workingLevels = applyAbsentNextRouting({
+      levels: workingLevels,
+      currentLevel: target.level,
+      remarks: input.remarks?.trim() || "",
+      taggedByAgentId: input.operatorAgentId,
+      routedToAgentId,
+      taggedAt: nowIso,
+    });
+  }
+
+  const nextLevels = workingLevels.map((lvl) =>
     lvl.level === target.level
       ? {
           ...lvl,
@@ -2130,9 +2229,12 @@ export async function travelOrderBoardSummariesByKpiIds(
           meta?.requestingParty?.trim() ||
           row.creator_name?.trim() ||
           null;
+        const storedRequest =
+          typeof row.order_request === "string" ? row.order_request.trim() : "";
         out.set(row.kpi_maintenance_id, {
-          orderRequest:
-            typeof row.order_request === "string" ? row.order_request : "",
+          orderRequest: meta
+            ? deriveWorkPlanOrderRequest(meta).trim() || storedRequest
+            : storedRequest,
           travelers: names,
           personInCharge,
           isWorkPlan: meta != null,

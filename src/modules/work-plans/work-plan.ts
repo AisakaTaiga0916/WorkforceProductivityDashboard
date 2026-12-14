@@ -883,11 +883,20 @@ export function sumWorkPlanBudgetLines(
 export function deriveWorkPlanOrderRequest(meta: WorkPlanMeta): string {
   const activity = meta.activityProposedWorkPlan.trim();
   const purpose = meta.purposeObjective.trim();
-  if (activity && purpose) return `${activity} — ${purpose}`.slice(0, 500);
-  return (activity || purpose || "Travel Order for Management Approval").slice(
-    0,
-    500,
-  );
+  const fallback = "Travel Order for Management Approval";
+
+  // Trip Ticket / simple intake only collects Purpose — do not join the mirrored Activity.
+  if (isWorkPlanTripTicketLayout(meta)) {
+    return (purpose || activity || fallback).slice(0, 500);
+  }
+
+  if (activity && purpose) {
+    if (activity.localeCompare(purpose, undefined, { sensitivity: "accent" }) === 0) {
+      return activity.slice(0, 500);
+    }
+    return `${activity} — ${purpose}`.slice(0, 500);
+  }
+  return (activity || purpose || fallback).slice(0, 500);
 }
 
 export type WorkPlanApprovalSeatOptions = {

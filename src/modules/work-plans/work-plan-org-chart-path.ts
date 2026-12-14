@@ -626,6 +626,11 @@ async function resolveSectionHeadAncestors(opts: {
   /** COO off: omit the COO from after-reports-to and the Audit terminal. */
   dropCoo?: boolean;
   requestingPartySectionId?: string | null;
+  /**
+   * When null/undefined, HR terminal is included for every Party (legacy).
+   * When an array, HR is included only if the Requesting Party section id is listed.
+   */
+  hrEligibleTeamIds?: string[] | null;
 }): Promise<{
   sectionHeads: TravelOrderOrgChartAncestor[];
   departmentHeadAgentId: string | null;
@@ -711,20 +716,35 @@ async function resolveSectionHeadAncestors(opts: {
     const oics = current.oics
       .map((row) => personFromNodeId(row.nodeId, resolveOpts))
       .filter((p): p is SectionApprovalPerson => Boolean(p));
+    const linkedOics = oics.filter((oic) => Boolean(oic.agentId?.trim()));
     const configuredLeadNodeId =
       current.displayLeadNodeId || current.headNodeId;
     const lead = current.displayLeadNodeId
       ? personFromNodeId(current.displayLeadNodeId, resolveOpts)
       : personFromNodeId(current.headNodeId, resolveOpts);
-    if (current.id === deepestId && !lead?.agentId) {
-      blockingError = configuredLeadNodeId
-        ? "The Requesting Party team lead is not linked to a personnel agent."
-        : "The Requesting Party team has no lead. Set a team lead before applying or submitting.";
+    // Party may submit with a linked team lead OR a linked chart OIC.
+    if (current.id === deepestId && !lead?.agentId && linkedOics.length === 0) {
+      const configuredOicCount = current.oics.length;
+      if (configuredLeadNodeId) {
+        blockingError =
+          "The Requesting Party team lead is not linked to a personnel agent.";
+      } else if (configuredOicCount > 0) {
+        blockingError =
+          "The Requesting Party team OIC is not linked to a personnel agent.";
+      } else {
+        blockingError =
+          "The Requesting Party team has no lead or OIC. Set a team lead or OIC before applying or submitting.";
+      }
     }
     teamChain.push({ oics, lead });
 
     if (!deepestLead && lead) {
       deepestLead = lead;
+      confirmerSectionName = current.name?.trim() || null;
+    }
+    // When the Party has no lead, the first linked OIC seeds confirmer defaults.
+    if (!deepestLead && linkedOics[0]) {
+      deepestLead = linkedOics[0]!;
       confirmerSectionName = current.name?.trim() || null;
     }
     if (!reportsToMergedId) {
@@ -754,7 +774,17 @@ async function resolveSectionHeadAncestors(opts: {
     currentId = current.parentId;
   }
 
+  function partyAllowsHrTerminal(): boolean {
+    const allowList = opts.hrEligibleTeamIds;
+    // Legacy / unset: HR for every Requesting Party.
+    if (allowList == null) return true;
+    const partyId = opts.requestingPartySectionId?.trim() || "";
+    if (!partyId) return false;
+    return allowList.some((id) => id.trim() === partyId);
+  }
+
   function resolveHrHead(): SectionApprovalPerson | null {
+    if (!partyAllowsHrTerminal()) return null;
     const hrSection =
       opts.sections.find((section) => isHumanResourceTeamName(section.name)) ??
       null;
@@ -767,7 +797,7 @@ async function resolveSectionHeadAncestors(opts: {
 
   let terminal: SectionApprovalPerson | null = null;
   if (opts.requestingPartySectionId) {
-    // Party-rooted approvals finish at the HR team lead after the Party route.
+    // Party-rooted approvals finish at the HR team lead when the Party is eligible.
     terminal = resolveHrHead();
   } else if (deepestIsAudit && !opts.dropCoo) {
     const matched =
@@ -987,6 +1017,11 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     requestingPartySectionId?: string | null;
     budgetTotal?: number | null;
     parentBudgetThreshold?: number;
+    /**
+     * When null/undefined, HR is included for every Party (legacy).
+     * When an array, only those Requesting Party section ids get the HR seat.
+     */
+    hrEligibleTeamIds?: string[] | null;
   },
 ): Promise<WorkPlanOrgChartApprovalPath> {
   const agentId = requestorAgentId.trim();
@@ -1248,6 +1283,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     sections,
     reportingParentMergedId,
     requestingPartySectionId: opts?.requestingPartySectionId,
+    hrEligibleTeamIds: opts?.hrEligibleTeamIds,
     // Only team-chained/terminal seats are affected; inert without a section.
     dropCoo: !cooIncluded,
   });

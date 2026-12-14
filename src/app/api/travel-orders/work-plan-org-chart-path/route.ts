@@ -101,10 +101,12 @@ export async function GET(req: Request) {
       requestingPartySectionId,
       budgetTotal,
       parentBudgetThreshold: approvalSettings.parentBudgetThreshold,
+      hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
     });
     return NextResponse.json({
       ...path,
       budgetApprovalThreshold: approvalSettings.parentBudgetThreshold,
+      hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
     });
   } catch (error) {
     console.error("[work-plan-org-chart-path]", error);

@@ -47,12 +47,20 @@ export type ApprovalStepperProps = {
   requireCommentOnReturn?: boolean;
   /** Shown instead of the "Waiting on …" hint when !canAct (e.g. blocked prerequisites). */
   blockedHint?: string | null;
-  onApprove?: (remarks?: string) => void | Promise<void>;
+  showAbsentNext?: boolean;
+  onApprove?: (
+    remarks?: string,
+    options?: ApprovalApproveOptions,
+  ) => void | Promise<void>;
   /** When omitted, the Reject button is hidden. */
   onReject?: (remarks?: string) => void | Promise<void>;
   /** @deprecated Prefer `onReject`. */
   onReturn?: (remarks?: string) => void | Promise<void>;
   className?: string;
+};
+
+export type ApprovalApproveOptions = {
+  absentNext?: boolean;
 };
 
 export type ApprovalDecisionControlsProps = {
@@ -65,7 +73,15 @@ export type ApprovalDecisionControlsProps = {
   showReject?: boolean;
   requireRemarksOnReject?: boolean;
   remarksPlaceholder?: string;
-  onApprove?: (remarks?: string) => void | Promise<void>;
+  /**
+   * Level 1–2 Work Plan: allow tagging that the next approver is not present
+   * (routes to their org-chart reports-to). Remarks become required when checked.
+   */
+  showAbsentNext?: boolean;
+  onApprove?: (
+    remarks?: string,
+    options?: ApprovalApproveOptions,
+  ) => void | Promise<void>;
   onReject?: (remarks: string) => void | Promise<void>;
   className?: string;
 };
@@ -130,20 +146,28 @@ export function ApprovalDecisionControls({
   showReject = true,
   requireRemarksOnReject = true,
   remarksPlaceholder,
+  showAbsentNext = false,
   onApprove,
   onReject,
   className,
 }: ApprovalDecisionControlsProps) {
   const [remarks, setRemarks] = useState("");
+  const [absentNext, setAbsentNext] = useState(false);
   const [rejectAttempted, setRejectAttempted] = useState(false);
+  const [absentAttempted, setAbsentAttempted] = useState(false);
   const remarksId = useId();
+  const absentId = useId();
   const trimmed = remarks.trim();
   const rejectBlocked = Boolean(showReject && requireRemarksOnReject && !trimmed);
+  const absentBlocked = Boolean(showAbsentNext && absentNext && !trimmed);
   const showRejectHint = rejectAttempted && rejectBlocked;
+  const showAbsentHint = absentAttempted && absentBlocked;
 
   const clear = () => {
     setRemarks("");
+    setAbsentNext(false);
     setRejectAttempted(false);
+    setAbsentAttempted(false);
   };
 
   return (
@@ -152,7 +176,11 @@ export function ApprovalDecisionControls({
         <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500">
           Remarks{" "}
           <span className="font-semibold normal-case tracking-normal text-zinc-400">
-            {showRejectHint ? "(required to reject)" : "(optional)"}
+            {showRejectHint || showAbsentHint
+              ? "(required)"
+              : absentNext
+                ? "(required when next is absent)"
+                : "(optional)"}
           </span>
         </span>
         <Textarea
@@ -160,27 +188,66 @@ export function ApprovalDecisionControls({
           value={remarks}
           onChange={(event) => {
             setRemarks(event.target.value);
-            if (event.target.value.trim()) setRejectAttempted(false);
+            if (event.target.value.trim()) {
+              setRejectAttempted(false);
+              setAbsentAttempted(false);
+            }
           }}
           rows={compact ? 2 : 3}
           maxLength={2000}
           disabled={busy}
           placeholder={
             remarksPlaceholder ??
-            (requireRemarksOnReject
-              ? "Optional for approve — required if you reject"
-              : "Optional remarks")
+            (absentNext
+              ? "Required — why the next approver is not present"
+              : requireRemarksOnReject
+                ? "Optional for approve — required if you reject"
+                : "Optional remarks")
           }
           className={cn(
             "min-h-0",
             compact && "text-xs",
-            showRejectHint && "border-rose-400 focus-visible:ring-rose-500/40",
+            (showRejectHint || showAbsentHint) &&
+              "border-rose-400 focus-visible:ring-rose-500/40",
           )}
         />
       </label>
+      {showAbsentNext ? (
+        <label
+          htmlFor={absentId}
+          className="flex cursor-pointer items-start gap-2 rounded-md border border-zinc-200 bg-zinc-50/80 px-2.5 py-2 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300"
+        >
+          <input
+            id={absentId}
+            type="checkbox"
+            className="mt-0.5 size-3.5 shrink-0 accent-orange-600"
+            checked={absentNext}
+            disabled={busy}
+            onChange={(event) => {
+              setAbsentNext(event.target.checked);
+              if (!event.target.checked) setAbsentAttempted(false);
+            }}
+          />
+          <span>
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+              Next approver is not present
+            </span>
+            <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
+              Skips the next seat. If their reports-to is already later on this
+              path, advances there; otherwise approvals stop here. Remarks
+              required.
+            </span>
+          </span>
+        </label>
+      ) : null}
       {showRejectHint ? (
         <p className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
           Add remarks before rejecting.
+        </p>
+      ) : null}
+      {showAbsentHint ? (
+        <p className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+          Add remarks before tagging the next approver as not present.
         </p>
       ) : null}
       <div className="flex flex-col gap-1.5">
@@ -189,8 +256,15 @@ export function ApprovalDecisionControls({
             type="button"
             disabled={busy || approveDisabled}
             onClick={() => {
+              if (absentBlocked) {
+                setAbsentAttempted(true);
+                return;
+              }
               void (async () => {
-                await onApprove(trimmed ? trimmed : undefined);
+                await onApprove(
+                  trimmed ? trimmed : undefined,
+                  showAbsentNext && absentNext ? { absentNext: true } : undefined,
+                );
                 clear();
               })();
             }}
@@ -249,6 +323,7 @@ export function ApprovalStepper({
   requireRemarksOnReject,
   requireCommentOnReturn,
   blockedHint = null,
+  showAbsentNext = false,
   onApprove,
   onReject,
   onReturn,
@@ -333,6 +408,7 @@ export function ApprovalStepper({
             approveDisabled={approveDisabled}
             showReject={Boolean(rejectHandler)}
             requireRemarksOnReject={resolvedRequireRemarks}
+            showAbsentNext={showAbsentNext}
             onApprove={onApprove}
             onReject={
               rejectHandler

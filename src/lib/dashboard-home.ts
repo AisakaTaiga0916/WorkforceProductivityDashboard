@@ -47,8 +47,27 @@ import {
   listPendingTravelApprovalsForAgent,
   listPendingTravelConfirmationsForAgent,
 } from "@/modules/work-plans/travel-order-db";
+import {
+  deriveWorkPlanOrderRequest,
+  parseWorkPlanMeta,
+} from "@/modules/work-plans/work-plan";
 import type { Prisma, TicketPriority, TicketStatus } from "@prisma/client/primary";
 import type { Session } from "next-auth";
+
+function travelOrderNeedsActionTitle(
+  row: {
+    orderRequest?: string | null;
+    workPlanMeta?: unknown;
+  },
+  fallback: string,
+): string {
+  const meta = parseWorkPlanMeta(row.workPlanMeta);
+  if (meta) {
+    const derived = deriveWorkPlanOrderRequest(meta).trim();
+    if (derived) return derived;
+  }
+  return row.orderRequest?.trim() || fallback;
+}
 
 export type DashboardActionItem = {
   id: string;
@@ -455,26 +474,44 @@ export async function listViewerNeedsActionItems(
       badge: "J.O.",
       updatedAt: row.updatedAt.toISOString(),
     })),
-    ...travelApprovals.filter(row => visiblePlanIds.has(row.id)).map((row) => ({
-      id: `travel-approval-${row.id}`,
-      kind: "travel_order" as const,
-      title: row.orderRequest?.trim() || "Work plan approval",
-      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
-      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
-      status: "Awaiting approval",
-      badge: "T.O.",
-      updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
-    })),
-    ...travelConfirmations.filter(row => visiblePlanIds.has(row.id)).map((row) => ({
-      id: `travel-confirm-${row.id}`,
-      kind: "travel_order" as const,
-      title: row.orderRequest?.trim() || "Work plan confirmation",
-      subtitle: row.kpiMainTask || row.kpiTitle || undefined,
-      href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
-      status: "Awaiting confirmation",
-      badge: "T.O.",
-      updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
-    })),
+    ...travelApprovals.filter(row => visiblePlanIds.has(row.id)).map((row) => {
+      const title = travelOrderNeedsActionTitle(row, "Work plan approval");
+      const subtitleRaw = (row.kpiMainTask || row.kpiTitle || "").trim();
+      const subtitle =
+        subtitleRaw &&
+        subtitleRaw.localeCompare(title, undefined, { sensitivity: "accent" }) !== 0
+          ? subtitleRaw
+          : undefined;
+      return {
+        id: `travel-approval-${row.id}`,
+        kind: "travel_order" as const,
+        title,
+        subtitle,
+        href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
+        status: "Awaiting approval",
+        badge: "T.O.",
+        updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
+      };
+    }),
+    ...travelConfirmations.filter(row => visiblePlanIds.has(row.id)).map((row) => {
+      const title = travelOrderNeedsActionTitle(row, "Work plan confirmation");
+      const subtitleRaw = (row.kpiMainTask || row.kpiTitle || "").trim();
+      const subtitle =
+        subtitleRaw &&
+        subtitleRaw.localeCompare(title, undefined, { sensitivity: "accent" }) !== 0
+          ? subtitleRaw
+          : undefined;
+      return {
+        id: `travel-confirm-${row.id}`,
+        kind: "travel_order" as const,
+        title,
+        subtitle,
+        href: `/work/work-plans?plan=${encodeURIComponent(row.id)}`,
+        status: "Awaiting confirmation",
+        badge: "T.O.",
+        updatedAt: row.updatedAt?.toISOString?.() ?? nowIso,
+      };
+    }),
     ...taskVerifications.filter(item => visibleTaskIds.has(item.id.replace(/^task-verify-/, ""))),
     ...accountRequests.map((row) => ({
       id: `account-request-${row.id}`,

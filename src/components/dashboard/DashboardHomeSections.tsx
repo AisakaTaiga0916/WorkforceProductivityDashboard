@@ -71,12 +71,19 @@ export type DashboardActionRowItem = {
   isNew?: boolean;
 };
 
-export function DashboardActionRow({ item }: { item: DashboardActionRowItem }) {
-  return (
-    <Link
-      href={item.href}
-      className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 transition hover:border-orange-400/50 hover:bg-orange-50/50 dark:border-zinc-700 dark:bg-zinc-950/60 dark:hover:border-orange-500/40 dark:hover:bg-orange-950/20"
-    >
+const rowClassName =
+  "flex w-full items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 text-left transition hover:border-orange-400/50 hover:bg-orange-50/50 dark:border-zinc-700 dark:bg-zinc-950/60 dark:hover:border-orange-500/40 dark:hover:bg-orange-950/20";
+
+export function DashboardActionRow({
+  item,
+  onSelect,
+}: {
+  item: DashboardActionRowItem;
+  /** When set, click opens a preview instead of navigating immediately. */
+  onSelect?: () => void;
+}) {
+  const body = (
+    <>
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-1.5">
           {item.isNew ? (
@@ -118,6 +125,20 @@ export function DashboardActionRow({ item }: { item: DashboardActionRowItem }) {
         ) : null}
       </span>
       <ArrowRight className="mt-1 size-4 shrink-0 text-zinc-400" aria-hidden />
+    </>
+  );
+
+  if (onSelect) {
+    return (
+      <button type="button" onClick={onSelect} className={rowClassName}>
+        {body}
+      </button>
+    );
+  }
+
+  return (
+    <Link href={item.href} className={rowClassName}>
+      {body}
     </Link>
   );
 }

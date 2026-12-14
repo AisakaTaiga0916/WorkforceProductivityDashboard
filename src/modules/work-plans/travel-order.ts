@@ -237,6 +237,16 @@ export type TravelOrderApprovalLevelDto = {
   roleCode?: string | null;
   /** Display label (e.g. Chief Operating Officer (COO)). */
   label?: string | null;
+  /** Level 1–2: next approver tagged not present; route to their reports-to. */
+  absentNext?: boolean;
+  absentRemarks?: string | null;
+  skippedAgentId?: string | null;
+  skippedAgent?: TravelOrderAgentRef | null;
+  routedToAgentId?: string | null;
+  routedToAgent?: TravelOrderAgentRef | null;
+  taggedByAgentId?: string | null;
+  taggedByAgent?: TravelOrderAgentRef | null;
+  taggedAt?: string | null;
 };
 
 export type TravelOrderLocationDto = {
@@ -977,6 +987,12 @@ export type TravelOrderApprovalLevelStored = {
   alternateAgentIds?: string[];
   roleCode?: string | null;
   label?: string | null;
+  absentNext?: boolean;
+  absentRemarks?: string | null;
+  skippedAgentId?: string | null;
+  routedToAgentId?: string | null;
+  taggedByAgentId?: string | null;
+  taggedAt?: string | null;
 };
 
 type ApprovalLevelLike = {
@@ -1074,6 +1090,27 @@ export function parseApprovalLevels(
         : null;
     const label =
       typeof r.label === "string" && r.label.trim() ? r.label.trim() : null;
+    const absentNext = r.absentNext === true;
+    const absentRemarks =
+      typeof r.absentRemarks === "string" && r.absentRemarks.trim()
+        ? r.absentRemarks.trim()
+        : null;
+    const skippedAgentId =
+      typeof r.skippedAgentId === "string" && r.skippedAgentId.trim()
+        ? r.skippedAgentId.trim()
+        : null;
+    const routedToAgentId =
+      typeof r.routedToAgentId === "string" && r.routedToAgentId.trim()
+        ? r.routedToAgentId.trim()
+        : null;
+    const taggedByAgentId =
+      typeof r.taggedByAgentId === "string" && r.taggedByAgentId.trim()
+        ? r.taggedByAgentId.trim()
+        : null;
+    const taggedAt =
+      typeof r.taggedAt === "string" && r.taggedAt.trim()
+        ? r.taggedAt.trim()
+        : null;
     out.push({
       level,
       agentId,
@@ -1084,6 +1121,16 @@ export function parseApprovalLevels(
       ...(alternateAgentIds.length > 0 ? { alternateAgentIds } : {}),
       ...(roleCode ? { roleCode } : {}),
       ...(label ? { label } : {}),
+      ...(absentNext
+        ? {
+            absentNext: true as const,
+            ...(absentRemarks ? { absentRemarks } : {}),
+            ...(skippedAgentId ? { skippedAgentId } : {}),
+            ...(routedToAgentId ? { routedToAgentId } : {}),
+            ...(taggedByAgentId ? { taggedByAgentId } : {}),
+            ...(taggedAt ? { taggedAt } : {}),
+          }
+        : {}),
     });
   }
   return out.sort((a, b) => a.level - b.level);

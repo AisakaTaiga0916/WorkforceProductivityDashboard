@@ -38,6 +38,34 @@ const SECTION_C = {
   reportsToUserId: "1687",
   oics: [] as Array<{ nodeId: string; sortOrder: number }>,
 };
+/** Party with chart OIC only (no team lead). */
+const SECTION_OIC_ONLY = {
+  id: "sec-oic",
+  name: "TEAM OIC ONLY",
+  parentId: null,
+  headNodeId: null as string | null,
+  displayLeadNodeId: null as string | null,
+  reportsToUserId: null,
+  oics: [{ nodeId: "nOic", sortOrder: 0 }],
+};
+/** Party with neither lead nor OIC. */
+const SECTION_EMPTY = {
+  id: "sec-empty",
+  name: "TEAM EMPTY",
+  parentId: null,
+  headNodeId: null as string | null,
+  displayLeadNodeId: null as string | null,
+  reportsToUserId: null,
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
+
+const ALL_SECTIONS = [
+  SECTION_A,
+  SECTION_C,
+  SECTION_HR,
+  SECTION_OIC_ONLY,
+  SECTION_EMPTY,
+];
 
 vi.mock("@/modules/platform/db/prisma", () => ({
   prisma: {
@@ -52,15 +80,15 @@ vi.mock("@/modules/platform/db/prisma", () => ({
         { id: "nS", parentId: null, mergedSourceUserId: "1687", personName: "Satorre, Engelbert" },
         { id: "nCOO", parentId: null, mergedSourceUserId: "1842", personName: "Cortez, Rocelyn" },
         { id: "nU", parentId: null, mergedSourceUserId: "1676", personName: "Uykimpang, Manuel" },
+        { id: "nOic", parentId: null, mergedSourceUserId: "770", personName: "Olivia OIC" },
+        { id: "nMem", parentId: null, mergedSourceUserId: "771", personName: "Member Empty" },
       ],
       findUnique: async () => ({ personName: "Alice Requestor", personRole: "Staff" }),
     },
     orgChartSection: {
-      findMany: async () => [SECTION_A, SECTION_C, SECTION_HR],
+      findMany: async () => ALL_SECTIONS,
       findUnique: async ({ where }: { where: { id: string } }) =>
-        [SECTION_A, SECTION_C, SECTION_HR].find(
-          (section) => section.id === where.id,
-        ) ?? null,
+        ALL_SECTIONS.find((section) => section.id === where.id) ?? null,
     },
     orgChartPersonParent: {
       findMany: async () => [],
@@ -89,6 +117,8 @@ vi.mock("@/modules/platform/approvals/approval-position-resolver", () => ({
       "agent-carl": "500",
       "agent-satorre": "1687",
       "agent-coo": "1842",
+      "agent-oic": "770",
+      "agent-mem": "771",
     })[agentId] ?? null,
 }));
 
@@ -114,6 +144,8 @@ vi.mock("@/modules/hierarchy/hris-staff-roster", () => {
       row("agent-satorre", "Satorre, Engelbert", "1687"),
       row("agent-coo", "Cortez, Rocelyn", "1842"),
       row("agent-u", "Uykimpang, Manuel", "1676"),
+      row("agent-oic", "Olivia OIC", "770"),
+      row("agent-mem", "Member Empty", "771"),
     ],
   };
 });
@@ -131,6 +163,40 @@ vi.mock("@/modules/hierarchy/org-chart-section-roster", () => ({
       return {
         selected: { id: "sec-c", name: "TEAM C", parentId: null, headNodeId: "nCarl" },
         main: { id: "sec-c", name: "TEAM C", parentId: null, headNodeId: "nCarl" },
+        isSubsection: false,
+      };
+    }
+    if (sectionId === "sec-oic") {
+      return {
+        selected: {
+          id: "sec-oic",
+          name: "TEAM OIC ONLY",
+          parentId: null,
+          headNodeId: null,
+        },
+        main: {
+          id: "sec-oic",
+          name: "TEAM OIC ONLY",
+          parentId: null,
+          headNodeId: null,
+        },
+        isSubsection: false,
+      };
+    }
+    if (sectionId === "sec-empty") {
+      return {
+        selected: {
+          id: "sec-empty",
+          name: "TEAM EMPTY",
+          parentId: null,
+          headNodeId: null,
+        },
+        main: {
+          id: "sec-empty",
+          name: "TEAM EMPTY",
+          parentId: null,
+          headNodeId: null,
+        },
         isSubsection: false,
       };
     }
@@ -169,6 +235,8 @@ vi.mock("@/app/admin/superadmin-settings/org-chart-layers", () => ({
       ["nS", 3],
       ["nCOO", 2],
       ["nU", 1],
+      ["nOic", 3],
+      ["nMem", 4],
     ]),
 }));
 
@@ -251,6 +319,70 @@ describe("resolveWorkPlanOrgChartApprovalPath — PIC approval path", () => {
     );
     assert.equal(path.defaults.departmentHeadAgentId, "agent-b");
     assert.equal(path.recommendedConfirmation.agentId, "agent-b");
+  });
+});
+
+describe("resolveWorkPlanOrgChartApprovalPath — Party OIC / HR allow-list", () => {
+  it("allows submit when Party has a linked chart OIC and no lead", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-oic",
+    });
+    assert.equal(path.blockingError, null);
+    assert.equal(
+      path.seats.some((seat) => seat.agentId === "agent-oic"),
+      true,
+    );
+    assert.equal(path.recommendedConfirmation.agentId, "agent-oic");
+  });
+
+  it("blocks submit when Party has neither lead nor OIC", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-empty",
+    });
+    assert.match(
+      path.blockingError ?? "",
+      /no lead or OIC/i,
+    );
+  });
+
+  it("includes HR for every Party when allow-list is unset (legacy)", async () => {
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-a",
+      hrEligibleTeamIds: null,
+    });
+    assert.equal(
+      path.seats.some((seat) => seat.agentId === "agent-hr"),
+      true,
+    );
+  });
+
+  it("includes HR only for Parties on the allow-list", async () => {
+    const allowed = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-a",
+      hrEligibleTeamIds: ["sec-a"],
+    });
+    assert.equal(
+      allowed.seats.some((seat) => seat.agentId === "agent-hr"),
+      true,
+    );
+
+    const denied = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-a",
+      hrEligibleTeamIds: ["sec-other"],
+    });
+    assert.equal(
+      denied.seats.some((seat) => seat.agentId === "agent-hr"),
+      false,
+    );
+
+    const emptyList = await resolveWorkPlanOrgChartApprovalPath("agent-a", {
+      requestingPartySectionId: "sec-a",
+      hrEligibleTeamIds: [],
+    });
+    assert.equal(
+      emptyList.seats.some((seat) => seat.agentId === "agent-hr"),
+      false,
+    );
   });
 });
 

@@ -829,6 +829,28 @@ describe("work plan approval seats", () => {
     assert.match(summary, /Compliance/);
   });
 
+  it("derives trip-ticket titles from purpose only", () => {
+    const summary = deriveWorkPlanOrderRequest(
+      emptyWorkPlanMeta({
+        layoutMode: "simple",
+        activityProposedWorkPlan: "Testing testing",
+        purposeObjective: "Testing testing",
+      }),
+    );
+    assert.equal(summary, "Testing testing");
+  });
+
+  it("does not duplicate identical activity and purpose on full intake", () => {
+    const summary = deriveWorkPlanOrderRequest(
+      emptyWorkPlanMeta({
+        layoutMode: "full",
+        activityProposedWorkPlan: "Same text",
+        purposeObjective: "Same text",
+      }),
+    );
+    assert.equal(summary, "Same text");
+  });
+
   it("keeps multiple venues and hydrates from legacy venueLocation", () => {
     const stored = normalizeWorkPlanMetaForStore(
       emptyWorkPlanMeta({

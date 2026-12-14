@@ -6,11 +6,16 @@ import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { DashboardActionRow } from "@/components/dashboard/DashboardHomeSections";
 import {
+  isNeedsActionApprovalPreviewItem,
+  NeedsActionApprovalModal,
+} from "@/components/dashboard/NeedsActionApprovalModal";
+import {
   DASHBOARD_TABS,
   dashboardPageCount,
   formatDashboardBadge,
   type DashboardTabId,
   type DashboardTabPage,
+  type DashboardTabRow,
   type DashboardTabSummary,
 } from "@/modules/dashboard/dashboard-tabs";
 
@@ -44,6 +49,7 @@ export function DashboardTabs({
   const [pageData, setPageData] = useState<DashboardTabPage>(initialPage);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<DashboardTabRow | null>(null);
   const requestSeq = useRef(0);
   const activeRef = useRef(active);
   const pageRef = useRef(pageData.page);
@@ -231,10 +237,31 @@ export function DashboardTabs({
         ) : (
           <div className={cn("space-y-2", loading && "opacity-60")}>
             {pageData.items.map((item) => (
-              <DashboardActionRow key={item.id} item={item} />
+              <DashboardActionRow
+                key={item.id}
+                item={item}
+                onSelect={
+                  active === "needs_action" &&
+                  isNeedsActionApprovalPreviewItem(item)
+                    ? () => setPreviewItem(item)
+                    : undefined
+                }
+              />
             ))}
           </div>
         )}
+
+        <NeedsActionApprovalModal
+          item={previewItem}
+          open={Boolean(previewItem)}
+          onOpenChange={(next) => {
+            if (!next) setPreviewItem(null);
+          }}
+          onActed={() => {
+            void loadPage(active, pageData.page, { quiet: true });
+            void refreshSummaries();
+          }}
+        />
 
         {showingActive && pageCount > 1 ? (
           <nav className="mt-4 flex items-center justify-between gap-2" aria-label="Pagination">

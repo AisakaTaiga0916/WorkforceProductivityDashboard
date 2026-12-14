@@ -199,7 +199,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          "The Requesting Party team lead is not linked to a personnel agent.",
+          "The Requesting Party team has no lead or OIC linked to a personnel agent.",
       },
       { status: 400 },
     );

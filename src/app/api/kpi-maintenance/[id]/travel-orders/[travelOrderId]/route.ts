@@ -347,6 +347,16 @@ export async function PATCH(
         { status: 400 },
       );
     }
+    const absentNext = body.absentNext === true;
+    if (absentNext && !remarks) {
+      return NextResponse.json(
+        {
+          error:
+            "Remarks are required when tagging the next approver as not present.",
+        },
+        { status: 400 },
+      );
+    }
     try {
       const updated = await approveTravelOrderSequential({
         travelOrderId,
@@ -354,14 +364,44 @@ export async function PATCH(
         operatorAgentId: operatorId,
         canAssignWork,
         remarks,
+        absentNext,
       });
+      const actedLevel = updated.approvalLevels.find(
+        (level) =>
+          level.approvedByAgentId === operatorId &&
+          level.approvedAt &&
+          !order.approvalLevels.some(
+            (before) =>
+              before.level === level.level && Boolean(before.approvedAt),
+          ),
+      );
       await logWorkPlanActivity({
         orderId: travelOrderId,
         kind: "approve",
-        summary: "Approval seat recorded",
+        summary: absentNext
+          ? "Approval seat recorded with next approver absent"
+          : "Approval seat recorded",
         actorAgentId: operatorId,
         actorLabel: session.user.name,
-        detail: { approvalSeatAgentIds: order.approvalLevels.map((level) => level.agentId), requestingPartySectionId: order.workPlanMeta?.requestingPartySectionId ?? null, status: updated.status },
+        detail: {
+          approvalSeatAgentIds: order.approvalLevels.map(
+            (level) => level.agentId,
+          ),
+          requestingPartySectionId:
+            order.workPlanMeta?.requestingPartySectionId ?? null,
+          status: updated.status,
+          ...(absentNext && actedLevel
+            ? {
+                absentNext: true,
+                absentRemarks: actedLevel.absentRemarks ?? remarks,
+                skippedAgentId: actedLevel.skippedAgentId ?? null,
+                routedToAgentId: actedLevel.routedToAgentId ?? null,
+                taggedByAgentId: actedLevel.taggedByAgentId ?? operatorId,
+                taggedAt: actedLevel.taggedAt ?? null,
+                level: actedLevel.level,
+              }
+            : {}),
+        },
       });
       // Classic Travel Orders may still release a held linked RFP. Work Plans (Phase 1A)
       // no longer create or release RFPs — releaseRfpAfterTravelOrderApproved no-ops for them.
