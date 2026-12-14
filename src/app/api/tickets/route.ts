@@ -685,7 +685,7 @@ export async function POST(req: Request) {
     if (requestType === "JOB_ORDER") {
       intakeApprovalAssignees = {
         ...(intakeApprovalAssignees ?? {}),
-        notedByAgentId: pickAgentId(intakeApprovalAssignees?.notedByAgentId) ?? requestorTeamLeadAgentId,
+        notedByAgentId: pickAgentId(intakeApprovalAssignees?.notedByAgentId) ?? requestorTeamLeadAgentId ?? "",
       };
     }
 
