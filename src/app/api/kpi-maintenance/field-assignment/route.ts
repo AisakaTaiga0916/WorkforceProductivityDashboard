@@ -284,7 +284,7 @@ export async function POST(req: Request) {
     }
     workPlanMeta.approvalPathAudit = {
       requestingPartySectionId: partyId,
-      approverAgentIds: approvalLevels.map((level) => level.agentId.trim()),
+      approverAgentIds: approvalLevels.map((level) => level.agentId?.trim()).filter((id): id is string => Boolean(id)),
       confirmerAgentId: draft.confirmationByAgentId.trim(),
       recordedAt: new Date().toISOString(),
     };
