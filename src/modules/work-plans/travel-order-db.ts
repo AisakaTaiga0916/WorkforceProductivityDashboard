@@ -1759,7 +1759,7 @@ export async function approveTravelOrderSequential(input: {
     }
 
     // Decisions use the locked snapshot only (ids); hydrate agent names after commit.
-    const stored = parseApprovalLevels(row.approval_levels).map((l) => ({
+    const stored: TravelOrderApprovalLevelStored[] = parseApprovalLevels(row.approval_levels).map((l) => ({
       ...l,
       optional: false as const,
     }));
