@@ -1763,8 +1763,8 @@ function NewTicketPageInner({
                     <span className="mt-0.5 block text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       Hides Mode of payment. After Noted By
                       {skipPaymentApprovedBy ? "" : " and Approved By"} are done, the bookkeeper sets mode of payment on
-                      the ticket. Prepared by Bookkeeper is assigned on the ticket; Approved By Accounting stays locked
-                      to the send-to team leader.
+                      the ticket. Prepared by Bookkeeper is assigned on the ticket; you can adjust Approved By Accounting
+                      in the approver cards.
                     </span>
                   </span>
                 </label>
@@ -2238,7 +2238,7 @@ function NewTicketPageInner({
                           ...(!skipPaymentNotedBy ? [{ key: "notedByAgentId", label: "Noted By", value: paymentAssignees.notedByAgentId }] : []),
                           ...(!skipPaymentApprovedBy ? [{ key: "approvedByAgentId", label: "Approved By", value: paymentAssignees.approvedByAgentId }] : []),
                           ...(!letAccountingHandlePaymentMode ? [{ key: "accountingAgentId", label: "Prepared by Bookkeeper", value: paymentAssignees.accountingAgentId }] : []),
-                          ...(sendToMode === "department" ? [{ key: "financeAgentId", label: "Approved By Accounting", value: paymentAssignees.financeAgentId, disabled: true }] : []),
+                          ...(sendToMode === "department" ? [{ key: "financeAgentId", label: "Approved By Accounting", value: paymentAssignees.financeAgentId }] : []),
                         ]
                       : isFundTransferRequest
                         ? [
@@ -2277,7 +2277,7 @@ function NewTicketPageInner({
                     }
                     setPaymentAssignees((prev) => ({
                       ...prev,
-                      financeAgentId: assignees.financeAgentId ?? "",
+                      financeAgentId: prev.financeAgentId || assignees.financeAgentId || "",
                     }));
                   }}
                   onApply={(assignees, people = []) => {
@@ -2285,7 +2285,7 @@ function NewTicketPageInner({
                       if (people.length > 0) {
                         setApprovalAgents((prev) => mergeApprovalAgentOptions(prev, people));
                       }
-                      // Keep financeAgentId locked to send-to team leader (not from recommendations).
+                      // Accounting is prefilled separately and remains editable.
                       const { financeAgentId: _ignoredFinance, ...rest } = assignees;
                       void _ignoredFinance;
                       setPaymentAssignees((prev) => ({

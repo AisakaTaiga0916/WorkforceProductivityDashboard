@@ -601,7 +601,7 @@ export async function POST(req: Request) {
           requestorMergedSourceUserId,
         })
       : null;
-    if (requiresTeamLeadApproval && !requestorTeamLeadAgentId) {
+    if (requestType === "ISSUE_CONCERN_TICKET" && !requestorTeamLeadAgentId) {
       return NextResponse.json(
         { error: "Could not resolve the requestor's team lead. Contact an administrator to complete the Org Chart setup." },
         { status: 400 },
@@ -653,8 +653,8 @@ export async function POST(req: Request) {
       const recommendedByKey = new Map(guide.seats.map((seat) => [seat.key, seat.agentId]));
       const submitted = intakeApprovalAssignees ?? {};
       const approvedBy1AgentId =
-        requestorTeamLeadAgentId ??
         pickAgentId(submitted.approvedBy1AgentId) ??
+        requestorTeamLeadAgentId ??
         recommendedByKey.get("approvedBy1AgentId") ??
         null;
       const approvedBy2AgentId =
@@ -685,7 +685,7 @@ export async function POST(req: Request) {
     if (requestType === "JOB_ORDER") {
       intakeApprovalAssignees = {
         ...(intakeApprovalAssignees ?? {}),
-        notedByAgentId: requestorTeamLeadAgentId as string,
+        notedByAgentId: pickAgentId(intakeApprovalAssignees?.notedByAgentId) ?? requestorTeamLeadAgentId,
       };
     }
 

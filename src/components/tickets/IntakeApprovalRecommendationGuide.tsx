@@ -216,7 +216,7 @@ export function IntakeApprovalRecommendationGuide({
       return "Review and edit each approver directly in its card. Canvassed By is assigned operationally after the request is created.";
     }
     if (requestType === "REQUEST_FOR_PAYMENT") {
-      return "Review and edit each approver directly in its card. Approved By Accounting follows the Send Request To team lead.";
+      return "Review and edit each approver directly in its card. Approved By Accounting is suggested from the Send Request To team lead and can be changed.";
     }
     if (requestType === "JOB_ORDER") {
       return "Suggested chain: requestor team lead → Send Request To team lead. That same lead handles the confirmation seat after execution.";
