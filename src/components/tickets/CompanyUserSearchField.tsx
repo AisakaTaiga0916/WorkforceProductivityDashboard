@@ -63,6 +63,7 @@ export function CompanyUserSearchField({
   const rootRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
   const [popupPosition, setPopupPosition] = useState<{
     top: number;
     left: number;
@@ -133,12 +134,13 @@ export function CompanyUserSearchField({
   }, [open]);
 
   useEffect(() => {
+    if (open) return;
     if (selected) {
       setQuery(selected.name);
     } else if (!value) {
       setQuery("");
     }
-  }, [selected, value]);
+  }, [open, selected, value]);
 
   useEffect(() => {
     if (value && value !== prevValueRef.current) {
@@ -156,9 +158,13 @@ export function CompanyUserSearchField({
     const updatePosition = () => {
       const rect = inputRef.current?.getBoundingClientRect();
       if (!rect) return;
+      // Keep options inside the modal's focus and pointer boundary.
+      const dialog = rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+      setPortalContainer(dialog);
+      const containerRect = dialog?.getBoundingClientRect();
       setPopupPosition({
-        top: rect.bottom + 4,
-        left: rect.left,
+        top: rect.bottom + 4 - (containerRect?.top ?? 0) + (dialog?.scrollTop ?? 0),
+        left: rect.left - (containerRect?.left ?? 0) + (dialog?.scrollLeft ?? 0),
         width: rect.width,
       });
     };
@@ -179,7 +185,7 @@ export function CompanyUserSearchField({
         className={cn(
           "max-h-56 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-lg dark:border-zinc-700 dark:bg-zinc-950",
           portalDropdown
-            ? "fixed z-[1000]"
+            ? portalContainer ? "absolute z-[1000]" : "fixed z-[1000]"
             : "absolute left-0 right-0 top-full z-50 mt-1",
         )}
         style={
@@ -308,7 +314,7 @@ export function CompanyUserSearchField({
         ) : null}
       </div>
       {portalDropdown && optionList && popupPosition
-        ? createPortal(optionList, document.body)
+        ? createPortal(optionList, portalContainer ?? document.body)
         : null}
     </>
   );

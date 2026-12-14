@@ -50,11 +50,13 @@ export function IntakeApprovalRecommendationGuide({
   const [error, setError] = useState<string | null>(null);
   const onLockedAssigneesRef = useRef(onLockedAssignees);
   const onApplyRef = useRef(onApply);
+  const fieldsRef = useRef(fields);
 
   useEffect(() => {
     onLockedAssigneesRef.current = onLockedAssignees;
     onApplyRef.current = onApply;
-  }, [onApply, onLockedAssignees]);
+    fieldsRef.current = fields;
+  }, [fields, onApply, onLockedAssignees]);
 
   const queryKey = useMemo(
     () =>
@@ -128,6 +130,10 @@ export function IntakeApprovalRecommendationGuide({
             if (!id) continue;
             recommended[seat.key] = id;
             recommendedPeople.push({ key: seat.key, id, name: seat.agentName?.trim() || id });
+          }
+          // A delayed recommendation must not replace an approver the requestor chose.
+          for (const field of fieldsRef.current) {
+            if (field.value) recommended[field.key] = field.value;
           }
           onApplyRef.current(recommended, recommendedPeople);
         }

@@ -434,6 +434,7 @@ function NewTicketPageInner({
   const isRequestorIntakeLockRole = isTicketRequestorRole(session?.user?.role);
 
   useEffect(() => {
+    if (sessionStatus !== "authenticated") return;
     if (!isStaffRequestorIntake) {
       setOrgChartSectionOptions([]);
       setRequestorSectionOptions([]);
@@ -501,17 +502,15 @@ function NewTicketPageInner({
     if (sendToMode !== "department") return;
     const recommendedName = recommendedSendToDepartmentName(activeRequestType);
     if (!recommendedName) {
-      setSelectedSendToOrgChartSectionId("");
       return;
     }
     const match = findOrgChartSectionByName(orgChartSectionOptions, recommendedName);
     if (!match) {
-      setSelectedSendToOrgChartSectionId("");
       return;
     }
     const intakeOptions = orgChartIntakeSendToDepartments(orgChartSectionOptions);
     if (intakeOptions.some((s) => s.id === match.id)) {
-      setSelectedSendToOrgChartSectionId(match.id);
+      setSelectedSendToOrgChartSectionId((prev) => prev || match.id);
       return;
     }
     // Recommendation named a parent container — pick its first selectable leaf.
@@ -526,7 +525,7 @@ function NewTicketPageInner({
       }
       return false;
     });
-    setSelectedSendToOrgChartSectionId(firstChildLeaf?.id ?? "");
+    setSelectedSendToOrgChartSectionId((prev) => prev || firstChildLeaf?.id || "");
   }, [isStaffRequestorIntake, activeRequestType, orgChartSectionOptions, sendToMode]);
 
   const effectiveSendToCompanyTeamId = useMemo(() => {
