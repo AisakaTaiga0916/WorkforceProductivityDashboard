@@ -5,6 +5,7 @@ import { isElevatedUserRole } from "@/modules/platform/auth";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { prisma } from "@/modules/platform/db/prisma";
 import { resolveAgentCompanyIds } from "@/modules/platform/scope/staff-company-scope";
+import { forbiddenUnlessCanSetRequestApprovalAssignees } from "@/modules/requests/request-approver-edit-access";
 import { loadTicketRequestType } from "@/modules/requests/ticket-request-type";
 import { logActivity } from "@/modules/requests/ticket-actions";
 import { sendResolutionEmail } from "@/lib/email";
@@ -46,8 +47,29 @@ export async function handleSetFundTransferApprovalAssignees(args: {
   ticket: FundTransferServiceTicket;
   session: Session;
   body: Record<string, unknown>;
+  canStaffMutateTicket: boolean;
+  isAssignedOperator: boolean;
+  roleIsAdmin: boolean;
+  roleIsCompanyAdmin: boolean;
 }): Promise<NextResponse | FundTransferOutcome> {
-  const { ticketId: id, ticket, session, body } = args;
+  const {
+    ticketId: id,
+    ticket,
+    session,
+    body,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  } = args;
+  const denied = await forbiddenUnlessCanSetRequestApprovalAssignees({
+    session,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  });
+  if (denied) return denied;
   if (
     !isElevatedUserRole(session.user.role) &&
     session.user.role !== "Admin" &&

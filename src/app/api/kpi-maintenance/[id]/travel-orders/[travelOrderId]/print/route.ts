@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/access";
+import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { moduleDisabledResponse } from "@/modules/platform/settings/system-modules-db";
-import { findTravelOrderById, serializeTravelOrder } from "@/modules/work-plans/travel-order-db";
+import { serializeTravelOrder } from "@/modules/work-plans/travel-order-db";
+import { findTravelOrderVisibleToSession } from "@/modules/work-plans/work-plan-record-access";
 import { isWorkPlanOrder } from "@/modules/work-plans/work-plan";
 import {
   buildWorkPlanPrintModel,
@@ -22,10 +24,14 @@ export async function GET(
   if (unauthorized || !session) return unauthorized;
   const moduleOff = await moduleDisabledResponse("work_plans");
   if (moduleOff) return moduleOff;
+  const denied = await permissionDenied(session, "work_plans.read");
+  if (denied) return denied;
 
   const { id, travelOrderId } = await ctx.params;
-  const orderRow = await findTravelOrderById(travelOrderId);
-  if (!orderRow || orderRow.kpiMaintenanceId !== id) {
+  const orderRow = await findTravelOrderVisibleToSession(session, travelOrderId, {
+    kpiMaintenanceId: id,
+  });
+  if (!orderRow) {
     return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
   }
   if (!isWorkPlanOrder(orderRow)) {

@@ -6,8 +6,8 @@ import { requireRole } from "@/lib/access";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { isIntakeAttachmentImage } from "@/modules/requests/ticket-intake-screenshots-meta";
-import { findTravelOrderById, travelOrderExistsForKpi } from "@/modules/work-plans/travel-order-db";
 import { travelOrderUploadDir } from "@/modules/work-plans/travel-order-uploads";
+import { findTravelOrderVisibleToSession } from "@/modules/work-plans/work-plan-record-access";
 
 function guessMimeFromStoredName(storedFileName: string): string {
   const lower = storedFileName.toLowerCase();
@@ -45,34 +45,28 @@ export async function GET(
     return NextResponse.json({ error: "Invalid file name." }, { status: 400 });
   }
 
-  const exists = await travelOrderExistsForKpi(travelOrderId, id);
-  if (!exists) return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
+  const order = await findTravelOrderVisibleToSession(session, travelOrderId, {
+    kpiMaintenanceId: id,
+  });
+  if (!order) {
+    return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
+  }
 
   const fullPath = path.join(travelOrderUploadDir(id, travelOrderId), storedFileName);
   if (!existsSync(fullPath)) {
     return NextResponse.json({ error: "File not found." }, { status: 404 });
   }
 
-  const order = await findTravelOrderById(travelOrderId);
   const perms = await resolveOpsPermissions(session);
   const actorId = perms.operator?.id ?? null;
   const isSuperAdmin = session.user.role === "SuperAdmin";
-  const isInvolved = Boolean(actorId) && (
-    order?.createdByAgentId === actorId ||
-    order?.confirmationByAgentId === actorId ||
-    order?.approvedByAgentIds.includes(actorId!) ||
-    order?.approvalLevels.some((seat) => seat.agentId === actorId || seat.approvedByAgentId === actorId || seat.alternateAgentIds?.includes(actorId!)) ||
-    order?.travelerAgentIds.includes(actorId!)
-  );
+  // Location visit photos stay narrower than general plan visibility (no travelers).
   const canViewLocationPhotos = isSuperAdmin || Boolean(actorId && (
-    order?.createdByAgentId === actorId ||
-    order?.confirmationByAgentId === actorId ||
-    order?.approvedByAgentIds.includes(actorId) ||
-    order?.approvalLevels.some((seat) => seat.agentId === actorId || seat.approvedByAgentId === actorId || seat.alternateAgentIds?.includes(actorId))
+    order.createdByAgentId === actorId ||
+    order.confirmationByAgentId === actorId ||
+    order.approvedByAgentIds.includes(actorId) ||
+    order.approvalLevels.some((seat) => seat.agentId === actorId || seat.approvedByAgentId === actorId || seat.alternateAgentIds?.includes(actorId))
   ));
-  if (!order || (!isSuperAdmin && !isInvolved)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
   const orderAtt = order?.attachments?.find((a) => a.storedFileName === storedFileName);
   const locationAtt = order?.locations
     .flatMap((loc) => loc.attachments)

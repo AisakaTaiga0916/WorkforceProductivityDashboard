@@ -10,6 +10,7 @@ import {
 } from "@/modules/platform/scope/staff-company-scope";
 import { viewerCanAccessCompany } from "@/modules/platform/scope/company-access";
 import { loadTicketRequestType } from "@/modules/requests/ticket-request-type";
+import { forbiddenUnlessCanSetRequestApprovalAssignees } from "@/modules/requests/request-approver-edit-access";
 import { isSessionAssigneeOfTicket } from "@/modules/requests/ticket-staff-access";
 import { logActivity } from "@/modules/requests/ticket-actions";
 import { sendResolutionEmail } from "@/lib/email";
@@ -73,8 +74,28 @@ export async function handleSetPaymentApprovalAssignees(args: {
   session: Session;
   body: Record<string, unknown>;
   isAssignedOperator: boolean;
+  canStaffMutateTicket: boolean;
+  roleIsAdmin: boolean;
+  roleIsCompanyAdmin: boolean;
 }): Promise<NextResponse | PaymentApprovalOutcome> {
-  const { ticketId: id, ticket, session, body, isAssignedOperator } = args;
+  const {
+    ticketId: id,
+    ticket,
+    session,
+    body,
+    isAssignedOperator,
+    canStaffMutateTicket,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  } = args;
+  const denied = await forbiddenUnlessCanSetRequestApprovalAssignees({
+    session,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  });
+  if (denied) return denied;
   if (
     !isElevatedUserRole(session.user.role) &&
     session.user.role !== "Admin" &&

@@ -57,6 +57,7 @@ import {
   handleSetJobOrderWorkers,
 } from "@/modules/requests/job-order-execution-service";
 import { handleRejectRequestApproval } from "@/modules/requests/request-approval-reject";
+import { forbiddenUnlessCanSetRequestApprovalAssignees } from "@/modules/requests/request-approver-edit-access";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
 import { isTeamLeadApprovalPending } from "@/modules/requests/team-lead-approval";
@@ -265,10 +266,21 @@ export async function PATCH(
   /** Assignee, RFP-step assignee, company coordinator, or Admin/SuperAdmin. */
   const canStaffMutateTicket =
     roleIsAdmin || (session.user.role === "Personnel" && !personnelBlocked);
+  // Match GET: Personnel outside ticket scope cannot mutate via crafted PATCH.
+  if (personnelBlocked) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   try {
     const body = await req.json();
     const action = body.action as string;
+    const setApproverAccess = {
+      session,
+      canStaffMutateTicket,
+      isAssignedOperator,
+      roleIsAdmin,
+      roleIsCompanyAdmin,
+    };
 
     const ticketRequestType = await loadTicketRequestType(id);
     const teamLeadApprovalMeta = ticketRequestType === "ISSUE_CONCERN_TICKET"
@@ -438,12 +450,19 @@ export async function PATCH(
     }
 
     if (action === "set_payment_approval_assignees") {
+      const denied = await forbiddenUnlessCanSetRequestApprovalAssignees(
+        setApproverAccess,
+      );
+      if (denied) return denied;
       const res = await handleSetPaymentApprovalAssignees({
         ticketId: id,
         ticket,
         session,
         body,
         isAssignedOperator,
+        canStaffMutateTicket,
+        roleIsAdmin,
+        roleIsCompanyAdmin,
       });
       if (res instanceof NextResponse) return res;
       return NextResponse.json({
@@ -514,11 +533,19 @@ export async function PATCH(
     }
 
     if (action === "set_item_requisition_approval_assignees") {
+      const denied = await forbiddenUnlessCanSetRequestApprovalAssignees(
+        setApproverAccess,
+      );
+      if (denied) return denied;
       const res = await handleSetItemRequisitionApprovalAssignees({
         ticketId: id,
         ticket,
         session,
         body,
+        canStaffMutateTicket,
+        isAssignedOperator,
+        roleIsAdmin,
+        roleIsCompanyAdmin,
       });
       if (res instanceof NextResponse) return res;
       return NextResponse.json({
@@ -587,11 +614,19 @@ export async function PATCH(
     }
 
     if (action === "set_fund_transfer_approval_assignees") {
+      const denied = await forbiddenUnlessCanSetRequestApprovalAssignees(
+        setApproverAccess,
+      );
+      if (denied) return denied;
       const res = await handleSetFundTransferApprovalAssignees({
         ticketId: id,
         ticket,
         session,
         body,
+        canStaffMutateTicket,
+        isAssignedOperator,
+        roleIsAdmin,
+        roleIsCompanyAdmin,
       });
       if (res instanceof NextResponse) return res;
       return NextResponse.json({
@@ -634,11 +669,19 @@ export async function PATCH(
     }
 
     if (action === "set_job_order_approval_assignees") {
+      const denied = await forbiddenUnlessCanSetRequestApprovalAssignees(
+        setApproverAccess,
+      );
+      if (denied) return denied;
       const res = await handleSetJobOrderApprovalAssignees({
         ticketId: id,
         ticket,
         session,
         body,
+        canStaffMutateTicket,
+        isAssignedOperator,
+        roleIsAdmin,
+        roleIsCompanyAdmin,
       });
       if (res instanceof NextResponse) return res;
       return NextResponse.json({

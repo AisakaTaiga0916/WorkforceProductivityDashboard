@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { isElevatedUserRole } from "@/modules/platform/auth";
 import { permissionDenied } from "@/modules/platform/rbac/permissions";
 import { prisma } from "@/modules/platform/db/prisma";
+import { forbiddenUnlessCanSetRequestApprovalAssignees } from "@/modules/requests/request-approver-edit-access";
 import { loadTicketRequestType } from "@/modules/requests/ticket-request-type";
 import { logActivity } from "@/modules/requests/ticket-actions";
 import { sendResolutionEmail } from "@/lib/email";
@@ -53,8 +54,29 @@ export async function handleSetJobOrderApprovalAssignees(args: {
   ticket: JobOrderServiceTicket;
   session: Session;
   body: Record<string, unknown>;
+  canStaffMutateTicket: boolean;
+  isAssignedOperator: boolean;
+  roleIsAdmin: boolean;
+  roleIsCompanyAdmin: boolean;
 }): Promise<NextResponse | JobOrderApprovalOutcome> {
-  const { ticketId: id, ticket, session, body } = args;
+  const {
+    ticketId: id,
+    ticket,
+    session,
+    body,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  } = args;
+  const denied = await forbiddenUnlessCanSetRequestApprovalAssignees({
+    session,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  });
+  if (denied) return denied;
   if (
     !isElevatedUserRole(session.user.role) &&
     session.user.role !== "Admin" &&
@@ -85,12 +107,37 @@ export async function handleSetJobOrderApprovalAssignees(args: {
   if ("approvedByAgentId" in body) nextAssignees.approvedByAgentId = pickId(body.approvedByAgentId);
   if ("approvedBy2AgentId" in body) nextAssignees.approvedBy2AgentId = pickId(body.approvedBy2AgentId);
   if ("preparedByAgentId" in body) nextAssignees.preparedByAgentId = pickId(body.preparedByAgentId);
+  // Completed seats keep their recorded signer; pending/future seats remain editable.
+  const completedSeatEdits: Array<{ step: string; label: string }> = [];
   if (
     "notedByAgentId" in nextAssignees &&
-    nextAssignees.notedByAgentId !== meta.notedByAgentId
+    nextAssignees.notedByAgentId !== meta.notedByAgentId &&
+    meta.completed?.NOTED_BY
   ) {
+    completedSeatEdits.push({ step: "NOTED_BY", label: "Noted By" });
+  }
+  if (
+    "approvedByAgentId" in nextAssignees &&
+    nextAssignees.approvedByAgentId !== meta.approvedByAgentId &&
+    meta.completed?.APPROVED_BY
+  ) {
+    completedSeatEdits.push({ step: "APPROVED_BY", label: "Approved By" });
+  }
+  if (
+    "approvedBy2AgentId" in nextAssignees &&
+    nextAssignees.approvedBy2AgentId !== meta.approvedBy2AgentId &&
+    meta.completed?.APPROVED_BY_2
+  ) {
+    completedSeatEdits.push({
+      step: "APPROVED_BY_2",
+      label: "Approved By (confirmation)",
+    });
+  }
+  if (completedSeatEdits.length > 0) {
     return NextResponse.json(
-      { error: "The requestor's team lead is the required first approver and cannot be changed." },
+      {
+        error: `${completedSeatEdits.map((s) => s.label).join(", ")} ${completedSeatEdits.length === 1 ? "is" : "are"} already completed and cannot be changed. Use an explicit reset if a correction is required.`,
+      },
       { status: 403 },
     );
   }
@@ -141,6 +188,10 @@ export async function handleSetJobOrderApprovalAssignees(args: {
         where: {
           id: {
             in: [
+              meta.preparedByAgentId,
+              meta.notedByAgentId,
+              meta.approvedByAgentId,
+              meta.approvedBy2AgentId,
               updatedMeta.preparedByAgentId,
               updatedMeta.notedByAgentId,
               updatedMeta.approvedByAgentId,
@@ -152,16 +203,34 @@ export async function handleSetJobOrderApprovalAssignees(args: {
       })
     ).map((a) => [a.id, a.name]),
   );
-  const detail = (
-    Object.keys(JOB_ORDER_APPROVAL_FIELD_LABELS) as Array<keyof JobOrderApprovalAssignees>
+  const changedSeats = (
+    Object.keys(JOB_ORDER_APPROVAL_FIELD_LABELS) as Array<
+      keyof JobOrderApprovalAssignees
+    >
   )
+    .filter((key) => meta[key] !== updatedMeta[key])
     .map((key) => {
-      const idVal = updatedMeta[key];
+      const before = meta[key];
+      const after = updatedMeta[key];
       return `${JOB_ORDER_APPROVAL_FIELD_LABELS[key]}: ${
-        idVal ? nameById.get(idVal) ?? idVal : "Unassigned"
-      }`;
-    })
-    .join(" · ");
+        before ? nameById.get(before) ?? before : "Unassigned"
+      } → ${after ? nameById.get(after) ?? after : "Unassigned"}`;
+    });
+  const detail = [
+    `By ${session.user.name ?? session.user.email ?? "staff"}`,
+    ...(changedSeats.length > 0
+      ? changedSeats
+      : (
+          Object.keys(JOB_ORDER_APPROVAL_FIELD_LABELS) as Array<
+            keyof JobOrderApprovalAssignees
+          >
+        ).map((key) => {
+          const idVal = updatedMeta[key];
+          return `${JOB_ORDER_APPROVAL_FIELD_LABELS[key]}: ${
+            idVal ? nameById.get(idVal) ?? idVal : "Unassigned"
+          }`;
+        })),
+  ].join(" · ");
   await logActivity(id, "AGENT", "Job order approval assignees updated", detail);
   const refreshed = await prisma.ticket.findUnique({
     where: { id },

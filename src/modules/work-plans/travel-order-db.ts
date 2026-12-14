@@ -1655,6 +1655,8 @@ export async function updateTravelOrderStatus(input: {
   travelOrderId: string;
   kpiMaintenanceId: string;
   status: string;
+  /** When set, the update only applies if the row is still in one of these statuses. */
+  expectedStatuses?: string[];
   rejectionReason?: string | null;
   rejectedByAgentId?: string | null;
   rejectedAtLevel?: number | null;
@@ -1670,8 +1672,17 @@ export async function updateTravelOrderStatus(input: {
     Number.isFinite(input.rejectedAtLevel)
       ? Math.floor(input.rejectedAtLevel)
       : null;
+  const expected = (input.expectedStatuses ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const expectedFilter =
+    expected.length > 0
+      ? Prisma.sql`AND status IN (${Prisma.join(expected)})`
+      : Prisma.empty;
+
+  let updatedRows = 0;
   if (input.status === TRAVEL_ORDER_STATUS.REJECTED) {
-    await prisma.$executeRaw`
+    updatedRows = await prisma.$executeRaw`
       UPDATE travel_orders
       SET status = ${input.status},
           rejection_reason = ${rejectionReason},
@@ -1681,14 +1692,21 @@ export async function updateTravelOrderStatus(input: {
           updated_at = ${now}
       WHERE id = ${input.travelOrderId}
         AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        ${expectedFilter}
     `;
   } else {
-    await prisma.$executeRaw`
+    updatedRows = await prisma.$executeRaw`
       UPDATE travel_orders
       SET status = ${input.status}, updated_at = ${now}
       WHERE id = ${input.travelOrderId}
         AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        ${expectedFilter}
     `;
+  }
+  if (expected.length > 0 && updatedRows === 0) {
+    throw new Error(
+      "This work plan was updated by someone else. Refresh and try again.",
+    );
   }
   return findTravelOrderById(input.travelOrderId);
 }
@@ -1696,6 +1714,9 @@ export async function updateTravelOrderStatus(input: {
 /**
  * Approve the current pending level (hierarchical) or fully approve (flat).
  * Returns the updated order, or throws with a user-facing message.
+ *
+ * Runs inside a transaction with a row lock so concurrent / duplicate clicks
+ * cannot overwrite a newer decision or restore SUBMITTED after another action.
  */
 export async function approveTravelOrderSequential(input: {
   travelOrderId: string;
@@ -1706,164 +1727,182 @@ export async function approveTravelOrderSequential(input: {
   /** Level 1–2: skip next seat and route to their org-chart reports-to. */
   absentNext?: boolean;
 }): Promise<TravelOrderRow> {
-  const order = await findTravelOrderById(input.travelOrderId);
-  if (!order || order.kpiMaintenanceId !== input.kpiMaintenanceId) {
-    throw new Error("Travel order not found.");
-  }
-  if (order.status !== TRAVEL_ORDER_STATUS.SUBMITTED) {
-    throw new Error("Only a submitted travel order can be approved.");
-  }
-
-  // Approve against the **saved snapshot** only — never re-resolve org chart
-  // (except explicit absence routing of the next seat at approve-time).
-  // All seats required (legacy optional=true ignored).
-  const stored: TravelOrderApprovalLevelStored[] = order.approvalLevels.map(
-    (l) => ({
-      level: l.level,
-      agentId: l.agentId,
-      approvedAt: l.approvedAt,
-      approvedByAgentId: l.approvedByAgentId,
-      ...(l.remarks ? { remarks: l.remarks } : {}),
-      optional: false,
-      ...(l.alternateAgentIds?.length
-        ? { alternateAgentIds: l.alternateAgentIds }
-        : {}),
-      ...(l.roleCode ? { roleCode: l.roleCode } : {}),
-      ...(l.label ? { label: l.label } : {}),
-      ...(l.absentNext
-        ? {
-            absentNext: true as const,
-            ...(l.absentRemarks ? { absentRemarks: l.absentRemarks } : {}),
-            ...(l.skippedAgentId ? { skippedAgentId: l.skippedAgentId } : {}),
-            ...(l.routedToAgentId ? { routedToAgentId: l.routedToAgentId } : {}),
-            ...(l.taggedByAgentId ? { taggedByAgentId: l.taggedByAgentId } : {}),
-            ...(l.taggedAt ? { taggedAt: l.taggedAt } : {}),
-          }
-        : {}),
-    }),
-  );
-
-  if (!hasHierarchicalApprovals(stored)) {
-    if (input.absentNext === true) {
-      throw new Error(
-        "Absent-next routing is only available on hierarchical approval levels 1 and 2.",
-      );
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<
+      Array<{
+        id: string;
+        kpi_maintenance_id: string;
+        status: string;
+        approval_levels: unknown;
+        approved_by_agent_id: string | null;
+        approved_by_agent_ids: unknown;
+        work_plan_meta: unknown;
+      }>
+    >`
+      SELECT
+        id,
+        kpi_maintenance_id,
+        status,
+        COALESCE(approval_levels, '[]'::jsonb) AS approval_levels,
+        approved_by_agent_id,
+        approved_by_agent_ids,
+        work_plan_meta
+      FROM travel_orders
+      WHERE id = ${input.travelOrderId}
+        AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+      FOR UPDATE
+    `;
+    const row = locked[0];
+    if (!row) throw new Error("Travel order not found.");
+    if (row.status !== TRAVEL_ORDER_STATUS.SUBMITTED) {
+      throw new Error("Only a submitted travel order can be approved.");
     }
-    const ids = parseApprovedByAgentIds(
-      order.approvedByAgentIds,
-      order.approvedByAgentId,
+
+    // Decisions use the locked snapshot only (ids); hydrate agent names after commit.
+    const stored = parseApprovalLevels(row.approval_levels).map((l) => ({
+      ...l,
+      optional: false as const,
+    }));
+    const workPlanMeta = parseWorkPlanMeta(row.work_plan_meta);
+
+    if (!hasHierarchicalApprovals(stored)) {
+      if (input.absentNext === true) {
+        throw new Error(
+          "Absent-next routing is only available on hierarchical approval levels 1 and 2.",
+        );
+      }
+      const ids = parseApprovedByAgentIds(
+        row.approved_by_agent_ids,
+        row.approved_by_agent_id,
+      );
+      if (!input.operatorAgentId || !ids.includes(input.operatorAgentId)) {
+        throw new Error(
+          "Only a designated approver can approve this travel order.",
+        );
+      }
+      const now = new Date();
+      const updatedRows = await tx.$executeRaw`
+        UPDATE travel_orders
+        SET status = ${TRAVEL_ORDER_STATUS.APPROVED}, updated_at = ${now}
+        WHERE id = ${input.travelOrderId}
+          AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+          AND status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
+      `;
+      if (updatedRows === 0) {
+        throw new Error(
+          "This work plan was updated by someone else. Refresh and try again.",
+        );
+      }
+      return;
+    }
+
+    const target = getOperatorActionableApprovalLevel(
+      stored,
+      input.operatorAgentId,
     );
-    if (!input.operatorAgentId || !ids.includes(input.operatorAgentId)) {
-      throw new Error(
-        "Only a designated approver can approve this travel order.",
-      );
-    }
-    const updated = await updateTravelOrderStatus({
-      travelOrderId: input.travelOrderId,
-      kpiMaintenanceId: input.kpiMaintenanceId,
-      status: TRAVEL_ORDER_STATUS.APPROVED,
-    });
-    if (!updated) throw new Error("Travel order could not be updated.");
-    return updated;
-  }
-
-  const target = getOperatorActionableApprovalLevel(
-    stored,
-    input.operatorAgentId,
-  );
-  if (!target) {
-    if (isApprovalHierarchySatisfied(stored)) {
-      const updated = await updateTravelOrderStatus({
-        travelOrderId: input.travelOrderId,
-        kpiMaintenanceId: input.kpiMaintenanceId,
-        status: TRAVEL_ORDER_STATUS.APPROVED,
-      });
-      if (!updated) throw new Error("Travel order could not be updated.");
-      return updated;
-    }
-    throw new Error(
-      "Only the designated approver for an unlocked Approved By seat can approve this step.",
-    );
-  }
-
-  if (!input.operatorAgentId || input.operatorAgentId !== target.agentId) {
-    throw new Error(
-      "Only the designated approver for this Approved By seat can approve.",
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  let workingLevels = stored;
-
-  if (input.absentNext === true) {
-    if (!canTagAbsentNextOnLevel(target.level, workingLevels.length)) {
-      throw new Error(
-        "Absent-next routing is only available on approval levels 1 and 2.",
-      );
-    }
-    const partySectionId =
-      order.workPlanMeta?.requestingPartySectionId?.trim() || "";
-    if (!partySectionId) {
-      throw new Error(
-        "Absent-next routing requires a Requesting Party team on this Work Plan.",
-      );
-    }
-    const approvalSettings = await getWorkPlanApprovalSettings();
-    if (
-      !workPlanPartyAllowsAbsentNext(
-        partySectionId,
-        approvalSettings.absentNextEligibleTeamIds,
-      )
-    ) {
-      throw new Error(
-        "Absent-next routing is not enabled for this Requesting Party team. Ask a Superadmin to allow the team in Work Plan approval settings.",
-      );
-    }
-    // Levels 1–2: any current designated seat holder may tag (Party OIC or lead).
-    // Chart OIC is preferred when they hold the seat; we do not require OIC for
-    // later early seats (e.g. team lead on level 2).
-    const nextSeat = workingLevels.find((lvl) => lvl.level === target.level + 1);
-    const skippedAgentId = nextSeat?.agentId?.trim() || "";
-    if (!skippedAgentId) {
-      throw new Error("There is no next approver to mark as not present.");
-    }
-    // Prefer on-path reports-to when already later on the snapshot; otherwise
-    // drop the skipped seat (stop the chain) — never auto-add someone new.
-    const routedToAgentId =
-      await resolveReportsToAgentIdForAgent(skippedAgentId);
-    workingLevels = applyAbsentNextRouting({
-      levels: workingLevels,
-      currentLevel: target.level,
-      remarks: input.remarks?.trim() || "",
-      taggedByAgentId: input.operatorAgentId,
-      routedToAgentId,
-      taggedAt: nowIso,
-    });
-  }
-
-  const nextLevels = workingLevels.map((lvl) =>
-    lvl.level === target.level
-      ? {
-          ...lvl,
-          approvedAt: nowIso,
-          // Always record the designated seat holder as the approving actor.
-          approvedByAgentId: target.agentId,
-          remarks: input.remarks?.trim() || null,
+    if (!target) {
+      if (isApprovalHierarchySatisfied(stored)) {
+        const now = new Date();
+        const updatedRows = await tx.$executeRaw`
+          UPDATE travel_orders
+          SET status = ${TRAVEL_ORDER_STATUS.APPROVED}, updated_at = ${now}
+          WHERE id = ${input.travelOrderId}
+            AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+            AND status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
+        `;
+        if (updatedRows === 0) {
+          throw new Error(
+            "This work plan was updated by someone else. Refresh and try again.",
+          );
         }
-      : lvl,
-  );
+        return;
+      }
+      throw new Error(
+        "Only the designated approver for an unlocked Approved By seat can approve this step.",
+      );
+    }
 
-  const fullyDone = isApprovalHierarchySatisfied(nextLevels);
-  const now = new Date();
-  await prisma.$executeRaw`
-    UPDATE travel_orders
-    SET
-      approval_levels = ${JSON.stringify(nextLevels)}::jsonb,
-      status = ${fullyDone ? TRAVEL_ORDER_STATUS.APPROVED : TRAVEL_ORDER_STATUS.SUBMITTED},
-      updated_at = ${now}
-    WHERE id = ${input.travelOrderId}
-      AND kpi_maintenance_id = ${input.kpiMaintenanceId}
-  `;
+    if (!input.operatorAgentId || input.operatorAgentId !== target.agentId) {
+      throw new Error(
+        "Only the designated approver for this Approved By seat can approve.",
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    let workingLevels = stored;
+
+    if (input.absentNext === true) {
+      if (!canTagAbsentNextOnLevel(target.level, workingLevels.length)) {
+        throw new Error(
+          "Absent-next routing is only available on approval levels 1 and 2.",
+        );
+      }
+      const partySectionId =
+        workPlanMeta?.requestingPartySectionId?.trim() || "";
+      if (!partySectionId) {
+        throw new Error(
+          "Absent-next routing requires a Requesting Party team on this Work Plan.",
+        );
+      }
+      const approvalSettings = await getWorkPlanApprovalSettings();
+      if (
+        !workPlanPartyAllowsAbsentNext(
+          partySectionId,
+          approvalSettings.absentNextEligibleTeamIds,
+        )
+      ) {
+        throw new Error(
+          "Absent-next routing is not enabled for this Requesting Party team. Ask a Superadmin to allow the team in Work Plan approval settings.",
+        );
+      }
+      const nextSeat = workingLevels.find(
+        (lvl) => lvl.level === target.level + 1,
+      );
+      const skippedAgentId = nextSeat?.agentId?.trim() || "";
+      if (!skippedAgentId) {
+        throw new Error("There is no next approver to mark as not present.");
+      }
+      const routedToAgentId =
+        await resolveReportsToAgentIdForAgent(skippedAgentId);
+      workingLevels = applyAbsentNextRouting({
+        levels: workingLevels,
+        currentLevel: target.level,
+        remarks: input.remarks?.trim() || "",
+        taggedByAgentId: input.operatorAgentId,
+        routedToAgentId,
+        taggedAt: nowIso,
+      });
+    }
+
+    const nextLevels = workingLevels.map((lvl) =>
+      lvl.level === target.level
+        ? {
+            ...lvl,
+            approvedAt: nowIso,
+            approvedByAgentId: target.agentId,
+            remarks: input.remarks?.trim() || null,
+          }
+        : lvl,
+    );
+
+    const fullyDone = isApprovalHierarchySatisfied(nextLevels);
+    const now = new Date();
+    const updatedRows = await tx.$executeRaw`
+      UPDATE travel_orders
+      SET
+        approval_levels = ${JSON.stringify(nextLevels)}::jsonb,
+        status = ${fullyDone ? TRAVEL_ORDER_STATUS.APPROVED : TRAVEL_ORDER_STATUS.SUBMITTED},
+        updated_at = ${now}
+      WHERE id = ${input.travelOrderId}
+        AND kpi_maintenance_id = ${input.kpiMaintenanceId}
+        AND status = ${TRAVEL_ORDER_STATUS.SUBMITTED}
+    `;
+    if (updatedRows === 0) {
+      throw new Error(
+        "This work plan was updated by someone else. Refresh and try again.",
+      );
+    }
+  });
 
   const updated = await findTravelOrderById(input.travelOrderId);
   if (!updated) throw new Error("Travel order could not be updated.");

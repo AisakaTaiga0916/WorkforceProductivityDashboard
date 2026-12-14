@@ -13,10 +13,8 @@ import {
   hasHierarchicalApprovals,
   TRAVEL_ORDER_STATUS,
 } from "@/modules/work-plans/travel-order";
-import {
-  findTravelOrderById,
-  serializeTravelOrder,
-} from "@/modules/work-plans/travel-order-db";
+import { serializeTravelOrder } from "@/modules/work-plans/travel-order-db";
+import { findTravelOrderVisibleToSession } from "@/modules/work-plans/work-plan-record-access";
 
 /**
  * GET /api/travel-orders/:id — single travel order / work plan for preview + act.
@@ -42,7 +40,7 @@ export async function GET(
     return NextResponse.json({ error: "Missing travel order id." }, { status: 400 });
   }
 
-  const order = await findTravelOrderById(orderId);
+  const order = await findTravelOrderVisibleToSession(session, orderId);
   if (!order) {
     return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
   }

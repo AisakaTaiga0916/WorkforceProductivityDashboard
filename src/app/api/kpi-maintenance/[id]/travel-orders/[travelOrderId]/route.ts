@@ -422,13 +422,15 @@ export async function PATCH(
       const message =
         err instanceof Error ? err.message : "Could not approve travel order.";
       const status =
-        message.includes("Only") ||
-        message.includes("designated") ||
-        message.includes("approver")
-          ? 403
-          : message.includes("not found")
-            ? 404
-            : 400;
+        message.includes("updated by someone else")
+          ? 409
+          : message.includes("Only") ||
+              message.includes("designated") ||
+              message.includes("approver")
+            ? 403
+            : message.includes("not found")
+              ? 404
+              : 400;
       return NextResponse.json({ error: message }, { status });
     }
   }
@@ -488,6 +490,10 @@ export async function PATCH(
         travelOrderId,
         kpiMaintenanceId: id,
         status: TRAVEL_ORDER_STATUS.REJECTED,
+        expectedStatuses: [
+          ...(canRejectAsApprover ? [TRAVEL_ORDER_STATUS.SUBMITTED] : []),
+          ...(canRejectAsConfirmer ? [TRAVEL_ORDER_STATUS.APPROVED] : []),
+        ],
         rejectionReason,
         rejectedByAgentId: operatorId,
         rejectedAtLevel,
@@ -500,6 +506,11 @@ export async function PATCH(
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Could not decline travel order.";
+      if (message.includes("updated by someone else")) {
+        return NextResponse.json({ error: message }, { status: 409 });
+      }
       console.error("[travel-orders] reject failed:", err);
       return NextResponse.json(
         { error: "Could not decline travel order." },
@@ -523,6 +534,10 @@ export async function PATCH(
         travelOrderId,
         kpiMaintenanceId: id,
         status: TRAVEL_ORDER_STATUS.CANCELLED,
+        expectedStatuses: [
+          TRAVEL_ORDER_STATUS.SUBMITTED,
+          TRAVEL_ORDER_STATUS.APPROVED,
+        ],
       });
       if (!updated) {
         return NextResponse.json(
@@ -532,6 +547,11 @@ export async function PATCH(
       }
       return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
     } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Could not cancel travel order.";
+      if (message.includes("updated by someone else")) {
+        return NextResponse.json({ error: message }, { status: 409 });
+      }
       console.error("[travel-orders] cancel failed:", err);
       return NextResponse.json(
         { error: "Could not cancel travel order." },
@@ -593,6 +613,10 @@ export async function PATCH(
       travelOrderId,
       kpiMaintenanceId: id,
       status: statusRaw,
+      expectedStatuses:
+        statusRaw === TRAVEL_ORDER_STATUS.CONFIRMED
+          ? [TRAVEL_ORDER_STATUS.APPROVED]
+          : undefined,
     });
     if (!updated) {
       return NextResponse.json(
@@ -606,6 +630,11 @@ export async function PATCH(
     }
     return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
   } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Could not update travel order.";
+    if (message.includes("updated by someone else")) {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
     console.error("[travel-orders] update failed:", err);
     return NextResponse.json(
       { error: "Could not update travel order." },

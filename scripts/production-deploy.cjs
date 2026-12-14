@@ -1,13 +1,16 @@
 /**
- * Production deploy (Windows / Linux):
+ * Production deploy (Windows / Linux) with release preservation:
  *   1) stash dirty worktree if needed
  *   2) git pull origin main
  *   3) stop app (frees Windows Prisma/file locks)
- *   4) clean .next
- *   5) npm run build
- *   6) migrate primary (+ auth; secondary skipped)
- *   7) start via PM2 / server-ctl
- *   8) health-check HTTP
+ *   4) move current `.next` → `.next-previous` (keep prior release)
+ *   5) npm run build into a fresh `.next`
+ *   6) on build failure: restore `.next-previous` and restart
+ *   7) migrate primary (+ auth; secondary skipped)
+ *      Migrations must stay backward-compatible with the previous release
+ *      so a build/health rollback can still run against the DB.
+ *   8) start via PM2 / server-ctl
+ *   9) health-check HTTP; on failure restore previous release and restart
  *
  * Usage:
  *   npm run deploy:prod
@@ -25,6 +28,8 @@ const isWin = process.platform === "win32";
 const pm2Home = path.join(root, ".pm2");
 const skipPull = process.argv.includes("--skip-pull");
 const noStash = process.argv.includes("--no-stash");
+const nextDir = path.join(root, ".next");
+const previousNextDir = path.join(root, ".next-previous");
 
 const opts = {
   stdio: "inherit",
@@ -97,11 +102,32 @@ function startApp() {
   run(`${pm2} list`);
 }
 
-function cleanNext() {
-  const nextDir = path.join(root, ".next");
-  if (!fs.existsSync(nextDir)) return;
-  log("Remove stale .next");
-  fs.rmSync(nextDir, { recursive: true, force: true });
+/** Preserve the running release before building a replacement. */
+function preserveCurrentRelease() {
+  if (!fs.existsSync(nextDir)) {
+    console.log("No current .next to preserve.");
+    return false;
+  }
+  log("Preserve current .next as .next-previous");
+  if (fs.existsSync(previousNextDir)) {
+    fs.rmSync(previousNextDir, { recursive: true, force: true });
+  }
+  fs.renameSync(nextDir, previousNextDir);
+  return true;
+}
+
+/** Restore the previous release after a failed build or health check. */
+function restorePreviousRelease() {
+  if (!fs.existsSync(previousNextDir)) {
+    console.warn("No .next-previous available to restore.");
+    return false;
+  }
+  log("Restore previous .next from .next-previous");
+  if (fs.existsSync(nextDir)) {
+    fs.rmSync(nextDir, { recursive: true, force: true });
+  }
+  fs.renameSync(previousNextDir, nextDir);
+  return true;
 }
 
 function migrate() {
@@ -147,6 +173,26 @@ function healthCheck() {
   });
 }
 
+function sleepSeconds(seconds) {
+  if (!isWin) {
+    try {
+      spawnSync("sleep", [String(seconds)], { stdio: "ignore" });
+      return;
+    } catch {
+      /* fall through */
+    }
+  }
+  try {
+    spawnSync(
+      "powershell",
+      ["-NoProfile", "-Command", `Start-Sleep -Seconds ${seconds}`],
+      { stdio: "ignore" },
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
 async function main() {
   log("Production deploy start");
   console.log(
@@ -188,22 +234,36 @@ async function main() {
   );
 
   stopApp();
-  if (isWin) {
+  sleepSeconds(2);
+
+  const preserved = preserveCurrentRelease();
+
+  try {
+    log("npm run build");
+    run("npm run build");
+  } catch (err) {
+    console.error("Build failed — restoring previous release.");
+    if (preserved) restorePreviousRelease();
     try {
-      spawnSync("powershell", ["-NoProfile", "-Command", "Start-Sleep -Seconds 2"], {
-        stdio: "ignore",
-      });
-    } catch {
-      /* ignore */
+      startApp();
+    } catch (startErr) {
+      console.error("Could not restart previous release:", startErr);
     }
+    throw err;
   }
 
-  cleanNext();
-
-  log("npm run build");
-  run("npm run build");
-
-  migrate();
+  try {
+    migrate();
+  } catch (err) {
+    console.error("Migrate failed — restoring previous release.");
+    if (preserved) restorePreviousRelease();
+    try {
+      startApp();
+    } catch (startErr) {
+      console.error("Could not restart previous release:", startErr);
+    }
+    throw err;
+  }
 
   try {
     run("npx tsx scripts/ensure-unset-priority-data.ts");
@@ -217,14 +277,28 @@ async function main() {
   await new Promise((r) => setTimeout(r, 3000));
   const ok = await healthCheck();
 
+  if (!ok) {
+    console.error("Health check failed — restoring previous release.");
+    stopApp();
+    sleepSeconds(2);
+    if (preserved) restorePreviousRelease();
+    try {
+      startApp();
+    } catch (startErr) {
+      console.error("Could not restart previous release:", startErr);
+    }
+    process.exitCode = 1;
+  }
+
   log("Done");
   console.log(
     JSON.stringify(
       {
         ok,
+        preservedPrevious: preserved,
         stashed,
         stashHint: stashed
-          ? 'Local WIP was stashed. Restore with: git stash pop'
+          ? "Local WIP was stashed. Restore with: git stash pop"
           : null,
         head: runCapture("git log -1 --oneline"),
       },
@@ -232,8 +306,6 @@ async function main() {
       2,
     ),
   );
-
-  if (!ok) process.exitCode = 1;
 }
 
 main().catch((e) => {

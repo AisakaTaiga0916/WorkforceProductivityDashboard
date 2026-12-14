@@ -7,6 +7,7 @@ import { prisma } from "@/modules/platform/db/prisma";
 import {
   resolveAgentCompanyIds,
 } from "@/modules/platform/scope/staff-company-scope";
+import { forbiddenUnlessCanSetRequestApprovalAssignees } from "@/modules/requests/request-approver-edit-access";
 import { loadTicketRequestType } from "@/modules/requests/ticket-request-type";
 import { logActivity } from "@/modules/requests/ticket-actions";
 import { sendResolutionEmail } from "@/lib/email";
@@ -62,8 +63,29 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
   ticket: ItemRequisitionServiceTicket;
   session: Session;
   body: Record<string, unknown>;
+  canStaffMutateTicket: boolean;
+  isAssignedOperator: boolean;
+  roleIsAdmin: boolean;
+  roleIsCompanyAdmin: boolean;
 }): Promise<NextResponse | ItemRequisitionOutcome> {
-  const { ticketId: id, ticket, session, body } = args;
+  const {
+    ticketId: id,
+    ticket,
+    session,
+    body,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  } = args;
+  const denied = await forbiddenUnlessCanSetRequestApprovalAssignees({
+    session,
+    canStaffMutateTicket,
+    isAssignedOperator,
+    roleIsAdmin,
+    roleIsCompanyAdmin,
+  });
+  if (denied) return denied;
   if (
     !isElevatedUserRole(session.user.role) &&
     session.user.role !== "Admin" &&
@@ -116,14 +138,23 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
     nextAssignees.approvedByAgentId = pickId(body.approvedByAgentId);
   }
 
-  const lockedFirstApprover = meta.approvedBy.find((seat) => seat.level === 1)?.agentId ?? null;
-  const proposedFirstApprover = nextAssignees.approvedBy?.find((seat) => seat.level === 1)?.agentId
-    ?? nextAssignees.approvedByAgentId;
-  if (proposedFirstApprover !== undefined && proposedFirstApprover !== lockedFirstApprover) {
-    return NextResponse.json(
-      { error: "The requestor's team lead is the required first approver and cannot be changed." },
-      { status: 403 },
-    );
+  // Completed seats keep their recorded signer; only pending/future seats may change.
+  if (nextAssignees.approvedBy) {
+    for (const seat of nextAssignees.approvedBy) {
+      const stepKey = `APPROVED_BY_${seat.level}` as const;
+      const completedAt = meta.completed?.[stepKey];
+      if (!completedAt) continue;
+      const previous =
+        meta.approvedBy.find((row) => row.level === seat.level)?.agentId ?? null;
+      if (seat.agentId !== previous) {
+        return NextResponse.json(
+          {
+            error: `${seat.label ?? `Approved By #${seat.level}`} is already completed and cannot be changed. Use an explicit reset if a correction is required.`,
+          },
+          { status: 403 },
+        );
+      }
+    }
   }
 
   const agentIds = [
@@ -174,18 +205,44 @@ export async function handleSetItemRequisitionApprovalAssignees(args: {
       await prisma.agent.findMany({
         where: {
           id: {
-            in: [updatedMeta.canvassedByAgentId, ...updatedMeta.approvedBy.map((seat) => seat.agentId)].filter(
-              (v): v is string => Boolean(v),
-            ),
+            in: [
+              meta.canvassedByAgentId,
+              updatedMeta.canvassedByAgentId,
+              ...meta.approvedBy.map((seat) => seat.agentId),
+              ...updatedMeta.approvedBy.map((seat) => seat.agentId),
+            ].filter((v): v is string => Boolean(v)),
           },
         },
         select: { id: true, name: true },
       })
     ).map((a) => [a.id, a.name]),
   );
+  const changedSeats: string[] = [];
+  for (const seat of updatedMeta.approvedBy) {
+    const before =
+      meta.approvedBy.find((row) => row.level === seat.level)?.agentId ?? null;
+    if (before !== seat.agentId) {
+      changedSeats.push(
+        `${seat.label ?? `Approved By #${seat.level}`}: ${before ? nameById.get(before) ?? before : "Unassigned"} → ${seat.agentId ? nameById.get(seat.agentId) ?? seat.agentId : "Unassigned"}`,
+      );
+    }
+  }
+  if (meta.canvassedByAgentId !== updatedMeta.canvassedByAgentId) {
+    changedSeats.push(
+      `${ITEM_REQUISITION_APPROVAL_FIELD_LABELS.canvassedByAgentId}: ${meta.canvassedByAgentId ? nameById.get(meta.canvassedByAgentId) ?? meta.canvassedByAgentId : "Unassigned"} → ${updatedMeta.canvassedByAgentId ? nameById.get(updatedMeta.canvassedByAgentId) ?? updatedMeta.canvassedByAgentId : "Unassigned"}`,
+    );
+  }
   const detail = [
-    `${ITEM_REQUISITION_APPROVAL_FIELD_LABELS.canvassedByAgentId}: ${updatedMeta.canvassedByAgentId ? nameById.get(updatedMeta.canvassedByAgentId) ?? updatedMeta.canvassedByAgentId : "Unassigned"}`,
-    ...updatedMeta.approvedBy.map((seat) => `${seat.label ?? `Approved By #${seat.level}`}: ${seat.agentId ? nameById.get(seat.agentId) ?? seat.agentId : "Unassigned"}`),
+    `By ${session.user.name ?? session.user.email ?? "staff"}`,
+    ...(changedSeats.length > 0
+      ? changedSeats
+      : [
+          `${ITEM_REQUISITION_APPROVAL_FIELD_LABELS.canvassedByAgentId}: ${updatedMeta.canvassedByAgentId ? nameById.get(updatedMeta.canvassedByAgentId) ?? updatedMeta.canvassedByAgentId : "Unassigned"}`,
+          ...updatedMeta.approvedBy.map(
+            (seat) =>
+              `${seat.label ?? `Approved By #${seat.level}`}: ${seat.agentId ? nameById.get(seat.agentId) ?? seat.agentId : "Unassigned"}`,
+          ),
+        ]),
   ].join(" · ");
   await logActivity(id, "AGENT", "Item requisition approval assignees updated", detail);
   const refreshed = await prisma.ticket.findUnique({

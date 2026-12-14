@@ -7,7 +7,6 @@ import { prisma } from "@/modules/platform/db/prisma";
 import { isStaffPortalRole } from "@/lib/staff-role";
 import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
 import { isTeamLeadApprovalPending } from "@/modules/requests/team-lead-approval";
-import { logActivity, touchFirstResponse } from "@/modules/requests/ticket-actions";
 import {
   applyPaymentApprovalAssignees,
   assigneeFieldForStep,
@@ -15,10 +14,7 @@ import {
   PAYMENT_APPROVAL_STEP_LABELS,
   paymentProceduralStatusLabel,
 } from "@/modules/requests/request-for-payment-approval";
-import {
-  initPaymentApprovalMetaIfNeeded,
-  savePaymentApprovalMeta,
-} from "@/modules/requests/payment-approval-db";
+import { initPaymentApprovalMetaIfNeeded } from "@/modules/requests/payment-approval-db";
 import {
   applyItemRequisitionApprovalAssignees,
   itemRequisitionProceduralStatusLabel,
@@ -34,10 +30,7 @@ import {
   FUND_TRANSFER_APPROVAL_STEP_LABELS,
   fundTransferProceduralStatusLabel,
 } from "@/modules/requests/fund-transfer-approval";
-import {
-  initFundTransferApprovalMetaIfNeeded,
-  saveFundTransferApprovalMeta,
-} from "@/modules/requests/fund-transfer-approval-db";
+import { initFundTransferApprovalMetaIfNeeded } from "@/modules/requests/fund-transfer-approval-db";
 import {
   applyJobOrderApprovalAssignees,
   jobOrderAssigneeFieldForStep,
@@ -45,10 +38,7 @@ import {
   jobOrderProceduralStatusLabel,
   markJobOrderExecutionAssigned,
 } from "@/modules/requests/job-order-approval";
-import {
-  initJobOrderApprovalMetaIfNeeded,
-  saveJobOrderApprovalMeta,
-} from "@/modules/requests/job-order-approval-db";
+import { initJobOrderApprovalMetaIfNeeded } from "@/modules/requests/job-order-approval-db";
 import {
   resolveViewerRequestSectionScope,
   roleUsesCompanyDepartmentTaskAssignScope,
@@ -232,141 +222,209 @@ export async function POST(req: Request) {
     }
 
     const nextRequisitionMeta = requisitionCanvassMeta
-      ? applyItemRequisitionApprovalAssignees(requisitionCanvassMeta, { canvassedByAgentId: agent.id })
+      ? applyItemRequisitionApprovalAssignees(requisitionCanvassMeta, {
+          canvassedByAgentId: agent.id,
+        })
       : null;
-    const updated = await prisma.ticket.update({
-      where: { id: ticketId },
-      data: {
-        assignedAgentId: agent.id,
-        ...(nextRequisitionMeta
-          ? { itemRequisitionApprovalMeta: JSON.parse(JSON.stringify(nextRequisitionMeta)) as Prisma.InputJsonValue }
-          : {}),
-        ...(ticket.status === "ESCALATED" ? { status: "IN_PROGRESS" as const } : {}),
-      },
-      include: {
-        assignedAgent: true,
-        team: true,
-      },
-    });
 
-    await touchFirstResponse(ticket, "AGENT");
-    await logActivity(
-      ticketId,
-      "AGENT",
-      "Manual assignment",
-      `Assigned to ${updated.assignedAgent?.name ?? agent.name}`,
-    );
-    if (ticket.status === "ESCALATED") {
-      await logActivity(
-        ticketId,
-        "SYSTEM",
-        "Transfer approved",
-        `Reassigned from Transfer pending pool to ${updated.assignedAgent?.name ?? agent.name}.`,
-      );
-    }
+    // Validate procedural uniqueness / prepare meta BEFORE any ticket write so a
+    // rejected assignment leaves the ticket unchanged.
+    type PendingMetaWrite =
+      | { kind: "payment"; json: string; activitySummary: string; activityDetail: string }
+      | { kind: "fund"; json: string; activitySummary: string; activityDetail: string }
+      | { kind: "job"; json: string; activitySummary: string; activityDetail: string; forceInProgress: boolean }
+      | { kind: "requisition"; activitySummary: string; activityDetail: string };
 
-    // RFP / IRS: board assignee becomes the current procedural approver for this cycle.
-    const assignedAgentIdAfterSync: string | null = updated.assignedAgentId;
-    const assignedAgentNameAfterSync: string | null = updated.assignedAgent?.name ?? agent.name;
-    try {
-      if (requestType === "REQUEST_FOR_PAYMENT") {
-        const meta = await initPaymentApprovalMetaIfNeeded(ticketId);
-        if (meta.proceduralStep !== "DONE") {
-          const uniqueness = canAssignPaymentApprover({
-            meta,
-            agentId: agent.id,
-            forStep: meta.proceduralStep,
-          });
-          if (!uniqueness.ok) {
-            return NextResponse.json({ error: uniqueness.error }, { status: 400 });
-          }
-          const field = assigneeFieldForStep(meta.proceduralStep);
-          const nextMeta = applyPaymentApprovalAssignees(meta, { [field]: agent.id });
-          await savePaymentApprovalMeta(ticketId, nextMeta);
-          const pending = paymentProceduralStatusLabel(nextMeta.proceduralStep);
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            `Assigned for ${PAYMENT_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
-            pending
-              ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
-              : (updated.assignedAgent?.name ?? agent.name),
-          );
+    const pendingMetaWrites: PendingMetaWrite[] = [];
+    const assigneeLabel = agent.name;
+
+    if (requestType === "REQUEST_FOR_PAYMENT") {
+      const meta = await initPaymentApprovalMetaIfNeeded(ticketId);
+      if (meta.proceduralStep !== "DONE") {
+        const uniqueness = canAssignPaymentApprover({
+          meta,
+          agentId: agent.id,
+          forStep: meta.proceduralStep,
+        });
+        if (!uniqueness.ok) {
+          return NextResponse.json({ error: uniqueness.error }, { status: 400 });
         }
-      } else if (requestType === "ITEM_REQUISITION_SLIP") {
-        if (nextRequisitionMeta) {
-          const pending = itemRequisitionProceduralStatusLabel(nextRequisitionMeta.proceduralStep, nextRequisitionMeta);
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            "Assigned as Canvassed By",
-            pending
-              ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
-              : (updated.assignedAgent?.name ?? agent.name),
-          );
-        }
-      } else if (requestType === "FUND_TRANSFER_REQUEST") {
-        const meta = await initFundTransferApprovalMetaIfNeeded(ticketId);
-        if (meta.proceduralStep !== "DONE") {
-          const field = fundTransferAssigneeFieldForStep(meta.proceduralStep);
-          const nextMeta = applyFundTransferApprovalAssignees(meta, { [field]: agent.id });
-          await saveFundTransferApprovalMeta(ticketId, nextMeta);
-          const pending = fundTransferProceduralStatusLabel(nextMeta.proceduralStep);
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            `Assigned for ${FUND_TRANSFER_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
-            pending
-              ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
-              : (updated.assignedAgent?.name ?? agent.name),
-          );
-        }
-      } else if (requestType === "JOB_ORDER") {
-        const meta = await initJobOrderApprovalMetaIfNeeded(ticketId);
-        if (meta.proceduralStep !== "DONE") {
-          const field = jobOrderAssigneeFieldForStep(meta.proceduralStep);
-          const nextMeta = applyJobOrderApprovalAssignees(meta, { [field]: agent.id });
-          await saveJobOrderApprovalMeta(ticketId, nextMeta);
-          const pending = jobOrderProceduralStatusLabel(nextMeta.proceduralStep);
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            `Assigned for ${JOB_ORDER_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
-            pending
-              ? `${updated.assignedAgent?.name ?? agent.name} · ${pending}`
-              : (updated.assignedAgent?.name ?? agent.name),
-          );
-        } else {
-          await saveJobOrderApprovalMeta(
-            ticketId,
-            markJobOrderExecutionAssigned({
-              ...meta,
-              pendingExecutionAssigneeAgentId: null,
-            }),
-          );
-          await logActivity(
-            ticketId,
-            "SYSTEM",
-            "Job order execution assignee set",
-            `${updated.assignedAgent?.name ?? agent.name} assigned for execution.`,
-          );
-          if (ticket.status === "FOR_CONFIRMATION" || ticket.status === "OPEN" || ticket.status === "PENDING_INFO") {
-            await prisma.ticket.update({
-              where: { id: ticketId },
-              data: { status: "IN_PROGRESS", resolvedAt: null },
-            });
-          }
-        }
+        const field = assigneeFieldForStep(meta.proceduralStep);
+        const nextMeta = applyPaymentApprovalAssignees(meta, { [field]: agent.id });
+        const pending = paymentProceduralStatusLabel(nextMeta.proceduralStep);
+        pendingMetaWrites.push({
+          kind: "payment",
+          json: JSON.stringify(nextMeta),
+          activitySummary: `Assigned for ${PAYMENT_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
+          activityDetail: pending
+            ? `${assigneeLabel} · ${pending}`
+            : assigneeLabel,
+        });
       }
-    } catch (e) {
-      console.warn("Procedural assignee sync after board assign failed", e);
+    } else if (requestType === "ITEM_REQUISITION_SLIP" && nextRequisitionMeta) {
+      const pending = itemRequisitionProceduralStatusLabel(
+        nextRequisitionMeta.proceduralStep,
+        nextRequisitionMeta,
+      );
+      pendingMetaWrites.push({
+        kind: "requisition",
+        activitySummary: "Assigned as Canvassed By",
+        activityDetail: pending
+          ? `${assigneeLabel} · ${pending}`
+          : assigneeLabel,
+      });
+    } else if (requestType === "FUND_TRANSFER_REQUEST") {
+      const meta = await initFundTransferApprovalMetaIfNeeded(ticketId);
+      if (meta.proceduralStep !== "DONE") {
+        const field = fundTransferAssigneeFieldForStep(meta.proceduralStep);
+        const nextMeta = applyFundTransferApprovalAssignees(meta, {
+          [field]: agent.id,
+        });
+        const pending = fundTransferProceduralStatusLabel(nextMeta.proceduralStep);
+        pendingMetaWrites.push({
+          kind: "fund",
+          json: JSON.stringify(nextMeta),
+          activitySummary: `Assigned for ${FUND_TRANSFER_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
+          activityDetail: pending
+            ? `${assigneeLabel} · ${pending}`
+            : assigneeLabel,
+        });
+      }
+    } else if (requestType === "JOB_ORDER") {
+      const meta = await initJobOrderApprovalMetaIfNeeded(ticketId);
+      if (meta.proceduralStep !== "DONE") {
+        const field = jobOrderAssigneeFieldForStep(meta.proceduralStep);
+        const nextMeta = applyJobOrderApprovalAssignees(meta, {
+          [field]: agent.id,
+        });
+        const pending = jobOrderProceduralStatusLabel(nextMeta.proceduralStep);
+        pendingMetaWrites.push({
+          kind: "job",
+          json: JSON.stringify(nextMeta),
+          activitySummary: `Assigned for ${JOB_ORDER_APPROVAL_STEP_LABELS[meta.proceduralStep]}`,
+          activityDetail: pending
+            ? `${assigneeLabel} · ${pending}`
+            : assigneeLabel,
+          forceInProgress: false,
+        });
+      } else {
+        const nextMeta = markJobOrderExecutionAssigned({
+          ...meta,
+          pendingExecutionAssigneeAgentId: null,
+        });
+        pendingMetaWrites.push({
+          kind: "job",
+          json: JSON.stringify(nextMeta),
+          activitySummary: "Job order execution assignee set",
+          activityDetail: `${assigneeLabel} assigned for execution.`,
+          forceInProgress:
+            ticket.status === "FOR_CONFIRMATION" ||
+            ticket.status === "OPEN" ||
+            ticket.status === "PENDING_INFO",
+        });
+      }
     }
+
+    const forceInProgressFromJob = pendingMetaWrites.some(
+      (w) => w.kind === "job" && w.forceInProgress,
+    );
+    const nextStatus =
+      ticket.status === "ESCALATED" || forceInProgressFromJob
+        ? ("IN_PROGRESS" as const)
+        : undefined;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.ticket.update({
+        where: { id: ticketId },
+        data: {
+          assignedAgentId: agent.id,
+          ...(nextRequisitionMeta
+            ? {
+                itemRequisitionApprovalMeta: JSON.parse(
+                  JSON.stringify(nextRequisitionMeta),
+                ) as Prisma.InputJsonValue,
+              }
+            : {}),
+          ...(nextStatus
+            ? { status: nextStatus, ...(forceInProgressFromJob ? { resolvedAt: null } : {}) }
+            : {}),
+          ...(!ticket.firstResponseAt ? { firstResponseAt: new Date() } : {}),
+        },
+        include: {
+          assignedAgent: true,
+          team: true,
+        },
+      });
+
+      if (!ticket.firstResponseAt) {
+        await tx.ticketActivity.create({
+          data: {
+            ticketId,
+            actor: "AGENT",
+            summary: "First response recorded",
+            detail: "SLA first-response clock stops from this point.",
+          },
+        });
+      }
+
+      await tx.ticketActivity.create({
+        data: {
+          ticketId,
+          actor: "AGENT",
+          summary: "Manual assignment",
+          detail: `Assigned to ${row.assignedAgent?.name ?? agent.name}`,
+        },
+      });
+
+      if (ticket.status === "ESCALATED") {
+        await tx.ticketActivity.create({
+          data: {
+            ticketId,
+            actor: "SYSTEM",
+            summary: "Transfer approved",
+            detail: `Reassigned from Transfer pending pool to ${row.assignedAgent?.name ?? agent.name}.`,
+          },
+        });
+      }
+
+      for (const write of pendingMetaWrites) {
+        if (write.kind === "payment") {
+          await tx.$executeRaw`
+            UPDATE tickets
+            SET payment_approval_meta = ${write.json}::jsonb
+            WHERE id = ${ticketId}
+          `;
+        } else if (write.kind === "fund") {
+          await tx.$executeRaw`
+            UPDATE tickets
+            SET fund_transfer_approval_meta = ${write.json}::jsonb
+            WHERE id = ${ticketId}
+          `;
+        } else if (write.kind === "job") {
+          await tx.$executeRaw`
+            UPDATE tickets
+            SET job_order_approval_meta = ${write.json}::jsonb
+            WHERE id = ${ticketId}
+          `;
+        }
+        await tx.ticketActivity.create({
+          data: {
+            ticketId,
+            actor: "SYSTEM",
+            summary: write.activitySummary,
+            detail: write.activityDetail,
+          },
+        });
+      }
+
+      return row;
+    });
 
     return NextResponse.json({
       ok: true,
       ticketId,
-      assignedAgentId: assignedAgentIdAfterSync,
-      assignedAgentName: assignedAgentNameAfterSync,
+      assignedAgentId: updated.assignedAgentId,
+      assignedAgentName: updated.assignedAgent?.name ?? agent.name,
     });
   } catch (e) {
     console.error(e);
