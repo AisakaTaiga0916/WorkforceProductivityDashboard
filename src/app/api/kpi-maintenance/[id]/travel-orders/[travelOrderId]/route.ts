@@ -84,6 +84,7 @@ export async function PATCH(
     status?: string;
     action?: string;
     remarks?: string;
+    absentNext?: boolean;
     rejectionReason?: string;
     gatePass?: Partial<TravelOrderGatePassDraft> & {
       visitAction?: "start" | "end";
