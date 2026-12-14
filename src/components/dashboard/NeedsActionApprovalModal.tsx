@@ -233,7 +233,7 @@ export function NeedsActionApprovalModal({
       setOrder(payload.travelOrder);
       const refreshed = await loadOrder(payload.travelOrder.id);
       onActed?.();
-      const closedStatuses = new Set([
+      const closedStatuses = new Set<string>([
         TRAVEL_ORDER_STATUS.REJECTED,
         TRAVEL_ORDER_STATUS.CONFIRMED,
         TRAVEL_ORDER_STATUS.CANCELLED,
