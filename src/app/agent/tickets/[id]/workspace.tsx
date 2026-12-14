@@ -2508,22 +2508,22 @@ export function AgentWorkspace({
       </div>
 
       <aside className="min-w-0 space-y-4">
-        <RequestChatPanel
-          requestId={ticket.id}
-          entityLabel="Request chat"
-          closed={ticket.status === "CLOSED"}
-        />
         {isAgentViewer ? (
           <button
             type="button"
             onClick={() => setRequestControlsOpen(true)}
             aria-haspopup="dialog"
             aria-expanded={requestControlsOpen}
-            className="inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-100 hover:border-orange-500 hover:text-orange-200"
+            className="inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-sky-800/60 bg-sky-950/40 px-4 py-2 text-xs font-bold uppercase tracking-[0.16em] text-sky-100/90 hover:border-sky-700 hover:bg-sky-950/70 hover:text-sky-50"
           >
             Request controls
           </button>
         ) : null}
+        <RequestChatPanel
+          requestId={ticket.id}
+          entityLabel="Request chat"
+          closed={ticket.status === "CLOSED"}
+        />
         {!isAgentViewer ? requestorAside : null}
       </aside>
 
@@ -2532,29 +2532,32 @@ export function AgentWorkspace({
           <button
             type="button"
             onClick={() => setRequestControlsOpen(false)}
-            className="absolute inset-0 bg-zinc-950/65 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-zinc-950/45 backdrop-blur-sm"
             aria-label="Close request controls"
           />
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="request-controls-title"
-            className="absolute inset-x-2 bottom-2 top-2 flex flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-[0_25px_90px_rgba(0,0,0,0.65)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[88vh] sm:w-[min(720px,94vw)] sm:-translate-x-1/2 sm:-translate-y-1/2"
+            className="absolute inset-x-2 bottom-2 top-2 flex flex-col overflow-hidden rounded-2xl border border-sky-900/50 bg-zinc-950 shadow-[0_25px_90px_rgba(0,0,0,0.55)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[88vh] sm:w-[min(720px,94vw)] sm:-translate-x-1/2 sm:-translate-y-1/2"
           >
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3 sm:px-5">
-              <h2 id="request-controls-title" className="text-sm font-bold text-zinc-100">
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-sky-900/40 bg-sky-950/25 px-4 py-3 sm:px-5">
+              <h2
+                id="request-controls-title"
+                className="text-xs font-bold uppercase tracking-[0.16em] text-sky-200/90"
+              >
                 Request controls
               </h2>
               <button
                 type="button"
                 onClick={() => setRequestControlsOpen(false)}
-                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-orange-500 hover:text-orange-200"
+                className="rounded-lg border border-zinc-700 bg-zinc-900/80 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-sky-700 hover:text-sky-100"
               >
                 Close
               </button>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
-        <article className="rounded-2xl border border-zinc-800 bg-surface p-4 shadow-[0_12px_32px_rgba(0,0,0,0.25)] sm:p-5">
+        <article className="rounded-2xl border border-sky-900/35 bg-sky-950/15 p-4 sm:p-5">
           {isJobOrderApprovalRequest && isJobOrderExecutionOpen ? (
             <div className="mt-2">
               <JobOrderPostApprovalNav
