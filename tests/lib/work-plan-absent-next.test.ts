@@ -5,7 +5,10 @@ import {
   applyRequestorAbsentFirstApprover,
   canTagAbsentNextOnLevel,
 } from "@/modules/work-plans/work-plan-absent-next-core";
-import type { TravelOrderApprovalLevelStored } from "@/modules/work-plans/travel-order";
+import {
+  normalizeApprovalLevelsForStore,
+  type TravelOrderApprovalLevelStored,
+} from "@/modules/work-plans/travel-order";
 import {
   parseWorkPlanApprovalSettings,
   workPlanPartyAllowsAbsentNext,
@@ -159,6 +162,32 @@ describe("applyRequestorAbsentFirstApprover", () => {
           routedToAgentId: "mid",
         }),
       /before any approval/,
+    );
+  });
+
+  it("survives normalizeApprovalLevelsForStore on create persist", () => {
+    const routed = applyRequestorAbsentFirstApprover({
+      levels: levels(["first", "mid", "boss"]),
+      remarks: "First away",
+      taggedByAgentId: "requestor",
+      routedToAgentId: "boss",
+      taggedAt: "2026-05-01T00:00:00.000Z",
+    });
+    const persisted = normalizeApprovalLevelsForStore(routed);
+    // Same gate the summary panel + markTravelOrderFirstApproverAbsentByRequestor use.
+    assert.equal(persisted.some((lvl) => lvl.absentNext === true), true);
+    assert.equal(persisted[0]?.taggedByRequestor, true);
+    assert.equal(persisted[0]?.skippedAgentId, "first");
+    assert.equal(persisted[0]?.absentRemarks, "First away");
+    assert.equal(persisted[0]?.taggedByAgentId, "requestor");
+    assert.equal(persisted[0]?.routedToAgentId, "boss");
+    assert.equal(persisted[0]?.taggedAt, "2026-05-01T00:00:00.000Z");
+    assert.deepEqual(
+      persisted.map((lvl) => ({ level: lvl.level, agentId: lvl.agentId })),
+      [
+        { level: 1, agentId: "boss" },
+        { level: 2, agentId: "mid" },
+      ],
     );
   });
 });

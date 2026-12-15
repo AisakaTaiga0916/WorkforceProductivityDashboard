@@ -1149,6 +1149,14 @@ export function normalizeApprovalLevelsForStore(
     alternateAgentIds?: string[] | null;
     roleCode?: string | null;
     label?: string | null;
+    /** Absent-next / requestor-absent-first audit (kept through create persist). */
+    absentNext?: boolean;
+    taggedByRequestor?: boolean;
+    absentRemarks?: string | null;
+    skippedAgentId?: string | null;
+    routedToAgentId?: string | null;
+    taggedByAgentId?: string | null;
+    taggedAt?: string | null;
   }>,
 ): TravelOrderApprovalLevelStored[] {
   const normalized = levels
@@ -1175,6 +1183,28 @@ export function normalizeApprovalLevelsForStore(
         typeof row.label === "string" && row.label.trim()
           ? row.label.trim()
           : null;
+      const absentNext = row.absentNext === true;
+      const taggedByRequestor = row.taggedByRequestor === true;
+      const absentRemarks =
+        typeof row.absentRemarks === "string" && row.absentRemarks.trim()
+          ? row.absentRemarks.trim()
+          : null;
+      const skippedAgentId =
+        typeof row.skippedAgentId === "string" && row.skippedAgentId.trim()
+          ? row.skippedAgentId.trim()
+          : null;
+      const routedToAgentId =
+        typeof row.routedToAgentId === "string" && row.routedToAgentId.trim()
+          ? row.routedToAgentId.trim()
+          : null;
+      const taggedByAgentId =
+        typeof row.taggedByAgentId === "string" && row.taggedByAgentId.trim()
+          ? row.taggedByAgentId.trim()
+          : null;
+      const taggedAt =
+        typeof row.taggedAt === "string" && row.taggedAt.trim()
+          ? row.taggedAt.trim()
+          : null;
       return {
         level:
           typeof row.level === "number" && Number.isFinite(row.level)
@@ -1187,6 +1217,17 @@ export function normalizeApprovalLevelsForStore(
         ...(alternateAgentIds.length > 0 ? { alternateAgentIds } : {}),
         ...(roleCode ? { roleCode } : {}),
         ...(label ? { label } : {}),
+        ...(absentNext
+          ? {
+              absentNext: true as const,
+              ...(taggedByRequestor ? { taggedByRequestor: true as const } : {}),
+              ...(absentRemarks ? { absentRemarks } : {}),
+              ...(skippedAgentId ? { skippedAgentId } : {}),
+              ...(routedToAgentId ? { routedToAgentId } : {}),
+              ...(taggedByAgentId ? { taggedByAgentId } : {}),
+              ...(taggedAt ? { taggedAt } : {}),
+            }
+          : {}),
       };
     })
     .filter((row) => row.level >= 1)

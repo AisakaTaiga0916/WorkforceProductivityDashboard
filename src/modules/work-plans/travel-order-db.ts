@@ -569,6 +569,13 @@ export async function createTravelOrderWithLocations(input: {
     alternateAgentIds?: string[] | null;
     roleCode?: string | null;
     label?: string | null;
+    absentNext?: boolean;
+    taggedByRequestor?: boolean;
+    absentRemarks?: string | null;
+    skippedAgentId?: string | null;
+    routedToAgentId?: string | null;
+    taggedByAgentId?: string | null;
+    taggedAt?: string | null;
   }>;
   confirmationByAgentId?: string | null;
   createdBy: string;
