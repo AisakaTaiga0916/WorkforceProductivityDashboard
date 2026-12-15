@@ -141,15 +141,22 @@ async function searchTravelOrders(
 ): Promise<GlobalSearchResult[]> {
   const q = query.trim();
   if (!q) return [];
-  const visiblePlans = gatePassOnly ? undefined : await prisma.travelOrder.findMany({ where: await resolveListScopeWhere({ session, module: "work_plans" }), select: { id: true } });
+  const elevated = allVisible || isElevatedUserRole(session.user.role);
+  const visiblePlans =
+    gatePassOnly || elevated
+      ? undefined
+      : await prisma.travelOrder.findMany({
+          where: await resolveListScopeWhere({ session, module: "work_plans" }),
+          select: { id: true },
+        });
 
   const rows = await findTravelOrdersVisibleToAgent({
-    visibleIds: visiblePlans?.map(plan => plan.id),
+    visibleIds: visiblePlans?.map((plan) => plan.id),
     companyTeamId,
-    agentId: operatorId,
+    agentId: elevated ? null : operatorId,
     gatePassOnly,
-    allVisible,
-    managerAgentIds: managerAgentIds ?? undefined,
+    allVisible: elevated && !companyTeamId,
+    managerAgentIds: elevated ? undefined : (managerAgentIds ?? undefined),
   });
 
   return rows
@@ -220,8 +227,12 @@ export async function runGlobalSearch(
   const perms = await resolveOpsPermissions(session);
   const operatorId = perms.operator?.id ?? null;
   const gatePassOnly = isPersonnelGuardPortalRole(session.user.role);
-  const allVisible = !operatorId && isElevatedUserRole(session.user.role);
-  const companyTeamId = gatePassOnly || !operatorId ? null : await resolveViewerCompanyId(session);
+  const elevated = isElevatedUserRole(session.user.role);
+  const companyTeamId =
+    gatePassOnly || (!elevated && !operatorId)
+      ? null
+      : await resolveViewerCompanyId(session);
+  const allVisible = elevated && !companyTeamId;
 
   const [canSearchTickets, canSearchTasks, canSearchPlans] = await Promise.all([
     hasPermission(permissionSubjectFromSession(session), "requests.read"),

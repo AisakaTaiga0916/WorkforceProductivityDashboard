@@ -5,6 +5,7 @@ import {
   resolveOrgChartSectionIdsForMergedUser,
 } from "@/modules/hierarchy/org-chart-section-roster";
 import { resolveMergedSourceUserIdForSessionEmail } from "@/modules/platform/approvals/approval-position-resolver";
+import { isElevatedUserRole } from "@/modules/platform/auth";
 import { prisma } from "@/modules/platform/db/prisma";
 import { loadTicketIdsPendingTransferToAgent } from "@/modules/requests/rfp-request-board";
 import { hasSubKpiAssignedTo } from "@/modules/tasks/kpi-subkpis";
@@ -326,6 +327,11 @@ export async function resolveListScopeWhere({
         },
       ],
     };
+    // SuperAdmin / HighAdmin are not personal stakeholders. Prefer company (or
+    // platform-wide when the switcher has no company) over empty "involved".
+    if (isElevatedUserRole(session.user.role)) {
+      return ctx.companyIds.length ? company : {};
+    }
     if (ctx.effectiveListScope === "company") return company;
     const rows = await prisma.travelOrder.findMany({
       where: company,
