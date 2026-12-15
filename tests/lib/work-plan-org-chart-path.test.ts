@@ -38,6 +38,25 @@ const SECTION_C = {
   reportsToUserId: "1687",
   oics: [] as Array<{ nodeId: string; sortOrder: number }>,
 };
+/** Two teams under Cortez so she qualifies as a shared parent. */
+const SECTION_COO_A = {
+  id: "sec-coo-a",
+  name: "TEAM COO A",
+  parentId: null,
+  headNodeId: "nCarl",
+  displayLeadNodeId: "nCarl",
+  reportsToUserId: "1842",
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
+const SECTION_COO_B = {
+  id: "sec-coo-b",
+  name: "TEAM COO B",
+  parentId: null,
+  headNodeId: "nB",
+  displayLeadNodeId: "nB",
+  reportsToUserId: "1842",
+  oics: [] as Array<{ nodeId: string; sortOrder: number }>,
+};
 /** Party with chart OIC only (no team lead). */
 const SECTION_OIC_ONLY = {
   id: "sec-oic",
@@ -62,6 +81,8 @@ const SECTION_EMPTY = {
 const ALL_SECTIONS = [
   SECTION_A,
   SECTION_C,
+  SECTION_COO_A,
+  SECTION_COO_B,
   SECTION_HR,
   SECTION_OIC_ONLY,
   SECTION_EMPTY,
@@ -82,6 +103,12 @@ vi.mock("@/modules/platform/db/prisma", () => ({
         { id: "nU", parentId: null, mergedSourceUserId: "1676", personName: "Uykimpang, Manuel" },
         { id: "nOic", parentId: null, mergedSourceUserId: "770", personName: "Olivia OIC" },
         { id: "nMem", parentId: null, mergedSourceUserId: "771", personName: "Member Empty" },
+        {
+          id: "nReyes",
+          parentId: null,
+          mergedSourceUserId: "950",
+          personName: "Reyes, Maria",
+        },
       ],
       findUnique: async () => ({ personName: "Alice Requestor", personRole: "Staff" }),
     },
@@ -91,13 +118,22 @@ vi.mock("@/modules/platform/db/prisma", () => ({
         ALL_SECTIONS.find((section) => section.id === where.id) ?? null,
     },
     orgChartPersonParent: {
-      findMany: async () => [],
+      // Reyes reports to Cortez as an individual; Cortez also has 2+ teams.
+      findMany: async () => [
+        {
+          mergedSourceUserId: "950",
+          parentMergedSourceUserId: "1842",
+        },
+      ],
       findFirst: async ({ where }: { where: { mergedSourceUserId: string } }) => {
         if (where.mergedSourceUserId === "1687") {
           return { parentMergedSourceUserId: "1842" };
         }
         if (where.mergedSourceUserId === "1842") {
           return { parentMergedSourceUserId: "1676" };
+        }
+        if (where.mergedSourceUserId === "950") {
+          return { parentMergedSourceUserId: "1842" };
         }
         return null;
       },
@@ -119,6 +155,7 @@ vi.mock("@/modules/platform/approvals/approval-position-resolver", () => ({
       "agent-coo": "1842",
       "agent-oic": "770",
       "agent-mem": "771",
+      "agent-reyes": "950",
     })[agentId] ?? null,
 }));
 
@@ -146,13 +183,14 @@ vi.mock("@/modules/hierarchy/hris-staff-roster", () => {
       row("agent-u", "Uykimpang, Manuel", "1676"),
       row("agent-oic", "Olivia OIC", "770"),
       row("agent-mem", "Member Empty", "771"),
+      row("agent-reyes", "Reyes, Maria", "950"),
     ],
   };
 });
 
 vi.mock("@/modules/hierarchy/org-chart-section-roster", () => ({
   resolveOrgChartSectionIdsForMergedUser: async (mergedSourceUserId: string) =>
-    mergedSourceUserId === "900"
+    mergedSourceUserId === "900" || mergedSourceUserId === "950"
       ? ["sec-c"]
       : mergedSourceUserId === "100" || mergedSourceUserId === "200"
         ? ["sec-a"]
@@ -237,6 +275,7 @@ vi.mock("@/app/admin/superadmin-settings/org-chart-layers", () => ({
       ["nU", 1],
       ["nOic", 3],
       ["nMem", 4],
+      ["nReyes", 3],
     ]),
 }));
 
@@ -245,6 +284,7 @@ const { resolveWorkPlanOrgChartApprovalPath } = await import(
 );
 const {
   expandWorkPlanApprovalAncestors,
+  isIndividualChildOfSharedParent,
   isSharedParentApprovalCandidate,
   pickWorkPlanRecommendedConfirmer,
   shouldIncludeSharedParentApprover,
@@ -423,7 +463,7 @@ describe("resolveWorkPlanOrgChartApprovalPath — COO seat gating", () => {
     );
 
     const off = await resolveWorkPlanOrgChartApprovalPath("agent-ruth", {
-      personnelAgentIds: ["agent-satorre"],
+      personnelAgentIds: ["agent-ruth"],
       includeCoo: false,
     });
     assert.equal(off.cooIncluded, false);
@@ -513,6 +553,39 @@ describe("shared parent approval conditions", () => {
     );
   });
 
+  it("detects direct individual children of a shared parent", () => {
+    const parents = new Map<string, string | null>([
+      ["alice", "cortez"],
+      ["bob", "cortez"],
+      ["team-lead", "other"],
+    ]);
+    const shared = new Set(["cortez"]);
+    assert.equal(
+      isIndividualChildOfSharedParent({
+        childMergedId: "alice",
+        parentMergedIdByChild: parents,
+        qualifyingSharedParentIds: shared,
+      }),
+      true,
+    );
+    assert.equal(
+      isIndividualChildOfSharedParent({
+        childMergedId: "bob",
+        parentMergedIdByChild: parents,
+        qualifyingSharedParentIds: shared,
+      }),
+      true,
+    );
+    assert.equal(
+      isIndividualChildOfSharedParent({
+        childMergedId: "team-lead",
+        parentMergedIdByChild: parents,
+        qualifyingSharedParentIds: shared,
+      }),
+      false,
+    );
+  });
+
   it("adds the parent when an included personnel member directly reports to them", () => {
     assert.equal(
       shouldIncludeSharedParentApprover({
@@ -573,6 +646,31 @@ describe("shared parent approval conditions", () => {
         reportingTeamCount: 2,
       }),
       "GM",
+    );
+  });
+
+  it("shared-parent individual path skips incidental team Reports-to GM", async () => {
+    // Reyes is on TEAM C (reports to Satorre/GM) but personally reports to
+    // Cortez (shared parent). Without a Requesting Party the path must be
+    // Cortez → HR, not Carl/Satorre from team membership.
+    const path = await resolveWorkPlanOrgChartApprovalPath("agent-reyes", {
+      requestingPartySectionId: null,
+      personnelAgentIds: ["agent-reyes"],
+      hrEligibleTeamIds: null,
+    });
+    assert.equal(path.sharedParentIndividualPath, true);
+    assert.equal(path.sharedParentName, "Cortez, Rocelyn");
+    assert.deepEqual(
+      path.seats.map((seat) => seat.agentId),
+      ["agent-coo", "agent-hr"],
+    );
+    assert.equal(
+      path.seats.some((seat) => seat.agentId === "agent-satorre"),
+      false,
+    );
+    assert.equal(
+      path.seats.some((seat) => seat.agentId === "agent-carl"),
+      false,
     );
   });
 });

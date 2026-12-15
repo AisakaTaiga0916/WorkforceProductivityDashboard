@@ -42,6 +42,7 @@ import { resolveWorkPlanOrgChartApprovalPath } from "@/modules/work-plans/work-p
 import { isValidWorkPlanRequestingParty } from "@/modules/work-plans/work-plan-requesting-party";
 import { logWorkPlanActivity } from "@/modules/work-plans/work-plan-activity";
 import { routeRequestorAbsentFirstApprover } from "@/modules/work-plans/work-plan-absent-next";
+import { getWorkPlanApprovalSettings } from "@/modules/platform/settings/work-plan-approval-settings-db";
 
 /**
  * POST /api/kpi-maintenance/field-assignment
@@ -168,28 +169,55 @@ export async function POST(req: Request) {
 
   const workPlanMeta = normalizeWorkPlanMetaForStore(draft.workPlan);
   const partyId = workPlanMeta.requestingPartySectionId?.trim() || "";
-  if (!partyId) {
+  const approvalSettings = await getWorkPlanApprovalSettings();
+  const sharedParentPathRequested =
+    workPlanMeta.sharedParentIndividualPath === true && !partyId;
+
+  if (partyId) {
+    if (!(await isValidWorkPlanRequestingParty(creatorAgentId, partyId))) {
+      return NextResponse.json(
+        { error: "You do not belong in that Team" },
+        { status: 403 },
+      );
+    }
+  } else if (!sharedParentPathRequested) {
     return NextResponse.json(
       { error: "Choose a Requesting Party team." },
       { status: 400 },
     );
   }
-  if (!(await isValidWorkPlanRequestingParty(creatorAgentId, partyId))) {
-    return NextResponse.json(
-      { error: "You do not belong in that Team" },
-      { status: 403 },
-    );
-  }
+
   const resolvedPath = await resolveWorkPlanOrgChartApprovalPath(
     creatorAgentId,
     {
-      requestingPartySectionId: partyId,
+      requestingPartySectionId: partyId || null,
       picAgentId: workPlanMeta.personInChargeAgentId,
       personnelAgentIds: workPlanMeta.personnel
         .map((row) => row.agentId ?? "")
         .filter(Boolean),
+      parentBudgetThreshold: approvalSettings.parentBudgetThreshold,
+      hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
+      dropLastApproverWhenMultiple:
+        approvalSettings.dropLastApproverWhenMultiple,
     },
   );
+  if (
+    sharedParentPathRequested &&
+    resolvedPath.sharedParentIndividualPath !== true
+  ) {
+    return NextResponse.json(
+      { error: "Choose a Requesting Party team." },
+      { status: 400 },
+    );
+  }
+  if (resolvedPath.sharedParentIndividualPath === true) {
+    workPlanMeta.sharedParentIndividualPath = true;
+    if (!workPlanMeta.requestingParty.trim()) {
+      workPlanMeta.requestingParty = resolvedPath.sharedParentName
+        ? `Reports to ${resolvedPath.sharedParentName}`
+        : "Shared parent path";
+    }
+  }
   if (resolvedPath.blockingError) {
     return NextResponse.json(
       { error: resolvedPath.blockingError },
@@ -199,8 +227,9 @@ export async function POST(req: Request) {
   if (!resolvedPath.recommendedConfirmation.agentId) {
     return NextResponse.json(
       {
-        error:
-          "The Requesting Party team has no lead or OIC linked to a personnel agent.",
+        error: resolvedPath.sharedParentIndividualPath
+          ? "Could not resolve a confirmer for this shared-parent approval path."
+          : "The Requesting Party team has no lead or OIC linked to a personnel agent.",
       },
       { status: 400 },
     );
@@ -219,6 +248,9 @@ export async function POST(req: Request) {
     approverAgentIds: draft.approvalLevels.map((level) => level.agentId.trim()),
     confirmerAgentId: draft.confirmationByAgentId.trim(),
     recordedAt: new Date().toISOString(),
+    ...(workPlanMeta.sharedParentIndividualPath
+      ? { sharedParentIndividualPath: true }
+      : {}),
   };
   console.info(
     "[work-plan-approval-path] submitted snapshot",

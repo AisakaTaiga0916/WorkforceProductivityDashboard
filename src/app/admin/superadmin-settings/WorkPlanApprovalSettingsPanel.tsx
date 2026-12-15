@@ -10,6 +10,11 @@ type OrgChartSectionOption = {
   name: string;
 };
 
+type OrgChartPersonOption = {
+  id: string;
+  name: string;
+};
+
 function normalizeTeamIds(raw: unknown): string[] | null {
   if (raw === undefined) return null;
   if (raw === null) return null;
@@ -40,6 +45,10 @@ function TeamAllowListEditor({
   emptyHint,
   value,
   sections,
+  people,
+  allLabel = "All Requesting Parties",
+  selectedLabel = "Selected teams only",
+  filterPlaceholder = "Filter teams…",
   disabled,
   onChange,
 }: {
@@ -48,19 +57,30 @@ function TeamAllowListEditor({
   emptyHint: string;
   value: string[] | null;
   sections: OrgChartSectionOption[];
+  /** Optional individuals (merged HRIS ids) selectable in the same allow-list. */
+  people?: OrgChartPersonOption[];
+  allLabel?: string;
+  selectedLabel?: string;
+  filterPlaceholder?: string;
   disabled?: boolean;
   onChange: (next: string[] | null) => void;
 }) {
   const [query, setQuery] = useState("");
   const modeAll = value == null;
   const selectedCount = value?.length ?? 0;
-  const filtered = useMemo(() => {
+  const peopleRows = people ?? [];
+  const filteredSections = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return sections;
     return sections.filter((section) => section.name.toLowerCase().includes(q));
   }, [query, sections]);
+  const filteredPeople = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return peopleRows;
+    return peopleRows.filter((person) => person.name.toLowerCase().includes(q));
+  }, [peopleRows, query]);
 
-  function toggleTeam(id: string) {
+  function toggleId(id: string) {
     const current = value ?? [];
     onChange(
       current.includes(id)
@@ -87,7 +107,7 @@ function TeamAllowListEditor({
           disabled={disabled}
           onClick={() => onChange(null)}
         >
-          All Requesting Parties
+          {allLabel}
         </Button>
         <Button
           type="button"
@@ -96,7 +116,7 @@ function TeamAllowListEditor({
           disabled={disabled}
           onClick={() => onChange(value == null ? [] : value)}
         >
-          Selected teams only
+          {selectedLabel}
           {!modeAll ? ` (${selectedCount})` : ""}
         </Button>
       </div>
@@ -107,27 +127,54 @@ function TeamAllowListEditor({
             value={query}
             disabled={disabled}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filter teams…"
+            placeholder={filterPlaceholder}
             className="h-9 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
-          <div className="max-h-56 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
-            {filtered.length === 0 ? (
-              <p className="px-3 py-4 text-sm text-zinc-500">No teams found.</p>
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
+            {filteredSections.length === 0 && filteredPeople.length === 0 ? (
+              <p className="px-3 py-4 text-sm text-zinc-500">No matches.</p>
             ) : (
               <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                {filtered.map((section) => {
+                {filteredSections.length > 0 ? (
+                  <li className="bg-zinc-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:bg-zinc-900/80 dark:text-zinc-400">
+                    Teams
+                  </li>
+                ) : null}
+                {filteredSections.map((section) => {
                   const checked = (value ?? []).includes(section.id);
                   return (
-                    <li key={section.id}>
+                    <li key={`team-${section.id}`}>
                       <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text-zinc-800 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-900/60">
                         <input
                           type="checkbox"
                           className="size-3.5 accent-orange-600"
                           checked={checked}
                           disabled={disabled}
-                          onChange={() => toggleTeam(section.id)}
+                          onChange={() => toggleId(section.id)}
                         />
                         <span>{section.name}</span>
+                      </label>
+                    </li>
+                  );
+                })}
+                {filteredPeople.length > 0 ? (
+                  <li className="bg-zinc-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:bg-zinc-900/80 dark:text-zinc-400">
+                    Individuals
+                  </li>
+                ) : null}
+                {filteredPeople.map((person) => {
+                  const checked = (value ?? []).includes(person.id);
+                  return (
+                    <li key={`person-${person.id}`}>
+                      <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text-zinc-800 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-900/60">
+                        <input
+                          type="checkbox"
+                          className="size-3.5 accent-orange-600"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() => toggleId(person.id)}
+                        />
+                        <span>{person.name}</span>
                       </label>
                     </li>
                   );
@@ -167,7 +214,14 @@ export function WorkPlanApprovalSettingsPanel() {
   );
   const [savedAbsentNextAllowRequestor, setSavedAbsentNextAllowRequestor] =
     useState(DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.absentNextAllowRequestor);
+  const [dropLastApproverWhenMultiple, setDropLastApproverWhenMultiple] =
+    useState(DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.dropLastApproverWhenMultiple);
+  const [
+    savedDropLastApproverWhenMultiple,
+    setSavedDropLastApproverWhenMultiple,
+  ] = useState(DEFAULT_WORK_PLAN_APPROVAL_SETTINGS.dropLastApproverWhenMultiple);
   const [sections, setSections] = useState<OrgChartSectionOption[]>([]);
+  const [people, setPeople] = useState<OrgChartPersonOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -177,15 +231,17 @@ export function WorkPlanApprovalSettingsPanel() {
     setLoading(true);
     setError(null);
     try {
-      const [settingsRes, sectionsRes] = await Promise.all([
+      const [settingsRes, sectionsRes, chartRes] = await Promise.all([
         fetch("/api/system-settings/work-plan-approvals", { cache: "no-store" }),
         fetch("/api/admin/org-chart-sections", { cache: "no-store" }),
+        fetch("/api/admin/org-chart", { cache: "no-store" }),
       ]);
       const data = (await settingsRes.json().catch(() => ({}))) as {
         parentBudgetThreshold?: number;
         hrEligibleTeamIds?: string[] | null;
         absentNextEligibleTeamIds?: string[] | null;
         absentNextAllowRequestor?: boolean;
+        dropLastApproverWhenMultiple?: boolean;
         error?: string;
       };
       if (!settingsRes.ok || typeof data.parentBudgetThreshold !== "number") {
@@ -203,6 +259,9 @@ export function WorkPlanApprovalSettingsPanel() {
       const allowRequestor = data.absentNextAllowRequestor === true;
       setAbsentNextAllowRequestor(allowRequestor);
       setSavedAbsentNextAllowRequestor(allowRequestor);
+      const dropLast = data.dropLastApproverWhenMultiple === true;
+      setDropLastApproverWhenMultiple(dropLast);
+      setSavedDropLastApproverWhenMultiple(dropLast);
 
       if (sectionsRes.ok) {
         const sectionRows = (await sectionsRes.json().catch(() => [])) as Array<{
@@ -216,6 +275,29 @@ export function WorkPlanApprovalSettingsPanel() {
               name: typeof row.name === "string" ? row.name.trim() : "",
             }))
             .filter((row) => row.id && row.name)
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      }
+
+      if (chartRes.ok) {
+        const nodes = (await chartRes.json().catch(() => [])) as Array<{
+          mergedSourceUserId?: string;
+          personName?: string | null;
+        }>;
+        const byId = new Map<string, string>();
+        for (const node of nodes) {
+          const id =
+            typeof node.mergedSourceUserId === "string"
+              ? node.mergedSourceUserId.trim()
+              : "";
+          const name =
+            typeof node.personName === "string" ? node.personName.trim() : "";
+          if (!id || !name || byId.has(id)) continue;
+          byId.set(id, name);
+        }
+        setPeople(
+          [...byId.entries()]
+            .map(([id, name]) => ({ id, name }))
             .sort((a, b) => a.name.localeCompare(b.name)),
         );
       }
@@ -249,6 +331,7 @@ export function WorkPlanApprovalSettingsPanel() {
           hrEligibleTeamIds,
           absentNextEligibleTeamIds,
           absentNextAllowRequestor,
+          dropLastApproverWhenMultiple,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -256,6 +339,7 @@ export function WorkPlanApprovalSettingsPanel() {
         hrEligibleTeamIds?: string[] | null;
         absentNextEligibleTeamIds?: string[] | null;
         absentNextAllowRequestor?: boolean;
+        dropLastApproverWhenMultiple?: boolean;
         error?: string;
       };
       if (!response.ok || typeof data.parentBudgetThreshold !== "number") {
@@ -284,6 +368,12 @@ export function WorkPlanApprovalSettingsPanel() {
           : data.absentNextAllowRequestor === true;
       setAbsentNextAllowRequestor(nextAllowRequestor);
       setSavedAbsentNextAllowRequestor(nextAllowRequestor);
+      const nextDropLast =
+        data.dropLastApproverWhenMultiple === undefined
+          ? dropLastApproverWhenMultiple
+          : data.dropLastApproverWhenMultiple === true;
+      setDropLastApproverWhenMultiple(nextDropLast);
+      setSavedDropLastApproverWhenMultiple(nextDropLast);
       setMessage("Work Plan approval settings saved for everyone.");
     } catch {
       setError("Could not save Work Plan approval settings.");
@@ -298,7 +388,8 @@ export function WorkPlanApprovalSettingsPanel() {
     numericThreshold !== savedThreshold ||
     teamIdsDirty(hrEligibleTeamIds, savedHrEligibleTeamIds) ||
     teamIdsDirty(absentNextEligibleTeamIds, savedAbsentNextEligibleTeamIds) ||
-    absentNextAllowRequestor !== savedAbsentNextAllowRequestor;
+    absentNextAllowRequestor !== savedAbsentNextAllowRequestor ||
+    dropLastApproverWhenMultiple !== savedDropLastApproverWhenMultiple;
 
   return (
     <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950 sm:p-6">
@@ -311,9 +402,9 @@ export function WorkPlanApprovalSettingsPanel() {
             Work Plan approval routing
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-            Parent budget threshold, HR recommendation allow-list, and which
-            Requesting Party teams may use absent-next routing. Seat snapshots
-            stay frozen after submit.
+            Parent budget threshold, HR and absent-next allow-lists, requestor
+            absent tagging, and optional GM exclusion when a path already has
+            3+ approvers. Seat snapshots stay frozen after submit.
           </p>
         </div>
         <Button
@@ -349,10 +440,14 @@ export function WorkPlanApprovalSettingsPanel() {
 
       <TeamAllowListEditor
         title="HR on recommendation path"
-        description="HR is appended only when the Requesting Party team is allowed here and an HR team lead resolves. Unset (all Parties) preserves the prior default."
+        description="HR is appended as a terminal approver when an HR team lead resolves and the request matches this list — either by Requesting Party team or by individual requestor (shared-parent people-chart paths). Unset (all) preserves the prior default."
         emptyHint="Empty selection means HR never appears on recommendations."
+        allLabel="All Parties & individuals"
+        selectedLabel="Selected only"
+        filterPlaceholder="Filter teams or people…"
         value={hrEligibleTeamIds}
         sections={sections}
+        people={people}
         disabled={loading || busy}
         onChange={(next) => {
           setHrEligibleTeamIds(next);
@@ -394,6 +489,31 @@ export function WorkPlanApprovalSettingsPanel() {
             submit before anyone has approved — same on-path / drop rules as
             absent-next. Still limited to Parties on the absent-next allow-list
             above.
+          </span>
+        </span>
+      </label>
+
+      <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 dark:border-zinc-800 dark:bg-zinc-900/40">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 rounded border-zinc-300 text-orange-600 focus:ring-orange-500"
+          checked={dropLastApproverWhenMultiple}
+          disabled={loading || busy}
+          onChange={(event) => {
+            setDropLastApproverWhenMultiple(event.target.checked);
+            setMessage(null);
+          }}
+        />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Exclude GM when path has 3 or more approvers
+          </span>
+          <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">
+            When enabled, if the natural team path (before HR/COO) already has
+            three or more approvers, GM / the Requesting Party reports-to higher
+            manager is left off the recommended path. Paths with fewer than
+            three natural seats keep GM. HR/COO terminals and confirmer are
+            unchanged.
           </span>
         </span>
       </label>

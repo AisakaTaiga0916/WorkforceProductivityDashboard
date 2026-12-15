@@ -57,6 +57,12 @@ export async function PUT(req: Request) {
     )
       ? body.absentNextAllowRequestor
       : existing.absentNextAllowRequestor,
+    dropLastApproverWhenMultiple: Object.prototype.hasOwnProperty.call(
+      body,
+      "dropLastApproverWhenMultiple",
+    )
+      ? body.dropLastApproverWhenMultiple
+      : existing.dropLastApproverWhenMultiple,
   });
 
   return NextResponse.json(await setWorkPlanApprovalSettings(settings));

@@ -178,12 +178,19 @@ export type WorkPlanMeta = {
   requestingParty: string;
   /** Org-chart section id for Requesting Party select. */
   requestingPartySectionId: string | null;
+  /**
+   * Requestor is a direct individual child of a shared parent (multiple teams +
+   * individual reports). Requesting Party is not required; approval path is the
+   * shared people-chart route for those siblings.
+   */
+  sharedParentIndividualPath?: boolean;
   /** Audit snapshot written when recommendations are applied / submitted. */
   approvalPathAudit?: {
     requestingPartySectionId: string;
     approverAgentIds: string[];
     confirmerAgentId: string;
     recordedAt: string;
+    sharedParentIndividualPath?: boolean;
   } | null;
   personInChargeAgentId: string | null;
   personInChargeName: string | null;
@@ -465,10 +472,13 @@ export function normalizeWorkPlanPersonnelMode(
 }
 
 export function isWorkPlanGeneralSectionComplete(meta: WorkPlanMeta): boolean {
+  const partyOk =
+    meta.sharedParentIndividualPath === true ||
+    (Boolean(meta.requestingParty.trim()) &&
+      Boolean(meta.requestingPartySectionId?.trim()));
   return Boolean(
     meta.departmentBusinessUnit.trim() &&
-    meta.requestingParty.trim() &&
-    Boolean(meta.requestingPartySectionId?.trim()) &&
+    partyOk &&
     (meta.personInChargeName?.trim() || meta.personInChargeAgentId?.trim()) &&
     meta.datePrepared.trim(),
   );
@@ -668,6 +678,7 @@ export function emptyWorkPlanMeta(
     departmentCompanyTeamId: partial?.departmentCompanyTeamId?.trim() || null,
     requestingParty: partial?.requestingParty ?? "",
     requestingPartySectionId: partial?.requestingPartySectionId?.trim() || null,
+    sharedParentIndividualPath: partial?.sharedParentIndividualPath === true,
     approvalPathAudit: partial?.approvalPathAudit ?? null,
     personInChargeAgentId: partial?.personInChargeAgentId ?? null,
     personInChargeName: partial?.personInChargeName ?? null,
@@ -1127,7 +1138,10 @@ export function validateWorkPlanDraft(
     if (workPlanVenueLabels(m).length === 0) {
       return "Add at least one location.";
     }
-    if (!m.requestingParty.trim() || !m.requestingPartySectionId?.trim()) {
+    if (
+      m.sharedParentIndividualPath !== true &&
+      (!m.requestingParty.trim() || !m.requestingPartySectionId?.trim())
+    ) {
       return "Choose a Requesting Party team.";
     }
     if (!m.personInChargeName?.trim() && !m.personInChargeAgentId?.trim()) {
@@ -1147,8 +1161,11 @@ export function validateWorkPlanDraft(
   if (!m.departmentBusinessUnit.trim()) {
     return "Department / Business Unit is required.";
   }
-  if (!m.requestingParty.trim()) {
-    return "Requesting Party is required.";
+  if (
+    m.sharedParentIndividualPath !== true &&
+    (!m.requestingParty.trim() || !m.requestingPartySectionId?.trim())
+  ) {
+    return "Choose a Requesting Party team.";
   }
   if (!m.personInChargeName?.trim() && !m.personInChargeAgentId?.trim()) {
     return "Person-in-Charge is required.";

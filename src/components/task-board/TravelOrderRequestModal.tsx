@@ -561,6 +561,9 @@ export function TravelOrderRequestModal({
           .json()
           .catch(() => ({}))) as WorkPlanOrgChartApprovalPath & {
           error?: string;
+          requestingPartyRequired?: boolean;
+          sharedParentIndividualPath?: boolean;
+          sharedParentName?: string | null;
         };
         return { res, body };
       }
@@ -574,6 +577,24 @@ export function TravelOrderRequestModal({
         const { res, body } = result;
         if (cancelled) return;
         if (!res.ok) {
+          // No party yet: expected until the requestor picks a team, unless
+          // they qualify for the shared-parent individual path.
+          if (!partyId && body.requestingPartyRequired !== false) {
+            setOrgPathError(null);
+            setOrgPath(null);
+            setDraft((prev) =>
+              prev.workPlan.sharedParentIndividualPath
+                ? {
+                    ...prev,
+                    workPlan: {
+                      ...prev.workPlan,
+                      sharedParentIndividualPath: false,
+                    },
+                  }
+                : prev,
+            );
+            return;
+          }
           setOrgPathError(
             body.error ?? "Could not load org-chart recommendations.",
           );
@@ -598,6 +619,32 @@ export function TravelOrderRequestModal({
         const nextOrgPath = { ...body, seats };
         orgPathRef.current = nextOrgPath;
         setOrgPath(nextOrgPath);
+        if (body.sharedParentIndividualPath === true && !partyId) {
+          const label = body.sharedParentName?.trim()
+            ? `Reports to ${body.sharedParentName.trim()}`
+            : "Shared parent path";
+          setDraft((prev) => ({
+            ...prev,
+            workPlan: {
+              ...prev.workPlan,
+              sharedParentIndividualPath: true,
+              requestingPartySectionId: null,
+              requestingParty: label,
+            },
+          }));
+        } else if (partyId) {
+          setDraft((prev) =>
+            prev.workPlan.sharedParentIndividualPath
+              ? {
+                  ...prev,
+                  workPlan: {
+                    ...prev.workPlan,
+                    sharedParentIndividualPath: false,
+                  },
+                }
+              : prev,
+          );
+        }
         // Ensure recommended people appear in the picker list.
         setAllAgents((prev) => {
           const byId = new Map(prev.map((a) => [a.id, a]));

@@ -76,14 +76,44 @@ export async function GET(req: Request) {
         : 0;
     const requestingPartySectionId =
       searchParams.get("requestingParty")?.trim() || null;
+    const approvalSettings = await getWorkPlanApprovalSettings();
+
+    // No party: allow only shared-parent individual children (Cortez/Rocelyn
+    // pattern). Everyone else must pick a Requesting Party team.
     if (!requestingPartySectionId) {
-      return NextResponse.json(
-        {
-          error: "Choose your Requesting Party team to load its approval path.",
-        },
-        { status: 400 },
-      );
+      const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
+        companyTeamId,
+        includeCoo,
+        personnelAgentIds,
+        picAgentId,
+        requestingPartySectionId: null,
+        budgetTotal,
+        parentBudgetThreshold: approvalSettings.parentBudgetThreshold,
+        hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
+        dropLastApproverWhenMultiple:
+          approvalSettings.dropLastApproverWhenMultiple,
+      });
+      if (!path.sharedParentIndividualPath) {
+        return NextResponse.json(
+          {
+            error:
+              "Choose your Requesting Party team to load its approval path.",
+            requestingPartyRequired: true,
+            sharedParentIndividualPath: false,
+          },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        ...path,
+        requestingPartyRequired: false,
+        budgetApprovalThreshold: approvalSettings.parentBudgetThreshold,
+        hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
+        dropLastApproverWhenMultiple:
+          approvalSettings.dropLastApproverWhenMultiple,
+      });
     }
+
     if (
       !(await isValidWorkPlanRequestingParty(agentId, requestingPartySectionId))
     ) {
@@ -92,7 +122,6 @@ export async function GET(req: Request) {
         { status: 403 },
       );
     }
-    const approvalSettings = await getWorkPlanApprovalSettings();
     const path = await resolveWorkPlanOrgChartApprovalPath(agentId, {
       companyTeamId,
       includeCoo,
@@ -102,11 +131,16 @@ export async function GET(req: Request) {
       budgetTotal,
       parentBudgetThreshold: approvalSettings.parentBudgetThreshold,
       hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
+      dropLastApproverWhenMultiple:
+        approvalSettings.dropLastApproverWhenMultiple,
     });
     return NextResponse.json({
       ...path,
+      requestingPartyRequired: true,
       budgetApprovalThreshold: approvalSettings.parentBudgetThreshold,
       hrEligibleTeamIds: approvalSettings.hrEligibleTeamIds,
+      dropLastApproverWhenMultiple:
+        approvalSettings.dropLastApproverWhenMultiple,
     });
   } catch (error) {
     console.error("[work-plan-org-chart-path]", error);

@@ -32,6 +32,13 @@ import {
 import { prisma } from "@/modules/platform/db/prisma";
 import { resolveAgentDesignatedCompanyId } from "@/modules/platform/scope/staff-company-scope";
 import {
+  applyDropLastApproverWhenMultiple,
+  applyExcludeFellowGmSeatsWhenRequestorIsGm,
+  isWorkPlanGmPerson,
+  isWorkPlanGmSeatHint,
+  workPlanPartyAllowsHrSeat,
+} from "@/modules/platform/settings/work-plan-approval-settings";
+import {
   buildTravelOrderRecommendedPath,
   buildTravelOrderRecommendedPathFromChain,
   mergeTravelOrderApprovalAncestors,
@@ -176,6 +183,13 @@ export type WorkPlanOrgChartApprovalPath = {
   requestingPartyLeadAgentId?: string | null;
   /** Current system-wide threshold used for budget-triggered parent approval. */
   budgetApprovalThreshold?: number;
+  /**
+   * Requestor is a direct individual child of a shared parent (Cortez/Rocelyn
+   * pattern). Requesting Party is not required; siblings share this path.
+   */
+  sharedParentIndividualPath?: boolean;
+  /** Display name of the shared parent when `sharedParentIndividualPath`. */
+  sharedParentName?: string | null;
 };
 
 /** A shared parent is eligible only when it manages multiple teams and at least one individual. */
@@ -184,6 +198,24 @@ export function isSharedParentApprovalCandidate(input: {
   individualChildren: number;
 }): boolean {
   return input.teamChildren >= 2 && input.individualChildren >= 1;
+}
+
+/**
+ * True when this person is a direct individual report of a shared parent
+ * (multiple teams + individual children — e.g. Cortez / Rocelyn). Those
+ * requestors share one people-chart approval path and do not need a
+ * Requesting Party team.
+ */
+export function isIndividualChildOfSharedParent(input: {
+  childMergedId: string | null | undefined;
+  parentMergedIdByChild: ReadonlyMap<string, string | null>;
+  qualifyingSharedParentIds: ReadonlySet<string>;
+}): boolean {
+  const child = input.childMergedId?.trim() || "";
+  if (!child) return false;
+  const parent = input.parentMergedIdByChild.get(child)?.trim() || "";
+  if (!parent) return false;
+  return input.qualifyingSharedParentIds.has(parent);
 }
 
 /** Decide whether an eligible shared parent is required on this Work Plan. */
@@ -627,10 +659,17 @@ async function resolveSectionHeadAncestors(opts: {
   dropCoo?: boolean;
   requestingPartySectionId?: string | null;
   /**
-   * When null/undefined, HR terminal is included for every Party (legacy).
-   * When an array, HR is included only if the Requesting Party section id is listed.
+   * When null/undefined, HR terminal is included for everyone (legacy).
+   * When an array, HR is included only if the Requesting Party section id or
+   * the requestor's merged HRIS id is listed.
    */
   hrEligibleTeamIds?: string[] | null;
+  /**
+   * Shared-parent individual children (no Requesting Party): skip incidental
+   * team membership walks so a team's Reports-to GM is not pulled into the
+   * people-chart path (shared parent → HR).
+   */
+  skipSectionMembershipWalk?: boolean;
 }): Promise<{
   sectionHeads: TravelOrderOrgChartAncestor[];
   departmentHeadAgentId: string | null;
@@ -642,6 +681,8 @@ async function resolveSectionHeadAncestors(opts: {
   blockingError: string | null;
   partyLeadAgentId: string | null;
   selectedTeamReportsToMergedId: string | null;
+  /** Merged HRIS id of the HR/COO terminal seat when one was appended. */
+  terminalMergedId: string | null;
 }> {
   const empty = {
     sectionHeads: [] as TravelOrderOrgChartAncestor[],
@@ -654,15 +695,19 @@ async function resolveSectionHeadAncestors(opts: {
     blockingError: null as string | null,
     partyLeadAgentId: null as string | null,
     selectedTeamReportsToMergedId: null as string | null,
+    terminalMergedId: null as string | null,
   };
   if (!opts.mergedSourceUserId && !opts.requestingPartySectionId) return empty;
 
-  const sectionIds = opts.mergedSourceUserId
-    ? await resolveOrgChartSectionIdsForMergedUser(opts.mergedSourceUserId)
-    : [];
+  const sectionIds =
+    opts.skipSectionMembershipWalk || !opts.mergedSourceUserId
+      ? []
+      : await resolveOrgChartSectionIdsForMergedUser(opts.mergedSourceUserId);
   const deepestId =
     opts.requestingPartySectionId?.trim() ||
-    (await pickDeepestOrgChartSectionId(sectionIds));
+    (opts.skipSectionMembershipWalk
+      ? null
+      : await pickDeepestOrgChartSectionId(sectionIds));
   const context = deepestId
     ? await resolveOrgChartSectionContext(deepestId)
     : null;
@@ -775,12 +820,11 @@ async function resolveSectionHeadAncestors(opts: {
   }
 
   function partyAllowsHrTerminal(): boolean {
-    const allowList = opts.hrEligibleTeamIds;
-    // Legacy / unset: HR for every Requesting Party.
-    if (allowList == null) return true;
-    const partyId = opts.requestingPartySectionId?.trim() || "";
-    if (!partyId) return false;
-    return allowList.some((id) => id.trim() === partyId);
+    return workPlanPartyAllowsHrSeat(
+      opts.requestingPartySectionId,
+      opts.hrEligibleTeamIds,
+      opts.mergedSourceUserId,
+    );
   }
 
   function resolveHrHead(): SectionApprovalPerson | null {
@@ -940,6 +984,7 @@ async function resolveSectionHeadAncestors(opts: {
     blockingError,
     partyLeadAgentId: deepestLead?.agentId ?? null,
     selectedTeamReportsToMergedId,
+    terminalMergedId: terminal?.mergedSourceUserId?.trim() || null,
   };
 }
 
@@ -1018,10 +1063,16 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     budgetTotal?: number | null;
     parentBudgetThreshold?: number;
     /**
-     * When null/undefined, HR is included for every Party (legacy).
-     * When an array, only those Requesting Party section ids get the HR seat.
+     * When null/undefined, HR is included for everyone (legacy).
+     * When an array, only listed Requesting Party section ids and/or
+     * individual requestor merged HRIS ids get the HR seat.
      */
     hrEligibleTeamIds?: string[] | null;
+    /**
+     * When true and the natural path already has 3+ seats, exclude GM /
+     * Requesting Party reports-to (higher manager) from that path.
+     */
+    dropLastApproverWhenMultiple?: boolean;
   },
 ): Promise<WorkPlanOrgChartApprovalPath> {
   const agentId = requestorAgentId.trim();
@@ -1144,6 +1195,23 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       qualifyingSharedParents.add(parentMergedId);
     }
   }
+  const requestorSharedParentMergedId =
+    mergedSourceUserId &&
+    isIndividualChildOfSharedParent({
+      childMergedId: mergedSourceUserId,
+      parentMergedIdByChild: personParentByMergedId,
+      qualifyingSharedParentIds: qualifyingSharedParents,
+    })
+      ? personParentByMergedId.get(mergedSourceUserId)?.trim() || null
+      : null;
+  const sharedParentIndividualPath =
+    !opts?.requestingPartySectionId?.trim() &&
+    Boolean(requestorSharedParentMergedId);
+  const sharedParentName = requestorSharedParentMergedId
+    ? agentByMergedId.get(requestorSharedParentMergedId)?.name?.trim() ||
+      nodeByMergedId.get(requestorSharedParentMergedId)?.personName?.trim() ||
+      null
+    : null;
   const layerByNodeId = orgChartLayerById(orgNodes, parentByNodeId);
 
   function reportingParentMergedId(mergedId: string): string | null {
@@ -1284,6 +1352,8 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     reportingParentMergedId,
     requestingPartySectionId: opts?.requestingPartySectionId,
     hrEligibleTeamIds: opts?.hrEligibleTeamIds,
+    // Individual children of a shared parent use the people-chart path only.
+    skipSectionMembershipWalk: sharedParentIndividualPath,
     // Only team-chained/terminal seats are affected; inert without a section.
     dropCoo: !cooIncluded,
   });
@@ -1382,6 +1452,8 @@ export async function resolveWorkPlanOrgChartApprovalPath(
 
   // Org sequence (Lead → reports-to → HR / COO) is authoritative when present.
   // People-chart ancestors are fallback only when the requestor has no team seats.
+  // Shared-parent individuals: shared parent (+ HR terminal), never incidental
+  // team Reports-to GMs from chart membership.
   const partySectionHeads = opts?.requestingPartySectionId
     ? sectionHeadResult.sectionHeads.filter((person) => {
         if (
@@ -1399,8 +1471,25 @@ export async function resolveWorkPlanOrgChartApprovalPath(
         );
       })
     : sectionHeadResult.sectionHeads;
-  const orderedAncestors =
-    partySectionHeads.length > 0
+  const sharedParentAncestor = requestorSharedParentMergedId
+    ? ancestorFromMergedId(requestorSharedParentMergedId)
+    : null;
+  const orderedAncestors = sharedParentIndividualPath
+    ? (() => {
+        const chain: TravelOrderOrgChartAncestor[] = [];
+        if (
+          sharedParentAncestor?.agentId &&
+          sharedParentAncestor.agentId !== agentId
+        ) {
+          chain.push(sharedParentAncestor);
+        }
+        for (const seat of sectionHeadResult.sectionHeads) {
+          if (chain.some((row) => sameWorkPlanPerson(row, seat))) continue;
+          chain.push(seat);
+        }
+        return chain;
+      })()
+    : partySectionHeads.length > 0
       ? partySectionHeads
       : ensureInternalAuditBeforeAuditCommittee({
           ancestors: mergeTravelOrderApprovalAncestors({
@@ -1600,6 +1689,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
   try {
     designations = await resolveDepartmentDesignationsByMergedIds(
       [
+        mergedSourceUserId,
         ...seats.map((seat) => seat.mergedSourceUserId),
         picOfPicAncestor?.mergedSourceUserId ?? null,
       ].filter((id): id is string => Boolean(id?.trim())),
@@ -1650,6 +1740,19 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     insertBeforeTerminal: true,
   });
   const labeledSeats = [...baseLabeledSeats];
+  const terminalMergedId =
+    sectionHeadResult.terminalMergedId?.trim() || "";
+  const isTerminalApproverSeat = (seat: {
+    mergedSourceUserId?: string | null;
+    agentName?: string | null;
+  }) => {
+    const merged = seat.mergedSourceUserId?.trim() || "";
+    if (terminalMergedId && merged === terminalMergedId) return true;
+    return isWorkPlanCooApprover({
+      agentName: seat.agentName,
+      mergedSourceUserId: merged || null,
+    });
+  };
   for (const parentMergedId of triggeredParentMergedIds) {
     const parent = ancestorFromMergedId(parentMergedId);
     if (
@@ -1658,8 +1761,18 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     ) {
       continue;
     }
-    const index = Math.max(0, labeledSeats.length - 1);
-    labeledSeats.splice(index, 0, {
+    // Insert before trailing HR/COO terminal; otherwise append after team seats.
+    // Never splice at 0 when the only seat is a team seat — that flipped order
+    // to [parent, team] and made drop-last keep the parent.
+    let insertAt = labeledSeats.length;
+    for (let i = labeledSeats.length - 1; i >= 0; i -= 1) {
+      if (isTerminalApproverSeat(labeledSeats[i]!)) {
+        insertAt = i;
+      } else {
+        break;
+      }
+    }
+    labeledSeats.splice(insertAt, 0, {
       sequenceLevel: 0,
       orgChartLayer: parent.orgChartLayer,
       label: "Approved by",
@@ -1675,29 +1788,110 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     seat.sequenceLevel = index + 1;
   });
 
+  const reportsToMergedIdForGm =
+    sectionHeadResult.selectedTeamReportsToMergedId?.trim() || "";
+  const gmMergedIds = new Set<string>();
+  if (reportsToMergedIdForGm) gmMergedIds.add(reportsToMergedIdForGm);
+  for (const [mergedId, teamIds] of reportingTeamsByIndividual) {
+    const id = mergedId.trim();
+    if (!id) continue;
+    const designation = designations.get(id) ?? "";
+    if (
+      isWorkPlanGmPerson({
+        designation,
+        reportingTeamCount: teamIds.size,
+      }) ||
+      workPlanApproverDesignation({
+        designation,
+        isSharedParent: false,
+        reportingTeamCount: teamIds.size,
+      }) === "GM"
+    ) {
+      gmMergedIds.add(id);
+    }
+  }
+  for (const [mergedId, designation] of designations) {
+    if (isWorkPlanGmSeatHint(designation)) {
+      gmMergedIds.add(mergedId.trim());
+    }
+  }
+
+  const seatIsGm = (seat: {
+    mergedSourceUserId?: string | null;
+    hint?: string | null;
+  }) => {
+    if (isWorkPlanGmSeatHint(seat.hint)) return true;
+    const merged = seat.mergedSourceUserId?.trim() || "";
+    return Boolean(merged && gmMergedIds.has(merged));
+  };
+
+  const requestorIsGm = isWorkPlanGmPerson({
+    designation: mergedSourceUserId
+      ? designations.get(mergedSourceUserId)
+      : null,
+    reportingTeamCount: mergedSourceUserId
+      ? (reportingTeamsByIndividual.get(mergedSourceUserId)?.size ?? 0)
+      : 0,
+  });
+  // GMs and individual children of a shared parent sit in the same peer band —
+  // other GMs must not appear as their approvers (boss / COO / HR stay).
+  const excludeFellowGms =
+    requestorIsGm || Boolean(requestorSharedParentMergedId);
+
+  // Fellow GMs (peers under the same boss) never approve each other.
+  const withoutFellowGms = applyExcludeFellowGmSeatsWhenRequestorIsGm(
+    labeledSeats,
+    {
+      excludeFellowGms,
+      requestorMergedSourceUserId: mergedSourceUserId,
+      isTerminalSeat: isTerminalApproverSeat,
+      isGmSeat: seatIsGm,
+      reportingParentMergedId,
+    },
+  );
+
+  const finalSeats = applyDropLastApproverWhenMultiple(
+    withoutFellowGms,
+    opts?.dropLastApproverWhenMultiple === true,
+    {
+      isTerminalSeat: isTerminalApproverSeat,
+      isGmSeat: seatIsGm,
+    },
+  );
+
   const initialRecommendedConfirmation = confirmerFromDefaults(
     defaults,
     sectionHeadResult.confirmerSectionName,
   );
-  const recommendedConfirmation = opts?.requestingPartySectionId
-    ? initialRecommendedConfirmation
-    : pickWorkPlanRecommendedConfirmer({
-        current: initialRecommendedConfirmation,
-        seatAgentIds: labeledSeats
-          .map((seat) => seat.agentId)
-          .filter((id): id is string => Boolean(id)),
-        candidates: sectionHeadResult.sectionHeads.map((person) => ({
-          agentId: person.agentId,
-          agentName: person.agentName,
-          sectionName: defaults.sectionName,
-          hint: defaults.sectionName
-            ? `Department head — ${defaults.sectionName}`
-            : null,
-        })),
-        requestorAgentId: agentId,
-      });
+  // Party paths usually keep the team lead as confirmer; if that person is the
+  // requestor (or missing), fall back to the same non-requestor picker used
+  // for legacy routes so intake is not left with an empty confirmer.
+  const partyConfirmerIsRequestor =
+    Boolean(opts?.requestingPartySectionId) &&
+    Boolean(initialRecommendedConfirmation.agentId?.trim()) &&
+    initialRecommendedConfirmation.agentId?.trim() === agentId;
+  const recommendedConfirmation =
+    opts?.requestingPartySectionId &&
+    initialRecommendedConfirmation.agentId &&
+    !partyConfirmerIsRequestor
+      ? initialRecommendedConfirmation
+      : pickWorkPlanRecommendedConfirmer({
+          current: initialRecommendedConfirmation,
+          seatAgentIds: finalSeats
+            .map((seat) => seat.agentId)
+            .filter((id): id is string => Boolean(id)),
+          candidates: sectionHeadResult.sectionHeads.map((person) => ({
+            agentId: person.agentId,
+            agentName: person.agentName,
+            sectionName: defaults.sectionName,
+            hint: defaults.sectionName
+              ? `Department head — ${defaults.sectionName}`
+              : null,
+          })),
+          requestorAgentId: agentId,
+        });
 
-  if (labeledSeats.length === 0) {
+  if (finalSeats.length === 0) {
     return {
       requestorAgentId: agentId,
       requestorHasTeamDesignation,
@@ -1711,16 +1905,18 @@ export async function resolveWorkPlanOrgChartApprovalPath(
       requestingPartyName: sectionHeadResult.sectionName,
       blockingError: sectionHeadResult.blockingError,
       requestingPartyLeadAgentId: sectionHeadResult.partyLeadAgentId,
+      sharedParentIndividualPath,
+      sharedParentName,
     };
   }
 
   const usedFallback =
-    labeledSeats.some((s) => !s.agentId) || !recommendedConfirmation.agentId;
+    finalSeats.some((s) => !s.agentId) || !recommendedConfirmation.agentId;
   return {
     requestorAgentId: agentId,
     requestorHasTeamDesignation,
     requestorOrgLayer,
-    seats: labeledSeats,
+    seats: finalSeats,
     usedFallback,
     defaults,
     recommendedConfirmation,
@@ -1729,5 +1925,7 @@ export async function resolveWorkPlanOrgChartApprovalPath(
     requestingPartyName: sectionHeadResult.sectionName,
     blockingError: sectionHeadResult.blockingError,
     requestingPartyLeadAgentId: sectionHeadResult.partyLeadAgentId,
+    sharedParentIndividualPath,
+    sharedParentName,
   };
 }

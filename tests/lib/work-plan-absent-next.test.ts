@@ -10,6 +10,10 @@ import {
   type TravelOrderApprovalLevelStored,
 } from "@/modules/work-plans/travel-order";
 import {
+  applyDropLastApproverWhenMultiple,
+  applyExcludeFellowGmSeatsWhenRequestorIsGm,
+  isWorkPlanGmPerson,
+  isWorkPlanGmSeatHint,
   parseWorkPlanApprovalSettings,
   workPlanPartyAllowsAbsentNext,
   workPlanPartyAllowsHrSeat,
@@ -204,6 +208,23 @@ describe("workPlanPartyAllowsHrSeat / settings parse", () => {
     assert.equal(workPlanPartyAllowsHrSeat("sec-a", []), false);
   });
 
+  it("gates HR for individual requestors on the same allow-list", () => {
+    assert.equal(
+      workPlanPartyAllowsHrSeat(null, ["merged-reyes"], "merged-reyes"),
+      true,
+    );
+    assert.equal(
+      workPlanPartyAllowsHrSeat(null, ["merged-reyes"], "merged-other"),
+      false,
+    );
+    assert.equal(
+      workPlanPartyAllowsHrSeat("sec-a", ["merged-reyes", "sec-a"], "merged-reyes"),
+      true,
+    );
+    assert.equal(workPlanPartyAllowsHrSeat(null, [], "merged-reyes"), false);
+    assert.equal(workPlanPartyAllowsHrSeat(null, null, "merged-reyes"), true);
+  });
+
   it("parses hrEligibleTeamIds including explicit empty and null", () => {
     assert.deepEqual(
       parseWorkPlanApprovalSettings({
@@ -255,6 +276,175 @@ describe("workPlanPartyAllowsHrSeat / settings parse", () => {
         absentNextAllowRequestor: true,
       }).absentNextAllowRequestor,
       true,
+    );
+  });
+
+  it("parses dropLastApproverWhenMultiple", () => {
+    assert.equal(
+      parseWorkPlanApprovalSettings({
+        parentBudgetThreshold: 3001,
+      }).dropLastApproverWhenMultiple,
+      false,
+    );
+    assert.equal(
+      parseWorkPlanApprovalSettings({
+        parentBudgetThreshold: 3001,
+        dropLastApproverWhenMultiple: true,
+      }).dropLastApproverWhenMultiple,
+      true,
+    );
+  });
+
+});
+
+describe("applyDropLastApproverWhenMultiple (exclude GM when 3+)", () => {
+  it("removes GM seats when natural path has 3+", () => {
+    const seats = [
+      { sequenceLevel: 1, agentId: "area-lead", gm: false },
+      { sequenceLevel: 2, agentId: "mid", gm: false },
+      { sequenceLevel: 3, agentId: "gm", gm: true },
+    ];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(seats, true, {
+        isGmSeat: (seat) => seat.gm,
+      }),
+      [
+        { sequenceLevel: 1, agentId: "area-lead", gm: false },
+        { sequenceLevel: 2, agentId: "mid", gm: false },
+      ],
+    );
+  });
+
+  it("keeps GM when natural path has only 2 seats", () => {
+    const seats = [
+      { sequenceLevel: 1, agentId: "area-lead", gm: false },
+      { sequenceLevel: 2, agentId: "gm", gm: true },
+    ];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(seats, true, {
+        isGmSeat: (seat) => seat.gm,
+      }),
+      seats,
+    );
+  });
+
+  it("leaves a single seat and disabled paths unchanged", () => {
+    const one = [{ sequenceLevel: 1, agentId: "gm", gm: true }];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(one, true, {
+        isGmSeat: (seat) => seat.gm,
+      }),
+      one,
+    );
+    const three = [
+      { sequenceLevel: 1, agentId: "a", gm: false },
+      { sequenceLevel: 2, agentId: "b", gm: false },
+      { sequenceLevel: 3, agentId: "gm", gm: true },
+    ];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(three, false, {
+        isGmSeat: (seat) => seat.gm,
+      }),
+      three,
+    );
+  });
+
+  it("excludes GM and keeps trailing HR/COO terminal", () => {
+    const seats = [
+      { sequenceLevel: 1, agentId: "area-lead", terminal: false, gm: false },
+      { sequenceLevel: 2, agentId: "mid", terminal: false, gm: false },
+      { sequenceLevel: 3, agentId: "sianson-main", terminal: false, gm: true },
+      { sequenceLevel: 4, agentId: "hr", terminal: true, gm: false },
+    ];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(seats, true, {
+        isTerminalSeat: (seat) => seat.terminal,
+        isGmSeat: (seat) => seat.gm,
+      }),
+      [
+        { sequenceLevel: 1, agentId: "area-lead", terminal: false, gm: false },
+        { sequenceLevel: 2, agentId: "mid", terminal: false, gm: false },
+        { sequenceLevel: 3, agentId: "hr", terminal: true, gm: false },
+      ],
+    );
+  });
+
+  it("keeps sole natural GM before a terminal", () => {
+    const seats = [
+      { sequenceLevel: 1, agentId: "gm", terminal: false, gm: true },
+      { sequenceLevel: 2, agentId: "hr", terminal: true, gm: false },
+    ];
+    assert.deepEqual(
+      applyDropLastApproverWhenMultiple(seats, true, {
+        isTerminalSeat: (seat) => seat.terminal,
+        isGmSeat: (seat) => seat.gm,
+      }),
+      seats,
+    );
+  });
+});
+
+describe("isWorkPlanGmSeatHint", () => {
+  it("detects GM and General Manager labels", () => {
+    assert.equal(isWorkPlanGmSeatHint("GM"), true);
+    assert.equal(isWorkPlanGmSeatHint("General Manager"), true);
+    assert.equal(isWorkPlanGmSeatHint("MCONPINCO LPG MAIN"), false);
+  });
+});
+
+describe("fellow GM exclusion", () => {
+  const parents = new Map<string, string | null>([
+    ["gm-a", "coo"],
+    ["gm-b", "coo"],
+    ["coo", "top"],
+    ["top", null],
+  ]);
+
+  it("detects GM people via designation or multi-team personnel", () => {
+    assert.equal(isWorkPlanGmPerson({ designation: "GM" }), true);
+    assert.equal(
+      isWorkPlanGmPerson({ designation: "Personnel", reportingTeamCount: 2 }),
+      true,
+    );
+    assert.equal(
+      isWorkPlanGmPerson({ designation: "Personnel", reportingTeamCount: 1 }),
+      false,
+    );
+  });
+
+  it("drops peer GMs but keeps the requestor's boss and HR terminal", () => {
+    const seats = [
+      { sequenceLevel: 1, mergedSourceUserId: "gm-b", hint: "GM" },
+      { sequenceLevel: 2, mergedSourceUserId: "coo", hint: "COO" },
+      { sequenceLevel: 3, mergedSourceUserId: "hr", hint: "HUMAN RESOURCES" },
+    ];
+    const next = applyExcludeFellowGmSeatsWhenRequestorIsGm(seats, {
+      excludeFellowGms: true,
+      requestorMergedSourceUserId: "gm-a",
+      isTerminalSeat: (seat) => seat.mergedSourceUserId === "hr",
+      isGmSeat: (seat) => seat.hint === "GM",
+      reportingParentMergedId: (id) => parents.get(id) ?? null,
+    });
+    assert.deepEqual(
+      next.map((seat) => seat.mergedSourceUserId),
+      ["coo", "hr"],
+    );
+  });
+
+  it("is a no-op when fellow exclusion is off", () => {
+    const seats = [
+      { sequenceLevel: 1, mergedSourceUserId: "gm-b", hint: "GM" },
+      { sequenceLevel: 2, mergedSourceUserId: "hr", hint: "HUMAN RESOURCES" },
+    ];
+    assert.deepEqual(
+      applyExcludeFellowGmSeatsWhenRequestorIsGm(seats, {
+        excludeFellowGms: false,
+        requestorMergedSourceUserId: "gm-a",
+        isTerminalSeat: (seat) => seat.mergedSourceUserId === "hr",
+        isGmSeat: (seat) => seat.hint === "GM",
+        reportingParentMergedId: (id) => parents.get(id) ?? null,
+      }),
+      seats,
     );
   });
 });

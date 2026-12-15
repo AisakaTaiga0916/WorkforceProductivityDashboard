@@ -17,6 +17,7 @@ import {
   gatePassDraftFromOrder,
 } from "@/components/task-board/TravelOrderGatePassFields";
 import { WorkPlanOrderCard } from "@/components/task-board/WorkPlanOrderCard";
+import { WorkPlanTeamFolder } from "@/components/task-board/WorkPlanTeamFolder";
 import { TravelOrderLocationVisitList } from "@/components/task-board/TravelOrderLocationVisitList";
 import { ApprovalDecisionControls } from "@/components/ui/approval-stepper";
 import { cn } from "@/lib/cn";
@@ -24,6 +25,7 @@ import {
   isWorkPlanOrder,
   workPlanUsesGatePass,
 } from "@/modules/work-plans/work-plan";
+import { groupWorkPlansByRequestingTeam } from "@/modules/work-plans/work-plan-team-folders";
 import { canTagAbsentNextOnLevel } from "@/modules/work-plans/work-plan-absent-next-core";
 import { workPlanPartyAllowsAbsentNext } from "@/modules/platform/settings/work-plan-approval-settings";
 import {
@@ -1461,6 +1463,12 @@ export function TravelOrderSummaryPanel({
     );
   }
 
+  /** Work Plans tab: folder by Requesting Party team. Task/deep-link stay flat. */
+  const useTeamFolders = source === "visible" && !focusId;
+  const teamFolders = useTeamFolders
+    ? groupWorkPlansByRequestingTeam(visibleOrders)
+    : [];
+
   return (
     <>
       <div className="space-y-3 rounded-xl border border-orange-400/40 bg-orange-500/[0.06] p-3 dark:border-orange-500/30 dark:bg-orange-500/[0.08]">
@@ -1489,7 +1497,8 @@ export function TravelOrderSummaryPanel({
             {actionError}
           </p>
         ) : null}
-        {visibleOrders.map((order) => {
+        {(() => {
+          const renderOrderCard = (order: TravelOrderDto) => {
           if (isWorkPlanOrder(order)) {
             const approved = isTravelOrderApproved(order.status);
             const running = isTravelOrderRunning(order.status);
@@ -2605,7 +2614,29 @@ export function TravelOrderSummaryPanel({
               )}
             </div>
           );
-        })}
+          };
+
+          if (useTeamFolders) {
+            return (
+              <div className="space-y-3">
+                {teamFolders.map((folder, folderIndex) => (
+                  <WorkPlanTeamFolder
+                    key={folder.id}
+                    name={folder.name}
+                    count={folder.orders.length}
+                    defaultOpen={
+                      teamFolders.length === 1 || folderIndex === 0
+                    }
+                  >
+                    {folder.orders.map(renderOrderCard)}
+                  </WorkPlanTeamFolder>
+                ))}
+              </div>
+            );
+          }
+
+          return visibleOrders.map(renderOrderCard);
+        })()}
       </div>
 
       {inlinePrompt ? (

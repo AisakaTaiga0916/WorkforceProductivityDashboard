@@ -233,8 +233,9 @@ export function WorkPlanGeneralSection({
       }
 
       if (
-        !latest.requestingPartySectionId?.trim() ||
-        !latest.requestingParty.trim()
+        latest.sharedParentIndividualPath !== true &&
+        (!latest.requestingPartySectionId?.trim() ||
+          !latest.requestingParty.trim())
       ) {
         const byName = latest.requestingParty.trim()
           ? sectionOpts.find(
@@ -353,38 +354,56 @@ export function WorkPlanGeneralSection({
         </label>
       ) : null}
 
-      <label className="block space-y-1.5">
-        <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          Requesting Party <span className="text-rose-600">*</span>
-        </span>
-        <select
-          className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
-          value={sectionId}
-          disabled={disabled || loadingLists}
-          onChange={(e) => {
-            const id = e.target.value;
-            const section = sectionOptions.find((s) => s.id === id);
-            patch({
-              requestingPartySectionId: id || null,
-              requestingParty: section?.name ?? "",
-            });
-          }}
-        >
-          <option value="">{sectionPlaceholder}</option>
-          {sectionOptions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
-          {simple
-            ? sectionOptions.length <= 1
-              ? "Your team is used as Requesting Party when only one applies."
-              : "Pick a team you belong to. Path recommendations follow this party."
-            : "Choose a team you belong to or a team that reports to you."}
-        </span>
-      </label>
+      {meta.sharedParentIndividualPath === true ? (
+        <div className="space-y-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-900/50">
+          <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            Requesting Party
+          </p>
+          <p className="text-sm text-zinc-900 dark:text-zinc-100">
+            {meta.requestingParty.trim() || "Not required (shared parent path)"}
+          </p>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            You report directly to a shared parent who also leads multiple teams.
+            Requesting Party is not required — approval seats follow that shared
+            people-chart path (same for other individual reports under the same
+            parent).
+          </p>
+        </div>
+      ) : (
+        <label className="block space-y-1.5">
+          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            Requesting Party <span className="text-rose-600">*</span>
+          </span>
+          <select
+            className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+            value={sectionId}
+            disabled={disabled || loadingLists}
+            onChange={(e) => {
+              const id = e.target.value;
+              const section = sectionOptions.find((s) => s.id === id);
+              patch({
+                requestingPartySectionId: id || null,
+                requestingParty: section?.name ?? "",
+                sharedParentIndividualPath: false,
+              });
+            }}
+          >
+            <option value="">{sectionPlaceholder}</option>
+            {sectionOptions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
+            {simple
+              ? sectionOptions.length <= 1
+                ? "Your team is used as Requesting Party when only one applies."
+                : "Pick a team you belong to. Path recommendations follow this party."
+              : "Choose a team you belong to or a team that reports to you."}
+          </span>
+        </label>
+      )}
 
       <div className="space-y-1.5">
         <CompanyUserSearchField
