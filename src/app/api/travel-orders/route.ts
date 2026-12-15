@@ -59,10 +59,11 @@ export async function GET(req: Request) {
     }
 
     const operatorId = perms.operator?.id ?? null;
-    // SuperAdmin / HighAdmin have no agent row and no company scope — give them the
-    // full platform list instead of an empty one.
-    const allVisible = !operatorId && isElevatedUserRole(session.user.role);
-    if (!operatorId && !allVisible && gatePassOnly) {
+    const elevated = isElevatedUserRole(session.user.role);
+    // SuperAdmin / HighAdmin get company/platform visibility — never an empty
+    // personal-involvement list. Skip the id prefilter so company/allVisible
+    // paths can apply.
+    if (!operatorId && !elevated && gatePassOnly) {
       return NextResponse.json({ travelOrders: [], companyTeamId: null });
     }
 
@@ -80,14 +81,26 @@ export async function GET(req: Request) {
               return agent?.teamId ?? null;
             })
           : null));
-    const visiblePlans = gatePassOnly ? undefined : await prisma.travelOrder.findMany({ where: await resolveListScopeWhere({ session, module: "work_plans", preference: new URL(req.url).searchParams.get("scope") ?? undefined }), select: { id: true } });
+    const visiblePlans =
+      gatePassOnly || elevated
+        ? undefined
+        : await prisma.travelOrder.findMany({
+            where: await resolveListScopeWhere({
+              session,
+              module: "work_plans",
+              preference:
+                new URL(req.url).searchParams.get("scope") ?? undefined,
+            }),
+            select: { id: true },
+          });
     const rows = await findTravelOrdersVisibleToAgent({
-      visibleIds: visiblePlans?.map(plan => plan.id),
+      visibleIds: visiblePlans?.map((plan) => plan.id),
+      // Elevated viewers: honor company switcher when set; otherwise platform-wide.
       companyTeamId,
-      agentId: operatorId,
-      managerAgentIds: perms.managerScope?.agentIds,
+      agentId: elevated ? null : operatorId,
+      managerAgentIds: elevated ? undefined : perms.managerScope?.agentIds,
       gatePassOnly,
-      allVisible,
+      allVisible: elevated && !companyTeamId,
     });
     return NextResponse.json(
       {
