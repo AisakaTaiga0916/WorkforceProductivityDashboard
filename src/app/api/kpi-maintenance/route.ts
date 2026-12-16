@@ -672,18 +672,39 @@ export async function GET(req: Request) {
     }
   }
 
-  // Archive completed non-recurring tasks when the next calendar day has passed
+  // Archive completed non-recurring tasks when the next calendar day has passed.
+  // A confirmed Work Plan leaves the board on that same schedule even when the
+  // recorded field KPI is under 100% (unchecked locations).
+  const confirmedCompletionByKpi = new Map<string, Date>();
+  if (rows.length > 0) {
+    const confirmedOrders = await prisma.travelOrder.findMany({
+      where: {
+        status: "CONFIRMED",
+        kpiMaintenanceId: { in: rows.map((row) => row.id) },
+      },
+      select: { kpiMaintenanceId: true, updatedAt: true },
+    });
+    for (const order of confirmedOrders) {
+      const prev = confirmedCompletionByKpi.get(order.kpiMaintenanceId);
+      if (!prev || order.updatedAt > prev) {
+        confirmedCompletionByKpi.set(order.kpiMaintenanceId, order.updatedAt);
+      }
+    }
+  }
   const archivedRowIds = new Set<string>();
   for (const row of rows) {
     if (row.isRecurring !== false || isItProjectImplementationPillar(row.title)) continue;
     if (!row.assignedAgentId) continue;
-    if (!row.lastFullCompletionAt) continue;
-    const complete =
-      checklistFullyComplete(row.subKpis, kpiMainTaskLabel(row)) &&
-      isCompletionEffectivelyVerified(row);
+    const confirmedAt = confirmedCompletionByKpi.get(row.id) ?? null;
+    const completedAt = row.lastFullCompletionAt ?? confirmedAt;
+    if (!completedAt) continue;
+    const complete = confirmedAt
+      ? true
+      : checklistFullyComplete(row.subKpis, kpiMainTaskLabel(row)) &&
+        isCompletionEffectivelyVerified(row);
     if (!complete) continue;
     const eligible = nextRolloverEligibleAtUtc(
-      row.lastFullCompletionAt,
+      completedAt,
       timeZone,
       null,
       workingDaysForRow(row.scopedCompanyTeamId),
@@ -708,7 +729,7 @@ export async function GET(req: Request) {
           : null,
       },
       timeZone,
-      row.lastFullCompletionAt,
+      completedAt,
     );
     archivedRowIds.add(row.id);
   }

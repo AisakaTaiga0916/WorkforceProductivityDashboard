@@ -1,9 +1,9 @@
 /**
  * PostgreSQL backup for local production (PM2 / server-ctl).
  *
- * Dumps both primary (DATABASE_URL_PRIMARY / DATABASE_URL) and auth
- * (DATABASE_URL_AUTH) using pg_dump custom format (-Fc). Does not stop the app.
- * Output names: {domain}-{dbname}.dump (overwrites prior dump for that DB).
+ * Dumps the primary database (DATABASE_URL_PRIMARY / DATABASE_URL) using
+ * pg_dump custom format (-Fc). Does not stop the app. The legacy auth database
+ * is not backed up. Output name: {domain}-{dbname}.dump (overwrites the prior dump).
  *
  * Usage:
  *   node scripts/db-backup.cjs
@@ -140,12 +140,10 @@ function pruneOldBackups(dir, retentionDays) {
   return removed;
 }
 
-function resolveBackupDir(label) {
+function resolveBackupDir() {
   const primary = (process.env.DB_BACKUP_DIR_PRIMARY || "").trim();
-  const auth = (process.env.DB_BACKUP_DIR_AUTH || "").trim();
   const shared = (process.env.DB_BACKUP_DIR || "backups").trim();
-  if (label === "primary" && primary) return path.resolve(primary);
-  if (label === "auth" && auth) return path.resolve(auth);
+  if (primary) return path.resolve(primary);
   return path.resolve(root, shared);
 }
 
@@ -155,19 +153,12 @@ function resolveBackupTargets() {
     process.env.DATABASE_URL ||
     ""
   ).trim();
-  const authUrl = (process.env.DATABASE_URL_AUTH || "").trim();
 
   if (!primaryUrl) {
     throw new Error("DATABASE_URL_PRIMARY (or DATABASE_URL) is not set in .env");
   }
-  if (!authUrl) {
-    throw new Error("DATABASE_URL_AUTH is not set in .env");
-  }
 
-  return [
-    { label: "primary", url: primaryUrl, backupDir: resolveBackupDir("primary") },
-    { label: "auth", url: authUrl, backupDir: resolveBackupDir("auth") },
-  ];
+  return [{ label: "primary", url: primaryUrl, backupDir: resolveBackupDir() }];
 }
 
 async function maybeNotify({ ok, message, backupPaths, mirrorPaths, mirrorErrors, errorText }) {
@@ -193,7 +184,7 @@ async function maybeNotify({ ok, message, backupPaths, mirrorPaths, mirrorErrors
   const body = ok
     ? [
         `Site: ${site}`,
-        `Databases: primary + auth`,
+        `Database: primary`,
         ...(backupPaths || []).map((p) => `Backup file: ${p}`),
         ...(mirrorPaths || []).filter(Boolean).map((p) => `NAS mirror: ${p}`),
         ...(mirrorErrors || []).filter(Boolean).map((e) => `NAS mirror warning: ${e}`),

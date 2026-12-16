@@ -1,5 +1,5 @@
-# Registers a daily Windows Scheduled Task for PostgreSQL backups
-# (primary ticketing DB + auth DB via scripts/db-backup.cjs).
+# Registers a daily Windows Scheduled Task for the PostgreSQL backup
+# (primary database via scripts/db-backup.cjs).
 # Run from an elevated PowerShell if Register-ScheduledTask requires it.
 #
 # Usage:
@@ -45,7 +45,7 @@ Register-ScheduledTask `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings `
-  -Description "Daily PostgreSQL backup (primary + auth) for ticket_system_v3 (local PM2 production)." `
+  -Description "Daily PostgreSQL backup of WPD_DB_LIVE (local production)." `
   -Force | Out-Null
 
 Write-Host "Registered scheduled task: $taskName"
