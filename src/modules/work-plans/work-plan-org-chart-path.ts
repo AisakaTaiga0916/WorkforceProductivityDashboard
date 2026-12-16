@@ -246,12 +246,9 @@ export function workPlanApproverDesignation(input: {
   reportingTeamCount: number;
 }): string {
   if (input.isSharedParent) return "COO";
-  if (
-    input.designation.trim().toLowerCase() === "personnel" &&
-    input.reportingTeamCount > 1
-  ) {
-    return "GM";
-  }
+  // Anyone multiple teams report to is GM-class on Work Plan paths (covers
+  // blank / non-Personnel designations such as Satorre over BRANCHES+).
+  if (input.reportingTeamCount > 1) return "GM";
   return input.designation;
 }
 

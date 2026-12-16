@@ -27,7 +27,7 @@ Role metadata is the ceiling; preference only chooses an allowed mode. Company a
 
 ## Stored identity and company/team fields
 
-- Requests: legacy company `teamId`, send-to `orgChartSectionId`, requesting `requestorOrgChartSectionId`, requestor/contact email, assigned agent, JSON approval/execution seats, transfer target.
+- Requests: legacy company `teamId`, send-to `orgChartSectionId`, requesting `requestorOrgChartSectionId`, requestor/contact email, assigned agent, JSON approval/execution seats, transfer target. **Involved** for requests also includes the send-to department inbox (`orgChartSectionId` in the viewer’s org-chart team sections) so AGC→FAMES style inbound work appears. System defaults: SuperAdmin/Admin → team+company; Employee → team only; Employee Guard → involved+team. Involved is no longer forced into every role.
 - Tasks: `scopedCompanyTeamId`; legacy rows without it use assignee company. Creator, primary/subtask assignees, verifier, linked plan participants provide involvement.
 - Work plans: `companyTeamId`; legacy fallback to linked task company. Creator, travelers, driver, approvers and confirmer provide involvement.
 - Projects: `scopedCompanyTeamId`; legacy fallback to lead company. Creator, lead, phase/item assignments provide involvement.
@@ -39,7 +39,7 @@ Document mutations, file access and approval-seat eligibility retain their actio
 
 ## Rollout
 
-Apply migration `20261211170000_configurable_list_scopes` and regenerate the primary Prisma client before starting the updated application. Existing custom roles default to involved; system roles seed Employee involved/team and Admin/Super Admin all three. Existing preferences default to involved. Stale preferences clamp on read. Migration was applied to the local database only.
+Apply migration `20261211170000_configurable_list_scopes` (and `20261215140000_disable_involved_list_scope_for_staff`) and regenerate the primary Prisma client before starting the updated application. System roles: Employee → team; Admin/Super Admin → team+company; Employee Guard → involved+team. Stale Involved preferences clamp to team on read for staff roles that no longer allow it.
 
 ## Query call-site inventory
 

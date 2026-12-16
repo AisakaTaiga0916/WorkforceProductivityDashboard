@@ -41,6 +41,7 @@ import { ensureTicketLinkedTravelOrderColumn } from "@/lib/ensure-ticket-linked-
 import { findTravelOrderById } from "@/modules/work-plans/travel-order-db";
 import { ensureLinkedRfpAccountingDefaults } from "@/modules/work-plans/travel-order-rfp";
 import { loadTeamLeadApprovalMeta } from "@/modules/requests/team-lead-approval-db";
+import { findSessionAgentWithTeam } from "@/lib/session-agent";
 
 export const dynamic = "force-dynamic";
 
@@ -386,24 +387,20 @@ export default async function AgentTicketPage({
   }
 
   const normalizedEmail = (session.user.email ?? "").trim().toLowerCase();
-  const normalizedName = (session.user.name ?? "").trim();
-  const operatorByEmail = normalizedEmail
-    ? await prisma.agent.findUnique({
-        where: { email: normalizedEmail },
-        include: { team: true },
-      })
-    : null;
-  const operatorByName =
-    !operatorByEmail && normalizedName
-      ? await prisma.agent.findFirst({
-          where: { name: normalizedName },
-          include: { team: true },
-        })
-      : null;
-  const operator = operatorByEmail ?? operatorByName;
+  const operator = await findSessionAgentWithTeam({
+    email: session.user.email,
+    name: session.user.name,
+  });
   const sessionAgentIds = normalizedEmail
-    ? (await prisma.agent.findMany({ where: { email: { equals: normalizedEmail, mode: "insensitive" } }, select: { id: true } })).map(agent => agent.id)
-    : operator ? [operator.id] : [];
+    ? (
+        await prisma.agent.findMany({
+          where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+          select: { id: true },
+        })
+      ).map((agent) => agent.id)
+    : operator
+      ? [operator.id]
+      : [];
   const companyCoordinator = await portalCompanyAdminPrivilegesForEmail(session.user.email);
   const isAdmin = isElevatedUserRole(session.user.role) || session.user.role === "Admin";
   const isSuperAdmin = isElevatedUserRole(session.user.role);

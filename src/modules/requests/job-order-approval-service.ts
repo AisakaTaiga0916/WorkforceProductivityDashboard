@@ -156,8 +156,9 @@ export async function handleSetJobOrderApprovalAssignees(args: {
   }
   const updatedMeta = applyJobOrderApprovalAssignees(meta, nextAssignees);
   await saveJobOrderApprovalMeta(id, updatedMeta);
-  // Post-approval: board assignee is the execution assignee — do not clear via procedural sync.
-  if (updatedMeta.proceduralStep !== "DONE") {
+  // Post-approval: board assignee is the execution assignee — do not re-point to
+  // Confirmed By / other procedural seats while Job Output is in progress.
+  if (updatedMeta.proceduralStep !== "DONE" && !updatedMeta.executionAssignedAt) {
     const boardAssigneeId = currentJobOrderStepBoardAssigneeId(updatedMeta);
     const assigneeWrite = proceduralBoardAssigneeWrite(boardAssigneeId, ticket.assignedAgentId);
     if (Object.keys(assigneeWrite).length > 0) {
@@ -381,9 +382,12 @@ export async function handleCompleteJobOrderApprovalStep(args: {
     : applyJobOrderApprovalAssignees(meta, {
         [stepField]: ticket.assignedAgentId,
       });
-  let advanced = clearJobOrderExecutionAssignment(
-    completeJobOrderApprovalStep(stamped),
-  );
+  // Do not wipe a saved execution team when advancing seats — clearing
+  // executionAssignedAt locked Job Output uploads for assigned personnel.
+  let advanced = completeJobOrderApprovalStep(stamped);
+  if (!meta.executionAssignedAt) {
+    advanced = clearJobOrderExecutionAssignment(advanced);
+  }
 
   const allDone = advanced.proceduralStep === "DONE";
   let boardAssigneeId = currentJobOrderStepBoardAssigneeId(advanced);
@@ -395,6 +399,13 @@ export async function handleCompleteJobOrderApprovalStep(args: {
     // The second seat unlocks execution. Clear the approval lead from the board
     // until the execution team completes and the confirmation seat is ready.
     boardAssigneeId = null;
+  } else if (!allDone && advanced.executionAssignedAt) {
+    // Keep the execution assignee on the board while Job Output is in progress.
+    const executionId =
+      advanced.pendingExecutionAssigneeAgentId?.trim() ||
+      ticket.assignedAgentId?.trim() ||
+      null;
+    if (executionId) boardAssigneeId = executionId;
   }
   let promotedExecutionAgentId: string | null = null;
   if (allDone) {

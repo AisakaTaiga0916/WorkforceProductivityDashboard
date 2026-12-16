@@ -93,7 +93,10 @@ import {
   type JobOrderApprovalMeta,
   type JobOrderApprovalStep,
 } from "@/modules/requests/job-order-approval";
-import { isJobOrderExecutionOutsideSendToDepartment } from "@/modules/requests/job-order-assistance-scope";
+import {
+  isJobOrderExecutionOutsideSendToDepartment,
+  resolveJobOrderExecutionAssigneeId,
+} from "@/modules/requests/job-order-assistance-scope";
 import {
   hasJobOrderJobOutputUploaded,
   JOB_ORDER_ATTACHMENT_SECTION_LABELS,
@@ -537,11 +540,23 @@ export function AgentWorkspace({
   const [pendingOutputFiles, setPendingOutputFiles] = useState<File[]>([]);
   const jobOrderPendingExecutionAssigneeId =
     jobOrderApprovalMeta?.pendingExecutionAssigneeAgentId?.trim() || null;
-  const jobOrderExecutionAssigneeId =
-    (jobOrderApprovalMeta?.executionAssignedAt ? ticket.assignedAgentId?.trim() : null) ||
-    jobOrderPendingExecutionAssigneeId ||
-    null;
+  const jobOrderExecutionAssigneeId = resolveJobOrderExecutionAssigneeId({
+    meta: jobOrderApprovalMeta,
+    ticketAssignedAgentId: ticket.assignedAgentId,
+  });
   const jobOrderExecutionAssigneeName = (() => {
+    if (jobOrderPendingExecutionAssigneeId) {
+      const pendingName =
+        jobOrderApprovalAgentNames[jobOrderPendingExecutionAssigneeId]?.trim() || null;
+      if (pendingName) return pendingName;
+      if (
+        ticket.assignedAgentId === jobOrderPendingExecutionAssigneeId &&
+        ticket.assignedAgent?.name?.trim()
+      ) {
+        return ticket.assignedAgent.name.trim();
+      }
+      return "Selected for execution";
+    }
     if (
       jobOrderApprovalMeta?.executionAssignedAt &&
       ticket.assignedAgentId?.trim() &&
@@ -549,22 +564,12 @@ export function AgentWorkspace({
     ) {
       return ticket.assignedAgent.name.trim();
     }
-    if (jobOrderPendingExecutionAssigneeId) {
-      return (
-        jobOrderApprovalAgentNames[jobOrderPendingExecutionAssigneeId]?.trim() ||
-        "Selected for execution"
-      );
-    }
     return ticket.assignedAgent?.name?.trim() || null;
   })();
-  const assignedAgentEmail = ticket.assignedAgent?.email?.trim().toLowerCase() || null;
-  const sessionEmailNorm = sessionEmail?.trim().toLowerCase() || null;
   const isJobOrderExecutionAssignee = Boolean(
-    (sessionAgentId && sessionAgentId === jobOrderExecutionAssigneeId) ||
-      (isJobOrderGreenLit &&
-        assignedAgentEmail &&
-        sessionEmailNorm &&
-        assignedAgentEmail === sessionEmailNorm),
+    jobOrderExecutionAssigneeId &&
+      (sessionAgentId === jobOrderExecutionAssigneeId ||
+        sessionAgentIds.includes(jobOrderExecutionAssigneeId)),
   );
   const isJobOrderExecutionTeamMember = Boolean(
     isJobOrderExecutionAssignee ||
@@ -591,7 +596,8 @@ export function AgentWorkspace({
         isJobOrderExecutionAssignee),
   );
   const isJobOrderAssistanceTeamMember = Boolean(
-    sessionAgentId && isJobOrderAssistanceMember(sessionAgentId, jobOrderApprovalMeta),
+    (sessionAgentId && isJobOrderAssistanceMember(sessionAgentId, jobOrderApprovalMeta)) ||
+      sessionAgentIds.some((id) => isJobOrderAssistanceMember(id, jobOrderApprovalMeta)),
   );
   const executionOutsideSendTo = Boolean(
     jobOrderExecutionAssigneeId &&
@@ -658,7 +664,17 @@ export function AgentWorkspace({
         : section === "job_output"
           ? canAddJobOutputAttachments
           : canAddPlanningAttachments;
-    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0) || !allow) {
+    if (!fileList || (Array.isArray(fileList) ? fileList.length === 0 : fileList.length === 0)) {
+      return;
+    }
+    if (!allow) {
+      setAttachmentError(
+        section === "job_output"
+          ? !jobOrderApprovalMeta?.executionAssignedAt
+            ? "Save execution personnel before uploading Job Output."
+            : "Only the execution team, assistance team, or Admin can upload Job Output."
+          : "You do not have permission to add attachments on this request.",
+      );
       return;
     }
     const files = Array.isArray(fileList) ? fileList : Array.from(fileList);
@@ -1241,6 +1257,17 @@ export function AgentWorkspace({
 
   return (
     <div className="grid min-w-0 gap-4 pb-1 sm:gap-5 xl:grid-cols-[minmax(0,1.85fr)_minmax(280px,1fr)] xl:items-start">
+      <ConfirmDialog
+        open={pendingOutputFiles.length > 0}
+        title="Submit Job Output?"
+        description={`Submit ${pendingOutputFiles.length} file(s) for the Send Request To team lead to review and confirm Job Done.`}
+        confirmLabel="Submit Job Output"
+        tone="default"
+        busy={attachmentBusy}
+        error={attachmentError}
+        onConfirm={() => void uploadTicketAttachments(pendingOutputFiles, "job_output", true)}
+        onCancel={() => setPendingOutputFiles([])}
+      />
       <div className="min-w-0 space-y-4">
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_18px_45px_rgba(15,23,42,0.10)] dark:border-zinc-800 dark:bg-[#0a101d] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
         <div className="flex flex-col">
@@ -1251,7 +1278,6 @@ export function AgentWorkspace({
             <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-[10px] text-zinc-700 dark:bg-zinc-700/70 dark:text-zinc-200">
               {formatTicketPriorityLabel(ticket.priority)}
             </span>
-            <ConfirmDialog open={pendingOutputFiles.length > 0} title="Submit Job Output?" description={`Submit ${pendingOutputFiles.length} file(s) for the Send Request To team lead to review and confirm Job Done.`} confirmLabel="Submit Job Output" tone="default" busy={attachmentBusy} error={attachmentError} onConfirm={() => void uploadTicketAttachments(pendingOutputFiles, "job_output", true)} onCancel={() => setPendingOutputFiles([])} />
       {linkedTravelOrderRef ? (
               <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-sky-800 dark:text-sky-200">
                 Work Plan
@@ -2293,7 +2319,18 @@ export function AgentWorkspace({
                             browseLabel={attachmentBusy ? "Uploading…" : "Browse"}
                             hint="Paste (Ctrl+V), drop files, or browse"
                             onFiles={(files) => void uploadTicketAttachments(files, section.key)}
+                            onRejected={() =>
+                              setAttachmentError(
+                                "Attachments must be images or documents (PDF, Word, Excel, CSV, TXT).",
+                              )
+                            }
                           />
+                        ) : section.key === "job_output" && !section.canUpload ? (
+                          <p className="text-[11px] text-amber-800 dark:text-amber-200">
+                            {!jobOrderApprovalMeta?.executionAssignedAt
+                              ? "Save execution personnel to unlock Job Output uploads."
+                              : "Signed-in user is not on the execution or assistance team for this Job Order."}
+                          </p>
                         ) : null}
                       </div>
                       {section.items.length > 0 ? (

@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   }
 
   let grants: string[] = [];
-  let allowedListScopes = ["involved"];
+  let allowedListScopes = ["team"];
   if (typeof body.copyFromRoleId === "string" && body.copyFromRoleId) {
     const source = await prismaPrimary.role.findUnique({
       where: { id: body.copyFromRoleId },

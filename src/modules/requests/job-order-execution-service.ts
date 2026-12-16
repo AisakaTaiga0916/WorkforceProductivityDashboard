@@ -7,7 +7,10 @@ import { logActivity, touchFirstResponse } from "@/modules/requests/ticket-actio
 import { sendResolutionEmail } from "@/lib/email";
 import { isSessionAssigneeOfTicket } from "@/modules/requests/ticket-staff-access";
 import { resolveAgentIdsForOrgChartSection } from "@/modules/hierarchy/org-chart-section-roster";
-import { isJobOrderExecutionOutsideSendToDepartment } from "@/modules/requests/job-order-assistance-scope";
+import {
+  isJobOrderExecutionOutsideSendToDepartment,
+  resolveJobOrderExecutionAssigneeId,
+} from "@/modules/requests/job-order-assistance-scope";
 import { proceduralBoardAssigneeWrite } from "@/modules/requests/procedural-board-assignee";
 import {
   applyJobOrderAssistanceTeam,
@@ -17,7 +20,6 @@ import {
   isJobOrderApprovalSeatHolder,
   isJobOrderAssistanceMember,
   isJobOrderExecutionWorkspaceOpen,
-  isJobOrderProcedureGreenLit,
   isJobOrderReadyForConfirmation,
   jobOrderProceduralStatusLabel,
   markJobOrderExecutionAssigned,
@@ -193,10 +195,10 @@ export async function handleSetJobOrderWorkers(args: {
       { status: 400 },
     );
   }
-  const executionAssigneeId =
-    (isJobOrderProcedureGreenLit(joMeta) ? ticket.assignedAgentId?.trim() : null) ||
-    joMeta.pendingExecutionAssigneeAgentId?.trim() ||
-    null;
+  const executionAssigneeId = resolveJobOrderExecutionAssigneeId({
+    meta: joMeta,
+    ticketAssignedAgentId: ticket.assignedAgentId,
+  });
   if (!executionAssigneeId) {
     return NextResponse.json(
       { error: "Assign an execution assignee before adding co-workers." },
@@ -365,10 +367,10 @@ export async function handleSetJobOrderAssistanceTeam(args: {
     );
   }
 
-  const executionAssigneeId =
-    (isJobOrderProcedureGreenLit(joMeta) ? ticket.assignedAgentId?.trim() : null) ||
-    joMeta.pendingExecutionAssigneeAgentId?.trim() ||
-    null;
+  const executionAssigneeId = resolveJobOrderExecutionAssigneeId({
+    meta: joMeta,
+    ticketAssignedAgentId: ticket.assignedAgentId,
+  });
   if (sendToSectionId && executionAssigneeId) {
     const sectionAgentIds = await resolveAgentIdsForOrgChartSection(sendToSectionId);
     if (

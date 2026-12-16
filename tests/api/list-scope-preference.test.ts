@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   signedIn: true,
   role: true,
-  allowed: ["involved", "team"],
+  allowed: ["team"],
   update: vi.fn(),
 }));
 vi.mock("@/lib/access", () => ({
@@ -17,7 +17,7 @@ vi.mock("@/modules/platform/scope/list-scope-settings", () => ({
     role: mocks.role ? { id: "custom-employee" } : null,
     accountId: "account",
     allowedListScopes: mocks.allowed,
-    preferredListScope: "involved",
+    preferredListScope: "team",
   }),
 }));
 vi.mock("@/modules/platform/scope/company-access", () => ({
@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.signedIn = true;
   mocks.role = true;
-  mocks.allowed = ["involved", "team"];
+  mocks.allowed = ["team"];
 });
 const set = (value: unknown) =>
   PATCH(
@@ -47,6 +47,10 @@ it("denies company preference even with a legacy Admin session label", async () 
   expect((await set("company")).status).toBe(403);
   expect(mocks.update).not.toHaveBeenCalled();
 });
+it("denies involved when the role no longer allows it", async () => {
+  expect((await set("involved")).status).toBe(403);
+  expect(mocks.update).not.toHaveBeenCalled();
+});
 it("persists an allowed preference only for the current portal account", async () => {
   expect((await set("team")).status).toBe(200);
   expect(mocks.update).toHaveBeenCalledWith({
@@ -55,7 +59,7 @@ it("persists an allowed preference only for the current portal account", async (
   });
 });
 it("lets an allowed Admin choose company", async () => {
-  mocks.allowed = ["involved", "team", "company"];
+  mocks.allowed = ["team", "company"];
   expect((await set("company")).status).toBe(200);
 });
 it("rejects unknown values and an inactive role", async () => {
@@ -71,7 +75,7 @@ it("rejects anonymous access", async () => {
 });
 it("returns only role-allowed choices and current company context", async () => {
   const data = await (await GET()).json();
-  expect(data.allowedListScopes).toEqual(["involved", "team"]);
+  expect(data.allowedListScopes).toEqual(["team"]);
   expect(data.companyName).toBe("Company A");
   expect(data).not.toHaveProperty("accountId");
 });

@@ -259,4 +259,36 @@ describe("job order workers", () => {
       }),
     ).toBe(false);
   });
+
+  it("keeps pending execution assignee as a member when board assignee was re-pointed", () => {
+    const meta = {
+      ...markJobOrderExecutionAssigned(
+        setJobOrderPendingExecutionAssignee(defaultJobOrderApprovalMeta(), "exec-1"),
+      ),
+      workerAgentIds: ["worker-1"],
+    };
+    // Board now shows Confirmed By lead, but pending still identifies execution personnel.
+    expect(
+      isJobOrderExecutionMember({
+        agentId: "exec-1",
+        meta,
+        ticketAssignedAgentId: "confirm-lead",
+      }),
+    ).toBe(true);
+    expect(
+      isJobOrderExecutionMember({
+        agentId: "worker-1",
+        meta,
+        ticketAssignedAgentId: "confirm-lead",
+      }),
+    ).toBe(true);
+    expect(
+      isJobOrderExecutionMember({
+        agentId: "confirm-lead",
+        meta,
+        // Callers resolve pending first, so the confirmation lead is not on the team.
+        ticketAssignedAgentId: "exec-1",
+      }),
+    ).toBe(false);
+  });
 });

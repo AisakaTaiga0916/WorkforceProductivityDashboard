@@ -96,6 +96,23 @@ describe("job order last-approver Job Output gate", () => {
 });
 
 describe("job order assistance scope", () => {
+  it("prefers pending execution assignee after Save Personnel even if board moved", async () => {
+    const { resolveJobOrderExecutionAssigneeId } = await import(
+      "@/modules/requests/job-order-assistance-scope"
+    );
+    const { defaultJobOrderApprovalMeta, markJobOrderExecutionAssigned, setJobOrderPendingExecutionAssignee } =
+      await import("@/modules/requests/job-order-approval");
+    const meta = markJobOrderExecutionAssigned(
+      setJobOrderPendingExecutionAssignee(defaultJobOrderApprovalMeta(), "exec-1"),
+    );
+    expect(
+      resolveJobOrderExecutionAssigneeId({
+        meta,
+        ticketAssignedAgentId: "confirm-lead",
+      }),
+    ).toBe("exec-1");
+  });
+
   it("flags execution assignee outside send-to department", () => {
     expect(
       isJobOrderExecutionOutsideSendToDepartment({

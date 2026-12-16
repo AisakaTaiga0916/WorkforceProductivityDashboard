@@ -297,27 +297,55 @@ describe("list scope tenant and RBAC boundaries", () => {
         const visible = tickets
           .filter((row) => matches(row, where as Record<string, unknown>))
           .map((row) => row.id);
+        // "team" = send-to viewer's section; visible for involved (department inbox)
+        // as well as team/company. "company" is company-wide with no personal/team hook.
         expect(visible).toEqual([
           "own",
           "execution",
           "seat",
           "requestor",
           "transfer",
-          ...(effective !== "involved" ? ["team"] : []),
+          "team",
           ...(effective === "company" ? ["company"] : []),
         ]);
       });
     }
+  it("shows inbound send-to requests under involved (cross-team routing)", async () => {
+    const where = await resolveListScopeWhere({
+      session,
+      module: "requests",
+      preference: "involved",
+    });
+    expect(
+      matches(
+        {
+          id: "agc-to-fames",
+          teamId: "a",
+          orgChartSectionId: "team-a",
+          requestorOrgChartSectionId: "elsewhere",
+          assignedAgentId: null,
+        },
+        where as Record<string, unknown>,
+      ),
+    ).toBe(true);
+  });
   it("uses roleId metadata over a stale Admin session label", async () => {
+    // Session label is Admin but IAM role is employee → only team is allowed.
     expect(
       (await resolveListScopeSettings(session, "company")).effectiveListScope,
-    ).toBe("involved");
+    ).toBe("team");
   });
   it("clamps stale preferences after role changes", async () => {
     state.preferred = "company";
     expect((await resolveListScopeSettings(session)).preferredListScope).toBe(
-      "involved",
+      "team",
     );
+  });
+  it("seeds Admin/SuperAdmin/Employee without Involved", () => {
+    expect(seedListScopes("super_admin")).toEqual(["team", "company"]);
+    expect(seedListScopes("admin")).toEqual(["team", "company"]);
+    expect(seedListScopes("employee")).toEqual(["team"]);
+    expect(seedListScopes("employee_guard")).toEqual(["involved", "team"]);
   });
   it("changes company context without carrying the old company's team rows", async () => {
     state.role = "admin";
@@ -346,7 +374,13 @@ describe("list scope tenant and RBAC boundaries", () => {
     ).toEqual([]);
   });
   it("includes task assignment, plan seat and implicit verifier without granting other company tasks", async () => {
-    const where = await resolveListScopeWhere({ session, module: "tasks" });
+    // Employee no longer has Involved; Guard still does for personal-only boards.
+    state.role = "employee_guard";
+    const where = await resolveListScopeWhere({
+      session,
+      module: "tasks",
+      preference: "involved",
+    });
     expect(
       tasks
         .filter((row) => matches(row, where as Record<string, unknown>))

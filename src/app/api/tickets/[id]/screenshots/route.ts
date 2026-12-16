@@ -20,6 +20,7 @@ import {
   isJobOrderExecutionWorkspaceOpen,
 } from "@/modules/requests/job-order-approval";
 import { loadJobOrderApprovalMeta } from "@/modules/requests/job-order-approval-db";
+import { resolveJobOrderExecutionAssigneeId } from "@/modules/requests/job-order-assistance-scope";
 import {
   JOB_ORDER_ATTACHMENT_SECTION_LABELS,
   normalizeJobOrderAttachmentSection,
@@ -102,10 +103,10 @@ export async function POST(
         { status: 400 },
       );
     }
-    const executionAssigneeId =
-      ticket.assignedAgentId?.trim() ||
-      joMeta?.pendingExecutionAssigneeAgentId?.trim() ||
-      null;
+    const executionAssigneeId = resolveJobOrderExecutionAssigneeId({
+      meta: joMeta,
+      ticketAssignedAgentId: ticket.assignedAgentId,
+    });
     isExecutionMember = isJobOrderExecutionMember({
       agentIds: sessionAgentIds,
       meta: joMeta,

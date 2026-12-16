@@ -27,7 +27,16 @@ export async function PATCH(req: Request, ctx: Ctx) {
   const body = (await req.json().catch(() => ({}))) as { name?: unknown; description?: unknown; allowedListScopes?: unknown };
   const data: { name?: string; description?: string | null; allowedListScopes?: string[] } = {};
   if (body.allowedListScopes !== undefined) {
-    if (!Array.isArray(body.allowedListScopes) || !body.allowedListScopes.every(isListScope) || !body.allowedListScopes.includes("involved")) return NextResponse.json({ error: "Select valid list scopes including involved." }, { status: 400 });
+    if (
+      !Array.isArray(body.allowedListScopes) ||
+      body.allowedListScopes.length === 0 ||
+      !body.allowedListScopes.every(isListScope)
+    ) {
+      return NextResponse.json(
+        { error: "Select at least one valid list scope." },
+        { status: 400 },
+      );
+    }
     data.allowedListScopes = [...new Set(body.allowedListScopes)];
   }
   if (body.name !== undefined) {

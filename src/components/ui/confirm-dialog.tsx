@@ -44,9 +44,13 @@ export function ConfirmDialog({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[1px]" />
+        {/* Above AgentTicketModalShell (z-[100]) so confirms are not trapped behind the request. */}
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
           onOpenAutoFocus={(event) => {
+            // Job Output / constructive confirms focus the primary action;
+            // destructive confirms keep Cancel focused for safer Esc/Enter.
+            if (tone === "default") return;
             event.preventDefault();
             cancelRef.current?.focus();
           }}
@@ -56,30 +60,31 @@ export function ConfirmDialog({
           onPointerDownOutside={(event) => {
             if (busy) event.preventDefault();
           }}
-          className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+          className="fixed left-1/2 top-1/2 z-[200] w-[calc(100%-2.5rem)] max-w-xs -translate-x-1/2 -translate-y-1/2 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 sm:max-w-sm"
         >
-          <DialogPrimitive.Title className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
+          <DialogPrimitive.Title className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
             {title}
           </DialogPrimitive.Title>
           {description ? (
-            <DialogPrimitive.Description className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+            <DialogPrimitive.Description className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
               {description}
             </DialogPrimitive.Description>
           ) : null}
-          {children ? <div className="mt-3">{children}</div> : null}
+          {children ? <div className="mt-2">{children}</div> : null}
           {error ? (
             <p
               role="alert"
-              className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-200"
+              className="mt-2 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-700 dark:text-red-200"
             >
               {error}
             </p>
           ) : null}
-          <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="mt-3 flex flex-col-reverse gap-1.5 sm:flex-row sm:justify-end">
             <Button
               ref={cancelRef}
               type="button"
               variant="outline"
+              size="sm"
               className="rounded-lg"
               disabled={busy}
               onClick={onCancel}
@@ -88,6 +93,7 @@ export function ConfirmDialog({
             </Button>
             <Button
               type="button"
+              size="sm"
               className={cn(
                 "rounded-lg",
                 tone === "danger" &&

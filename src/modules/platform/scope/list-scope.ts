@@ -210,12 +210,18 @@ export async function resolveListScopeWhere({
         ctx.ownAgentIds.map(loadTicketIdsPendingTransferToAgent),
       )
     ).flat();
+    // Involved still includes the department inbox: requests sent *to* the
+    // viewer's org-chart team(s) (e.g. AGC → FAMES), not only personal seats.
+    // Without this, staff defaulted to "involved" never see unassigned inbound work.
     const involved: Prisma.TicketWhereInput = {
       OR: [
         { assignedAgentId: { in: ctx.ownAgentIds } },
         { requestorEmail: { equals: email, mode: "insensitive" } },
         { contactEmail: { equals: email, mode: "insensitive" } },
         { id: { in: [...new Set([...metaIds, ...transfers])] } },
+        ...(ctx.teamSectionIds.length > 0
+          ? [{ orgChartSectionId: { in: ctx.teamSectionIds } }]
+          : []),
       ],
     };
     const teamParticipantIds = new Set(ctx.teamAgentIds);

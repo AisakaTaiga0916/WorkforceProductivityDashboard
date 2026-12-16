@@ -159,6 +159,9 @@ export function isJobOrderTeamMemberAssignee(
   if (!meta) return false;
   if (isJobOrderAssistanceMember(operatorId, meta)) return true;
   if (meta.pendingExecutionAssigneeAgentId === operatorId) return true;
+  // After Save Personnel, the primary execution assignee lives on the board
+  // (and is intentionally excluded from workerAgentIds).
+  if (meta.executionAssignedAt && ticket.assignedAgentId === operatorId) return true;
   return Boolean(meta.workerAgentIds?.includes(operatorId));
 }
 
@@ -190,6 +193,7 @@ export async function isSessionJobOrderTeamMember(args: {
     (a) =>
       isJobOrderAssistanceMember(a.id, meta) ||
       meta.pendingExecutionAssigneeAgentId === a.id ||
+      (Boolean(meta.executionAssignedAt) && args.ticket.assignedAgentId === a.id) ||
       Boolean(meta.workerAgentIds?.includes(a.id)),
   );
 }

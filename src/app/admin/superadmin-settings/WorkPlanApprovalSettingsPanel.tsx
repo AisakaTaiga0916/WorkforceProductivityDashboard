@@ -231,10 +231,9 @@ export function WorkPlanApprovalSettingsPanel() {
     setLoading(true);
     setError(null);
     try {
-      const [settingsRes, sectionsRes, chartRes] = await Promise.all([
+      const [settingsRes, sectionsRes] = await Promise.all([
         fetch("/api/system-settings/work-plan-approvals", { cache: "no-store" }),
         fetch("/api/admin/org-chart-sections", { cache: "no-store" }),
-        fetch("/api/admin/org-chart", { cache: "no-store" }),
       ]);
       const data = (await settingsRes.json().catch(() => ({}))) as {
         parentBudgetThreshold?: number;
@@ -242,6 +241,7 @@ export function WorkPlanApprovalSettingsPanel() {
         absentNextEligibleTeamIds?: string[] | null;
         absentNextAllowRequestor?: boolean;
         dropLastApproverWhenMultiple?: boolean;
+        people?: Array<{ id?: string; name?: string }>;
         error?: string;
       };
       if (!settingsRes.ok || typeof data.parentBudgetThreshold !== "number") {
@@ -279,28 +279,17 @@ export function WorkPlanApprovalSettingsPanel() {
         );
       }
 
-      if (chartRes.ok) {
-        const nodes = (await chartRes.json().catch(() => [])) as Array<{
-          mergedSourceUserId?: string;
-          personName?: string | null;
-        }>;
-        const byId = new Map<string, string>();
-        for (const node of nodes) {
-          const id =
-            typeof node.mergedSourceUserId === "string"
-              ? node.mergedSourceUserId.trim()
-              : "";
-          const name =
-            typeof node.personName === "string" ? node.personName.trim() : "";
-          if (!id || !name || byId.has(id)) continue;
-          byId.set(id, name);
-        }
-        setPeople(
-          [...byId.entries()]
-            .map(([id, name]) => ({ id, name }))
-            .sort((a, b) => a.name.localeCompare(b.name)),
-        );
-      }
+      // Includes team-node people and people-chart individuals (person→person).
+      const peopleRows = Array.isArray(data.people) ? data.people : [];
+      setPeople(
+        peopleRows
+          .map((row) => ({
+            id: typeof row.id === "string" ? row.id.trim() : "",
+            name: typeof row.name === "string" ? row.name.trim() : "",
+          }))
+          .filter((row) => row.id && row.name)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
     } catch {
       setError("Could not load Work Plan approval settings.");
     } finally {

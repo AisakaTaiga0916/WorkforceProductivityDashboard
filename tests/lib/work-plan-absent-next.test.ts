@@ -400,10 +400,14 @@ describe("fellow GM exclusion", () => {
     ["top", null],
   ]);
 
-  it("detects GM people via designation or multi-team personnel", () => {
+  it("detects GM people via designation or multi-team reports-to", () => {
     assert.equal(isWorkPlanGmPerson({ designation: "GM" }), true);
     assert.equal(
       isWorkPlanGmPerson({ designation: "Personnel", reportingTeamCount: 2 }),
+      true,
+    );
+    assert.equal(
+      isWorkPlanGmPerson({ designation: "", reportingTeamCount: 4 }),
       true,
     );
     assert.equal(

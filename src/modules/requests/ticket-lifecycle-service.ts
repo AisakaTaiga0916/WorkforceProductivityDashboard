@@ -382,9 +382,10 @@ export async function handleTicketStatusChange(args: {
           const stamped = applyJobOrderApprovalAssignees(meta, {
             [stepField]: ticket.assignedAgentId,
           });
-          let advanced = clearJobOrderExecutionAssignment(
-            completeJobOrderApprovalStep(stamped),
-          );
+          let advanced = completeJobOrderApprovalStep(stamped);
+          if (!meta.executionAssignedAt) {
+            advanced = clearJobOrderExecutionAssignment(advanced);
+          }
           const completedLabel = JOB_ORDER_APPROVAL_STEP_LABELS[meta.proceduralStep];
           await logActivity(
             id,
@@ -397,12 +398,13 @@ export async function handleTicketStatusChange(args: {
             await saveJobOrderApprovalMeta(id, advanced);
             data.status = "IN_PROGRESS";
             data.resolvedAt = null;
+            const nextBoardId = advanced.executionAssignedAt
+              ? advanced.pendingExecutionAssigneeAgentId?.trim() ||
+                ticket.assignedAgentId
+              : currentJobOrderStepBoardAssigneeId(advanced);
             Object.assign(
               data,
-              proceduralBoardAssigneeWrite(
-                currentJobOrderStepBoardAssigneeId(advanced),
-                ticket.assignedAgentId,
-              ),
+              proceduralBoardAssigneeWrite(nextBoardId, ticket.assignedAgentId),
             );
             if (paymentProceduralNote) {
               await logActivity(

@@ -14,9 +14,9 @@ export function isListScope(value: unknown): value is ListScope {
 }
 export function normalizeAllowedListScopes(value: unknown): ListScope[] {
   const values = Array.isArray(value) ? value : [];
-  return LIST_SCOPES.filter(
-    (scope) => scope === "involved" || values.includes(scope),
-  );
+  const normalized = LIST_SCOPES.filter((scope) => values.includes(scope));
+  // Never force Involved — Admin / SuperAdmin / Employee seed without it.
+  return normalized.length > 0 ? normalized : ["team"];
 }
 export function clampListScope(
   preference: unknown,
@@ -24,14 +24,21 @@ export function clampListScope(
 ): ListScope {
   return isListScope(preference) && allowed.includes(preference)
     ? preference
-    : (allowed[0] ?? "involved");
+    : (allowed[0] ?? "team");
 }
+/**
+ * System defaults: Involved is disabled for SuperAdmin, Admin, and Employee
+ * so boards use team (send-to inbox) / company instead of personal-only seats.
+ * Employee Guard keeps Involved for kiosk-style personal work.
+ */
 export function seedListScopes(roleKey: string): ListScope[] {
-  return ["admin", "super_admin"].includes(roleKey)
-    ? [...LIST_SCOPES]
-    : ["employee", "employee_guard"].includes(roleKey)
-      ? ["involved", "team"]
-      : ["involved"];
+  return ["admin", "super_admin", "high_admin"].includes(roleKey)
+    ? ["team", "company"]
+    : roleKey === "employee"
+      ? ["team"]
+      : roleKey === "employee_guard"
+        ? ["involved", "team"]
+        : ["team"];
 }
 /** Tenant boundary encloses involvement as well as optional wider scope. */
 export function composeListWhere<T>(

@@ -19,8 +19,10 @@ export function isJobOrderExecutionMember(opts: {
   ];
   if (ids.length === 0) return false;
   const assignee = opts.ticketAssignedAgentId?.trim() || null;
+  const pending = opts.meta?.pendingExecutionAssigneeAgentId?.trim() || null;
   for (const id of [...new Set(ids)]) {
     if (assignee === id) return true;
+    if (pending === id) return true;
     if (isJobOrderWorkerAgent(id, opts.meta)) return true;
   }
   return false;
@@ -33,7 +35,9 @@ export function jobOrderKpiCreditAgentIds(opts: {
 }): string[] {
   const ids = new Set<string>();
   const assignee = opts.ticketAssignedAgentId?.trim() || null;
+  const pending = opts.meta?.pendingExecutionAssigneeAgentId?.trim() || null;
   if (assignee) ids.add(assignee);
+  if (pending) ids.add(pending);
   for (const id of parseJobOrderWorkerAgentIds(opts.meta)) ids.add(id);
   return [...ids];
 }

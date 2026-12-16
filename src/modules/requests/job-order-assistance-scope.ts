@@ -3,14 +3,23 @@
  */
 import type { JobOrderApprovalMeta } from "@/modules/requests/job-order-approval";
 
+/**
+ * Resolve who owns Job Output / execution work.
+ * Prefer pendingExecutionAssigneeAgentId once execution is saved — the live board
+ * assignee can be re-pointed to the Confirmed By seat while executionAssignedAt
+ * remains set, which must not strip the execution personnel of upload rights.
+ */
 export function resolveJobOrderExecutionAssigneeId(opts: {
   meta: JobOrderApprovalMeta | null | undefined;
   ticketAssignedAgentId?: string | null;
+  /** @deprecated Ignored — pending is preferred whenever present. */
   greenLit?: boolean;
 }): string | null {
   const pending = opts.meta?.pendingExecutionAssigneeAgentId?.trim() || null;
   const live = opts.ticketAssignedAgentId?.trim() || null;
-  if (opts.greenLit) return live || pending;
+  if (opts.meta?.executionAssignedAt) {
+    return pending || live;
+  }
   return pending || live;
 }
 

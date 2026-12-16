@@ -13,6 +13,8 @@ type ClipboardFileDropZoneProps = {
   className?: string;
   children?: ReactNode;
   onFiles: (files: File[]) => void;
+  /** Called when the user provided files but none matched `accept`. */
+  onRejected?: () => void;
   /** Opens the hidden file input (optional external trigger). */
   inputId?: string;
   /** Mobile/camera capture hint for the hidden file input. */
@@ -61,6 +63,7 @@ export function ClipboardFileDropZone({
   className,
   children,
   onFiles,
+  onRejected,
   inputId,
   capture,
 }: ClipboardFileDropZoneProps) {
@@ -70,11 +73,15 @@ export function ClipboardFileDropZone({
 
   const emit = useCallback(
     (files: File[]) => {
+      if (files.length === 0) return;
       const next = filterAccepted(files, accept);
-      if (next.length === 0) return;
+      if (next.length === 0) {
+        onRejected?.();
+        return;
+      }
       onFiles(multiple ? next : next.slice(0, 1));
     },
-    [accept, multiple, onFiles],
+    [accept, multiple, onFiles, onRejected],
   );
 
   function onPaste(e: React.ClipboardEvent) {

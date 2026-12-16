@@ -119,10 +119,9 @@ export function isWorkPlanGmPerson(input: {
   if (isWorkPlanGmSeatHint(input.hint)) return true;
   if (isWorkPlanGmSeatHint(input.designation)) return true;
   const teamCount = input.reportingTeamCount ?? 0;
-  return (
-    (input.designation ?? "").trim().toLowerCase() === "personnel" &&
-    teamCount > 1
-  );
+  // Multiple teams reporting to this person = GM / higher manager, even when
+  // the HRIS designation string is blank or not "Personnel".
+  return teamCount > 1;
 }
 
 /**

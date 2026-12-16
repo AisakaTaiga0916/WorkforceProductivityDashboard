@@ -36,8 +36,13 @@ export function jobOrderApprovalUiSteps(args: {
       id: "EXECUTION", label: meta.executionAssignedAt ? "JOB OUTPUT" : "ASSIGN PERSONNEL", state: "current",
       actorName: jobOrderKpiCreditAgentIds({
         meta,
-        ticketAssignedAgentId: meta.pendingExecutionAssigneeAgentId || (meta.executionAssignedAt ? args.ticketAssignedAgentId : null),
-      }).map(agentNameById).filter(Boolean).join(" · ") || null,
+        ticketAssignedAgentId:
+          meta.pendingExecutionAssigneeAgentId ||
+          (meta.executionAssignedAt ? args.ticketAssignedAgentId : null),
+      })
+        .map(agentNameById)
+        .filter(Boolean)
+        .join(" · ") || null,
       decidedAt: null,
     });
   }
