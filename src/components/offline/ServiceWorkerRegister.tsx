@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { Workbox } from "workbox-window";
 import { flushTravelOrderPendingQueue } from "@/lib/offline/travel-order-sync";
 
-const SHELL_WARM_URLS = ["/offline-travel-orders.html", "/work/tasks"];
+const SHELL_WARM_URLS = ["/offline-travel-orders.html", "/agent/tasks"];
 
 function warmTravelOrderShell(registration?: ServiceWorkerRegistration | null) {
   const worker = registration?.active || navigator.serviceWorker.controller;
@@ -65,6 +65,13 @@ export function ServiceWorkerRegister() {
 
     wb.addEventListener("controlling", () => {
       warmTravelOrderShell();
+      // Pick up a new SW (and cleared page caches) without requiring a manual
+      // hard refresh — once per tab lifetime after an update claims the page.
+      const flag = "wpd-sw-controlling-reloaded";
+      if (!sessionStorage.getItem(flag)) {
+        sessionStorage.setItem(flag, "1");
+        window.location.reload();
+      }
     });
 
     navigator.serviceWorker.addEventListener("message", onMessage);

@@ -2,10 +2,11 @@
  * Dashboard home tabs — definitions and gating (pure; shared by server and client).
  *
  * Tab definitions (no overlap):
- * - Needs your action: decisions waiting on you — work plan approvals and confirmations
- *   (your seats), task verifications, and account requests (admins with users.update).
- * - Assigned to me: active requests (Open, In progress, Pending info, Escalated) whose
- *   assignee is you.
+ * - Needs your action: decisions waiting on you — request approval seats (RFP / IRS /
+ *   FTR / JO), work plan approvals and confirmations, task verifications, and account
+ *   requests (admins with users.update).
+ * - Assigned to me: active requests you are doing as the assignee (not as an approver),
+ *   the item-requisition canvasser, or the job-order execution team.
  * - My tasks: unfinished task cards where you are the main assignee, a sub-task assignee,
  *   or a work plan traveler.
  * - Team / company: active requests in your company / team scope (the Request Board scope;
@@ -47,13 +48,13 @@ export type DashboardTabDefinition = {
 export const DASHBOARD_TABS: Record<DashboardTabId, DashboardTabDefinition> = {
   needs_action: {
     id: "needs_action",
-    label: "Needs your action",
+    label: "NEEDS YOUR ACTION",
     permission: "dashboard.needs_action",
     emptyMessage: "You're caught up — nothing is waiting on your decision.",
   },
   assigned_to_me: {
     id: "assigned_to_me",
-    label: "Assigned to me",
+    label: "ASSIGNED TO ME",
     permission: "dashboard.assigned_to_me",
     readPermission: "requests.read",
     module: "requests",
@@ -62,7 +63,7 @@ export const DASHBOARD_TABS: Record<DashboardTabId, DashboardTabDefinition> = {
   },
   my_tasks: {
     id: "my_tasks",
-    label: "My tasks",
+    label: "MY TASKS",
     permission: "dashboard.tasks_assigned_to_me",
     readPermission: "tasks.read",
     module: "tasks",
@@ -71,7 +72,7 @@ export const DASHBOARD_TABS: Record<DashboardTabId, DashboardTabDefinition> = {
   },
   team_queue: {
     id: "team_queue",
-    label: "Team / company",
+    label: "TEAM / COMPANY",
     permission: "dashboard.team_queue",
     readPermission: "requests.read",
     module: "requests",
@@ -79,7 +80,7 @@ export const DASHBOARD_TABS: Record<DashboardTabId, DashboardTabDefinition> = {
   },
   recent_activity: {
     id: "recent_activity",
-    label: "Activity",
+    label: "ACTIVITY",
     permission: "dashboard.recent_activity",
     readPermission: "requests.read",
     module: "requests",

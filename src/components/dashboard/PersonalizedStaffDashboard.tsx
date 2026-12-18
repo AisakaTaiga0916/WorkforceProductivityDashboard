@@ -67,7 +67,7 @@ export function PersonalizedStaffDashboard({ data, nowLabel, tabs }: Props) {
           ? [
               {
                 id: "needs-action",
-                label: "Needs your action",
+                label: "NEEDS YOUR ACTION",
                 value: needsActionTab.total,
                 href: "/?tab=needs_action",
                 tone: needsActionTab.total > 0 ? "warning" : "default",

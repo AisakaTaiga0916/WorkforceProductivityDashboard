@@ -16,6 +16,7 @@ import {
 } from "@/modules/projects/project-service";
 import { ACTIVE_REQUEST_STATUSES, OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
 import { loadJobOrderOutputActionsForAgent } from "@/modules/requests/job-order-workers-server";
+import { listPendingRequestApprovalsForAgent } from "@/modules/requests/request-approval-attention";
 import {
   loadTicketBoardLaneEnteredAtMap,
   loadTicketForConfirmationEnteredAtMap,
@@ -391,8 +392,9 @@ async function viewerCaseAgentId(session: Session): Promise<string | null> {
 }
 
 /**
- * Decisions waiting on the viewer: work plan approvals and confirmations (their seats),
- * task verifications, and account requests (admins with users.update). Newest first.
+ * Decisions waiting on the viewer: request approval seats (RFP / IRS / FTR / JO),
+ * work plan approvals and confirmations, task verifications, and account requests
+ * (admins with users.update). Newest first.
  * Single source for the Dashboard "Needs your action" tab, its badge, the Pending approvals
  * card, and the sidebar Dashboard badge — so all of them show the same number.
  */
@@ -423,6 +425,7 @@ export async function listViewerNeedsActionItems(
     recipientCases,
     issuerReviewCases,
     jobOrderOutputActions,
+    requestApprovals,
   ] = await Promise.all([
     seatAgentId
       ? listPendingTravelApprovalsForAgent(seatAgentId).catch(() => [])
@@ -453,6 +456,7 @@ export async function listViewerNeedsActionItems(
       ? listIssuerReviewAttentionCases(caseAgentId).catch(() => [])
       : Promise.resolve([]),
     loadJobOrderOutputActionsForAgent(caseAgentId),
+    listPendingRequestApprovalsForAgent(seatAgentId ?? caseAgentId),
   ]);
   const [visiblePlans, visibleRequests, visibleTasks] = await Promise.all([
     prisma.travelOrder.findMany({ where: await resolveListScopeWhere({ session, module: "work_plans" }), select: { id: true } }),
@@ -462,9 +466,24 @@ export async function listViewerNeedsActionItems(
   const visibleTaskIds = new Set(visibleTasks.map(row => row.id));
   const visiblePlanIds = new Set(visiblePlans.map(row => row.id));
   const visibleRequestIds = new Set(visibleRequests.map(row => row.id));
+  const approvalTicketIds = new Set(
+    requestApprovals.filter((row) => visibleRequestIds.has(row.id)).map((row) => row.id),
+  );
   const nowIso = new Date().toISOString();
   const items: DashboardActionItem[] = [
-    ...jobOrderOutputActions.filter(row => visibleRequestIds.has(row.id)).map(row => ({
+    ...requestApprovals.filter((row) => visibleRequestIds.has(row.id)).map((row) => ({
+      id: row.id,
+      kind: "ticket" as const,
+      title: row.title,
+      subtitle: row.ticketNumber,
+      href: `/agent/tickets/${row.id}`,
+      status: row.status,
+      badge: row.badge,
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+    ...jobOrderOutputActions
+      .filter((row) => visibleRequestIds.has(row.id) && !approvalTicketIds.has(row.id))
+      .map(row => ({
       id: row.id,
       kind: "ticket" as const,
       title: row.title?.trim() || row.ticketNumber,

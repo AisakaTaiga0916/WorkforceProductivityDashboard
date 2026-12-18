@@ -84,7 +84,7 @@ export async function GET() {
     { ...settings, people },
     {
       headers: {
-        "Cache-Control": "private, max-age=15, stale-while-revalidate=30",
+        "Cache-Control": "private, no-store",
       },
     },
   );

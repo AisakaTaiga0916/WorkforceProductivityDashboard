@@ -430,6 +430,26 @@ export function TravelOrderSummaryPanel({
     return () => window.clearTimeout(timer);
   }, [reload]);
 
+  // Soft navigations / returning to the tab should pick up new plans without a
+  // hard refresh (service worker used to serve a cached document shell).
+  useEffect(() => {
+    if (source !== "visible") return;
+    let lastReloadAt = Date.now();
+    const maybeReload = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastReloadAt < 2_000) return;
+      lastReloadAt = Date.now();
+      void reload();
+    };
+    const onFocus = () => maybeReload();
+    document.addEventListener("visibilitychange", maybeReload);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", maybeReload);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [reload, source]);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {

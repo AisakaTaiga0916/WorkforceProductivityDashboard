@@ -2,10 +2,12 @@
 
 /**
  * Workbox service worker for Travel Order offline support.
- * - Precaches offline shell fallback
- * - NetworkFirst for Travel Order + agents APIs
+ * - Precaches offline shell fallback (/offline-travel-orders.html, /agent/tasks)
+ * - NetworkOnly for /api/travel-orders* (role-scoped; never share)
+ * - NetworkFirst for other travel-order / agents API GETs (no short timeout)
  * - StaleWhileRevalidate for Next static chunks
- * - Document navigations: NetworkFirst with offline fallback
+ * - /work/* (and other non-agent) navigations: NetworkOnly + offline fallback
+ * - /agent navigations: NetworkFirst + offline fallback (no short timeout)
  * - Background Sync tag wakes clients to flush the Dexie pending queue
  */
 
@@ -14,10 +16,10 @@ importScripts("https://storage.googleapis.com/workbox-cdn/releases/7.1.0/workbox
 
 const WB = self.workbox;
 const TRAVEL_ORDER_SYNC_TAG = "travel-order-sync";
-const SHELL_CACHE = "travel-order-shell-v2";
-const PAGES_CACHE = "travel-order-pages-v2";
-const API_CACHE = "travel-order-api-v3";
-const STATIC_CACHE = "travel-order-static-v2";
+const SHELL_CACHE = "travel-order-shell-v3";
+const PAGES_CACHE = "travel-order-pages-v3";
+const API_CACHE = "travel-order-api-v4";
+const STATIC_CACHE = "travel-order-static-v3";
 const OFFLINE_FALLBACK_URL = "/offline-travel-orders.html";
 const SHELL_URLS = [OFFLINE_FALLBACK_URL, "/agent/tasks"];
 
@@ -52,12 +54,23 @@ async function warmShellUrls(urls) {
   await Promise.all(
     list.map(async (url) => {
       try {
-        const response = await fetch(url, { credentials: "same-origin" });
+        // Only warm dedicated offline shells — never cache live app routes
+        // like /work/work-plans (those go stale and force hard refreshes).
+        const path = typeof url === "string" ? url : "";
+        if (
+          path !== OFFLINE_FALLBACK_URL &&
+          !path.startsWith("/agent/tasks") &&
+          !path.startsWith("/offline")
+        ) {
+          return;
+        }
+        const response = await fetch(url, {
+          credentials: "same-origin",
+          cache: "reload",
+        });
         if (response && response.ok) {
           await pages.put(url, response.clone());
-          if (url === OFFLINE_FALLBACK_URL || url.startsWith("/agent")) {
-            await shell.put(url, response.clone());
-          }
+          await shell.put(url, response.clone());
         }
       } catch {
         // Ignore warm failures (offline / auth redirect).
@@ -101,14 +114,13 @@ self.addEventListener("activate", (event) => {
     (async () => {
       await self.clients.claim();
       // Drop superseded caches so the new build is fetched fresh after deploy.
-      const stale = [
-        "travel-order-shell-v1",
-        "travel-order-pages",
-        "travel-order-api-v2",
-        "travel-order-static",
-        "travel-order-api",
-      ];
-      await Promise.all(stale.map((name) => caches.delete(name).catch(() => undefined)));
+      const keep = new Set([SHELL_CACHE, PAGES_CACHE, API_CACHE, STATIC_CACHE]);
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((name) => name.startsWith("travel-order-") && !keep.has(name))
+          .map((name) => caches.delete(name).catch(() => undefined)),
+      );
       // Refresh shell when we can; ignore failures.
       await precacheShell();
     })(),
@@ -131,8 +143,8 @@ WB.routing.registerRoute(
     (url.pathname.includes("/travel-orders") || url.pathname.startsWith("/api/agents")),
   new WB.strategies.NetworkFirst({
     cacheName: API_CACHE,
-    // Fail over to cache quickly when the link is dead but navigator.onLine is still true.
-    networkTimeoutSeconds: 2,
+    // Wait for the network — a short timeout was serving stale API JSON while
+    // the request was still in flight (felt like the UI needed a hard refresh).
     plugins: [
       new WB.expiration.ExpirationPlugin({ maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 7 }),
     ],
@@ -152,16 +164,15 @@ WB.routing.registerRoute(
   }),
 );
 
+// App routes (/work/*, etc.): always hit the network. Cached HTML was the main
+// reason soft navigations looked stuck until a hard refresh.
 WB.routing.registerRoute(
   ({ request, url }) =>
-    request.mode === "navigate" ||
-    (request.destination === "document" &&
-      (url.pathname.startsWith("/agent") || url.pathname === OFFLINE_FALLBACK_URL)),
-  new WB.strategies.NetworkFirst({
-    cacheName: PAGES_CACHE,
-    networkTimeoutSeconds: 2,
+    (request.mode === "navigate" || request.destination === "document") &&
+    !url.pathname.startsWith("/agent") &&
+    url.pathname !== OFFLINE_FALLBACK_URL,
+  new WB.strategies.NetworkOnly({
     plugins: [
-      new WB.expiration.ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 }),
       {
         handlerDidError: async ({ request }) => matchOfflineDocument(request),
       },
@@ -170,10 +181,13 @@ WB.routing.registerRoute(
 );
 
 WB.routing.registerRoute(
-  ({ request }) => request.destination === "document",
+  ({ request, url }) =>
+    request.mode === "navigate" ||
+    (request.destination === "document" &&
+      (url.pathname.startsWith("/agent") || url.pathname === OFFLINE_FALLBACK_URL)),
   new WB.strategies.NetworkFirst({
     cacheName: PAGES_CACHE,
-    networkTimeoutSeconds: 2,
+    // No networkTimeoutSeconds: waiting beats flashing a day-old shell.
     plugins: [
       new WB.expiration.ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 }),
       {

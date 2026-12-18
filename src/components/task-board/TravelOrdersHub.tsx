@@ -227,9 +227,10 @@ export function TravelOrdersHub({
 
     if (typeof navigator !== "undefined" && navigator.onLine) {
       const worker = navigator.serviceWorker?.controller;
+      // Warm only the offline shell — never live /work routes (stale HTML).
       worker?.postMessage({
         type: "WARM_TRAVEL_ORDER_SHELL",
-        urls: ["/offline-travel-orders.html", "/work/work-plans", window.location.pathname],
+        urls: ["/offline-travel-orders.html", "/agent/tasks"],
       });
     }
     const unsub = subscribeTravelOrderConnectivity(() => {

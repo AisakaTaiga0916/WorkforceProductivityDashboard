@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client/primary";
 import { ACTIVE_REQUEST_STATUSES } from "@/modules/requests/active-request-statuses";
 import { prisma } from "@/modules/platform/db/prisma";
 
-async function expandAgentIdsForSameEmail(agentId: string): Promise<string[]> {
+export async function expandAgentIdsForSameEmail(agentId: string): Promise<string[]> {
   const id = agentId.trim();
   if (!id) return [];
   const agent = await prisma.agent.findUnique({

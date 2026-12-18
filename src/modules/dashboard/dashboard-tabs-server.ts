@@ -27,6 +27,7 @@ import { resolveListScopeWhere } from "@/modules/platform/scope/list-scope";
 import { resolveListScopeSettings } from "@/modules/platform/scope/list-scope-settings";
 import { getSystemModuleVisibility } from "@/modules/platform/settings/system-modules-db";
 import { OPEN_PIPELINE_STATUSES } from "@/modules/requests/active-request-statuses";
+import { listAssignedWorkTicketsForAgent } from "@/modules/requests/request-approval-attention";
 import { jobOrderPersonalAssignmentWhere } from "@/modules/requests/job-order-workers-server";
 import {
   loadTicketBoardLaneEnteredAtMap,
@@ -211,10 +212,34 @@ async function tabSource(viewer: DashboardViewer, tab: DashboardTabId): Promise<
         load: async () => (await listViewerNeedsActionItems(viewer.session)).map(actionItemToRow),
       };
     case "assigned_to_me":
-      return ticketSource({
-        AND: [await teamTicketScope(viewer), await jobOrderPersonalAssignmentWhere(viewer.agentId)],
-        status: { in: ACTIVE_TICKET_STATUSES },
-      });
+      return {
+        mode: "memory",
+        load: async () => {
+          const rows = await listAssignedWorkTicketsForAgent(
+            viewer.agentId,
+            await teamTicketScope(viewer),
+          );
+          const ids = rows.map((row) => row.id);
+          const [laneEnteredById, lastActivityById, forConfirmationById] = await Promise.all([
+            loadTicketBoardLaneEnteredAtMap(ids),
+            loadTicketLastActivityAtMap(ids),
+            loadTicketForConfirmationEnteredAtMap(ids),
+          ]);
+          return rows.map((row) => {
+            const boardLaneEnteredAt = laneEnteredById.get(row.id) ?? row.boardLaneEnteredAt;
+            return actionItemToRow(
+              ticketToActionItem({
+                ...row,
+                boardLaneEnteredAt,
+                lastActivityAt: lastActivityById.get(row.id) ?? null,
+                forConfirmationAt:
+                  forConfirmationById.get(row.id) ??
+                  (row.status === "FOR_CONFIRMATION" ? (row.resolvedAt ?? boardLaneEnteredAt) : null),
+              }),
+            );
+          });
+        },
+      };
     case "my_tasks":
       return {
         mode: "memory",
