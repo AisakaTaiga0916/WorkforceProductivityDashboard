@@ -1182,7 +1182,7 @@ export function TravelOrderRequestModal({
       <label className="inline-flex items-start gap-2 text-sm font-semibold text-amber-950 dark:text-amber-100">
         <input
           type="checkbox"
-          className="mt-0.5"
+          className="mt-0.5 max-sm:size-5"
           checked={markFirstApproverAbsent}
           disabled={busy}
           onChange={(e) => {
@@ -1377,9 +1377,10 @@ export function TravelOrderRequestModal({
               />
               {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-                <label className="inline-flex items-center gap-2 font-semibold">
+                <label className="inline-flex items-center gap-2 font-semibold max-sm:min-h-11 max-sm:gap-3">
                   <input
                     type="checkbox"
+                    className="max-sm:size-5"
                     checked={gatePassIncluded}
                     disabled={busy}
                     onChange={(e) => setGatePassIncluded(e.target.checked)}
@@ -1466,9 +1467,10 @@ export function TravelOrderRequestModal({
               />
               {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-                <label className="inline-flex items-center gap-2 font-semibold">
+                <label className="inline-flex items-center gap-2 font-semibold max-sm:min-h-11 max-sm:gap-3">
                   <input
                     type="checkbox"
+                    className="max-sm:size-5"
                     checked={!gatePassIncluded}
                     disabled={busy}
                     onChange={(e) => setGatePassIncluded(!e.target.checked)}
@@ -1503,7 +1505,13 @@ export function TravelOrderRequestModal({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 max-sm:[&_button]:min-h-11 dark:border-zinc-800",
+          variant === "page" &&
+            "max-sm:sticky max-sm:bottom-0 max-sm:z-20 max-sm:-mx-4 max-sm:bg-white/95 max-sm:px-4 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:backdrop-blur dark:max-sm:bg-surface/95",
+        )}
+      >
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"

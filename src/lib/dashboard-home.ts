@@ -102,11 +102,21 @@ export type DashboardSummary = {
 
 export type StaffDashboardHome = {
   greeting: string;
+  /** First given name; HRIS names are stored "Last, First Middle". */
+  givenName: string;
   scopeLabel: string;
+  scopeParts: { scope: string; company: string };
   isAdminView: boolean;
   isPersonnelView: boolean;
   summary: DashboardSummary;
 };
+
+export function givenNameFrom(name: string | null | undefined): string {
+  const trimmed = name?.trim() ?? "";
+  if (!trimmed) return "there";
+  const afterComma = trimmed.includes(",") ? trimmed.slice(trimmed.indexOf(",") + 1).trim() : trimmed;
+  return afterComma.split(/\s+/)[0] || trimmed.split(/[\s,]+/)[0] || "there";
+}
 
 function minsBetween(a: Date, b: Date) {
   return Math.max(0, (a.getTime() - b.getTime()) / 60000);
@@ -737,11 +747,14 @@ export async function loadStaffDashboardHome(session: Session): Promise<StaffDas
 
   const scopeContext = await resolveListScopeContext(session);
   const companyLabel = scopeContext.companyAccess.companies.find(company => company.id === scopeContext.companyAccess.currentCompanyId)?.name ?? (scopeContext.companyAccess.global ? "All accessible companies" : "No company");
-  const scopeLabel = `${scopeContext.effectiveListScope === "involved" ? "Your involved work" : scopeContext.effectiveListScope === "team" ? "Your teams" : "Company"} ? ${companyLabel}`;
+  const scopeName = scopeContext.effectiveListScope === "involved" ? "Your involved work" : scopeContext.effectiveListScope === "team" ? "Your teams" : "Company";
+  const scopeLabel = `${scopeName} ? ${companyLabel}`;
 
   return {
     greeting: firstName,
+    givenName: givenNameFrom(user.name),
     scopeLabel,
+    scopeParts: { scope: scopeName, company: companyLabel },
     isAdminView,
     isPersonnelView: isPersonnel,
     summary: {

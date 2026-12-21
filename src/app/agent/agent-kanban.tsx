@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { LayoutGroup, motion } from "framer-motion";
+import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { ChevronLeft, ChevronRight, GripVertical, Pencil, Trash2 } from "lucide-react";
 import { AgentTicketDeepLink } from "@/components/AgentTicketDeepLink";
 import { AssigneeColorHighlight } from "@/components/ticket/AssigneeColorHighlight";
@@ -173,6 +173,34 @@ export function AgentKanban({
   useEffect(() => {
     queueMicrotask(() => setTickets(initialTickets));
   }, [initialTickets]);
+
+  const reduceMotion = useReducedMotion();
+  /** Tickets that just arrived on the board; they stack into their lane once. */
+  const [arrivals, setArrivals] = useState(() => ({
+    tickets,
+    fresh: new Set<string>(),
+  }));
+  if (arrivals.tickets !== tickets) {
+    const before = new Set(arrivals.tickets.map((t) => t.id));
+    const added = tickets.filter((t) => !before.has(t.id)).map((t) => t.id);
+    // Large swaps are filter / page changes, not new requests.
+    const isArrival =
+      added.length > 0 &&
+      added.length <= 3 &&
+      (tickets.length > added.length || before.size === 0);
+    setArrivals({
+      tickets,
+      fresh: isArrival ? new Set([...arrivals.fresh, ...added]) : arrivals.fresh,
+    });
+  }
+
+  useEffect(() => {
+    if (arrivals.fresh.size === 0) return;
+    const timer = window.setTimeout(() => {
+      setArrivals((prev) => ({ ...prev, fresh: new Set<string>() }));
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [arrivals.fresh]);
 
   useEffect(() => {
     queueMicrotask(() => setColumns(initialColumns));
@@ -777,12 +805,32 @@ export function AgentKanban({
                     resolvedAt: t.resolvedAt,
                   });
                   const laneEnteredIso = t.boardLaneEnteredAt ?? t.updatedAt;
+                  const justArrived = arrivals.fresh.has(t.id);
                   return (
-                  <AssigneeColorHighlight
+                  <motion.div
                     key={t.id}
+                    initial={
+                      justArrived && !reduceMotion
+                        ? { opacity: 0, height: 0, y: -24, scale: 0.94 }
+                        : false
+                    }
+                    animate={{ opacity: 1, height: "auto", y: 0, scale: 1 }}
+                    transition={{
+                      height: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+                      opacity: { duration: 0.2 },
+                      y: { type: "spring", stiffness: 420, damping: 26 },
+                      scale: { type: "spring", stiffness: 420, damping: 26 },
+                    }}
+                    style={{
+                      transformOrigin: "top center",
+                      overflow: justArrived ? "hidden" : undefined,
+                    }}
+                  >
+                  <AssigneeColorHighlight
                     assigneeColorKey={t.assigneeColorKey}
                     className={cn(
                       "rounded-lg border border-zinc-200 bg-white shadow-sm transition dark:border-zinc-800 dark:bg-[#181716]",
+                      justArrived && "ring-2 ring-inset ring-orange-400/70 dark:ring-orange-500/60",
                       draggingItemId === t.id && "opacity-55",
                       busyId === t.id && "pointer-events-none opacity-50",
                       t.status === "ESCALATED" && "ring-1 ring-rose-500/40",
@@ -896,6 +944,7 @@ export function AgentKanban({
                       </div>
                     </div>
                   </AssigneeColorHighlight>
+                  </motion.div>
                   );
                 })}
 

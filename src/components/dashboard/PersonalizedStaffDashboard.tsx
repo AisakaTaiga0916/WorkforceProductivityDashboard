@@ -99,9 +99,10 @@ export function PersonalizedStaffDashboard({ data, nowLabel, tabs }: Props) {
       ]
     : [];
 
-  const filterPills = [
-    { id: "today", label: "Today", href: "/agent?sort=updatedAt&dir=desc" },
-    { id: "week", label: "This week", href: "/agent?sort=updatedAt&dir=desc" },
+  const filterPills: Array<{ id: string; label: string; href: string; only?: "mobile" | "desktop" }> = [
+    { id: "recent", label: "Recently updated", href: "/agent?sort=updatedAt&dir=desc", only: "mobile" },
+    { id: "today", label: "Today", href: "/agent?sort=updatedAt&dir=desc", only: "desktop" },
+    { id: "week", label: "This week", href: "/agent?sort=updatedAt&dir=desc", only: "desktop" },
     { id: "high", label: "High priority", href: "/agent?priority=HIGH" },
     { id: "urgent", label: "Urgent", href: "/agent?priority=URGENT" },
     { id: "unassigned", label: "Unassigned", href: "/agent?assigned=UNASSIGNED" },
@@ -120,8 +121,14 @@ export function PersonalizedStaffDashboard({ data, nowLabel, tabs }: Props) {
             {dashboardTitle}
           </h1>
           <p className="mt-1 text-xs leading-relaxed text-zinc-600 sm:text-sm dark:text-zinc-400">
-            <span className="font-medium text-zinc-800 dark:text-zinc-200">Welcome back, {data.greeting}.</span>{" "}
-            <span className="text-zinc-500 dark:text-zinc-400">
+            <span className="font-medium text-zinc-800 dark:text-zinc-200">
+              <span className="sm:hidden">Welcome back, {data.givenName}.</span>
+              <span className="hidden sm:inline">Welcome back, {data.greeting}.</span>
+            </span>{" "}
+            <span className="block text-zinc-500 sm:hidden dark:text-zinc-400">
+              {data.scopeParts.scope} · {data.scopeParts.company}
+            </span>
+            <span className="hidden text-zinc-500 sm:inline dark:text-zinc-400">
               {nowLabel} · {data.scopeLabel}
             </span>
           </p>

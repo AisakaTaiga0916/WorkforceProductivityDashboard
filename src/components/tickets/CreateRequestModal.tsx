@@ -84,19 +84,29 @@ type CreateRequestButtonProps = {
   showPlusIcon?: boolean;
 };
 
-/** Opens the create-request modal (type list → type form). */
+/** Phones get the full-page intake; the dialog is for wider screens. */
+const PHONE_MEDIA_QUERY = "(max-width: 639.98px)";
+
+/** Opens the create-request modal (type list → type form), or the full page on phones. */
 export function CreateRequestButton({
   className,
   label = "Create Request",
   showPlusIcon = false,
 }: CreateRequestButtonProps) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
 
   return (
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (window.matchMedia(PHONE_MEDIA_QUERY).matches) {
+            router.push("/tickets/new");
+            return;
+          }
+          setOpen(true);
+        }}
         className={
           className ??
           "inline-flex h-10 items-center gap-2 rounded-lg bg-[#f97316] px-4 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(249,115,22,0.32)] transition hover:bg-[#fb923c] active:translate-y-px"

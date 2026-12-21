@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { DateTime } from "luxon";
-import { FileText, Loader2, X } from "lucide-react";
+import { ChevronDown, FileText, Loader2, X } from "lucide-react";
 import { INTAKE_ATTACHMENT_ACCEPT } from "@/modules/requests/ticket-intake-screenshots-constants";
 import { ClipboardFileDropZone } from "@/components/uploads/ClipboardFileDropZone";
 import { MapLocationPicker } from "@/components/task-board/MapLocationPicker";
@@ -22,6 +22,7 @@ import { TravelOrderLocationVisitList } from "@/components/task-board/TravelOrde
 import { ApprovalDecisionControls } from "@/components/ui/approval-stepper";
 import { cn } from "@/lib/cn";
 import {
+  deriveWorkPlanOrderRequest,
   isWorkPlanOrder,
   workPlanUsesGatePass,
 } from "@/modules/work-plans/work-plan";
@@ -271,6 +272,8 @@ export function TravelOrderSummaryPanel({
   const [orderPages, setOrderPages] = useState<
     Record<string, TravelOrderFormPage>
   >({});
+  /** Phones list plans as summary rows; one plan expands at a time. */
+  const [mobileOpenOrderId, setMobileOpenOrderId] = useState<string | null>(null);
   const [gatePassEdits, setGatePassEdits] = useState<
     Record<string, TravelOrderGatePassDraft>
   >({});
@@ -2636,6 +2639,70 @@ export function TravelOrderSummaryPanel({
           );
           };
 
+          const renderCompactOrder = (order: TravelOrderDto) => {
+            const open = mobileOpenOrderId === order.id;
+            const title =
+              (order.workPlanMeta
+                ? deriveWorkPlanOrderRequest(order.workPlanMeta)
+                : order.orderRequest
+              ).trim() || "Untitled work plan";
+            const statusLabel = order.status
+              .toLowerCase()
+              .replace(/_/g, " ")
+              .replace(/^\w/, (c) => c.toUpperCase());
+            const declined =
+              order.status === TRAVEL_ORDER_STATUS.REJECTED ||
+              order.status === TRAVEL_ORDER_STATUS.CANCELLED;
+            return (
+              <div key={order.id}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileOpenOrderId((prev) =>
+                      prev === order.id ? null : order.id,
+                    )
+                  }
+                  aria-expanded={open}
+                  className={cn(
+                    "flex min-h-11 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left sm:hidden",
+                    open
+                      ? "border-orange-400/60 bg-orange-50 dark:border-orange-500/40 dark:bg-orange-950/30"
+                      : "border-zinc-200 bg-white/80 dark:border-zinc-700 dark:bg-zinc-950/60",
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      {title}
+                    </span>
+                    <span
+                      className={cn(
+                        "block text-[11px]",
+                        declined
+                          ? "text-rose-700 dark:text-rose-300"
+                          : "text-zinc-500 dark:text-zinc-400",
+                      )}
+                    >
+                      {statusLabel}
+                      {order.workPlanMeta?.datePrepared
+                        ? ` · ${order.workPlanMeta.datePrepared}`
+                        : ""}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "size-4 shrink-0 text-zinc-500 transition-transform",
+                      open && "rotate-180",
+                    )}
+                    aria-hidden
+                  />
+                </button>
+                <div className={open ? "max-sm:mt-1.5" : "max-sm:hidden"}>
+                  {renderOrderCard(order)}
+                </div>
+              </div>
+            );
+          };
+
           if (useTeamFolders) {
             return (
               <div className="space-y-3">
@@ -2648,7 +2715,7 @@ export function TravelOrderSummaryPanel({
                       teamFolders.length === 1 || folderIndex === 0
                     }
                   >
-                    {folder.orders.map(renderOrderCard)}
+                    {folder.orders.map(renderCompactOrder)}
                   </WorkPlanTeamFolder>
                 ))}
               </div>

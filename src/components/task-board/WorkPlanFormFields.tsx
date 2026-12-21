@@ -261,7 +261,7 @@ export function WorkPlanFormFields({
         <label className="inline-flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
           <input
             type="checkbox"
-            className="mt-0.5"
+            className="mt-0.5 max-sm:size-5"
             checked={budgetSkipped}
             disabled={disabled}
             onChange={(e) => {

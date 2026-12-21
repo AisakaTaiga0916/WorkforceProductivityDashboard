@@ -1,11 +1,12 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   DEFAULT_REQUEST_TYPE,
   REQUEST_TYPES,
+  requestTypeAcronym,
   type RequestTypeId,
 } from "@/modules/requests/request-types";
 import { visibleIntakeRequestTypes } from "@/modules/platform/settings/intake-request-type-visibility";
@@ -51,7 +52,48 @@ export function RequestTypeSelection({
   }
 
   return (
-    <div className="space-y-5 pr-8">
+    <>
+    <div className="space-y-3 sm:hidden">
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        What are you requesting? Tap a type to start.
+      </p>
+      <ul className="space-y-2">
+        {selectableTypes.map((type) => {
+          const typeLocked = disabledSet.has(type.id);
+          const hint = disabledTypeHints[type.id] ?? (typeLocked ? disabledTypeHint : null);
+          return (
+            <li key={type.id}>
+              <button
+                type="button"
+                disabled={disabled || typeLocked}
+                onClick={() => {
+                  onChange?.(type.id);
+                  onContinue(type.id);
+                }}
+                className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-left shadow-sm transition active:scale-[0.99] active:border-orange-400 active:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-700 dark:bg-zinc-950/60 dark:active:bg-orange-950/30"
+              >
+                <span
+                  aria-hidden
+                  className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-orange-500/10 text-[10px] font-bold tracking-wide text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+                >
+                  {requestTypeAcronym(type.id)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {type.label}
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 block text-xs text-zinc-600 dark:text-zinc-400">
+                    {typeLocked && hint ? hint : type.description}
+                  </span>
+                </span>
+                <ChevronRight className="size-5 shrink-0 text-zinc-400" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+    <div className="hidden space-y-5 pr-8 sm:block">
       <div>
         <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-orange-600 dark:text-orange-400">
           Step 1 of 2
@@ -144,5 +186,6 @@ export function RequestTypeSelection({
         </Button>
       </div>
     </div>
+    </>
   );
 }

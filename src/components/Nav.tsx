@@ -14,6 +14,8 @@ import { useGlobalSearch } from "@/components/global-search/GlobalSearchProvider
 import { StaffNotificationFeedItemView } from "@/components/notifications/StaffNotificationFeedItemView";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { PhilippineTimeClock } from "@/components/PhilippineTimeClock";
+import { MobileHeaderClock } from "@/components/clock/MobileHeaderClock";
+import { staffPageTitle } from "@/lib/breadcrumbs";
 import { PatchNotesControl } from "@/components/PatchNotesControl";
 import { TravelOrderApprovalModal } from "@/components/task-board/TravelOrderApprovalModal";
 import type { StaffNotificationFeedItem } from "@/lib/staff-notifications";
@@ -280,7 +282,7 @@ export function Nav() {
     <header className="relative z-50 shrink-0 overflow-visible border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
       <div className="relative flex h-16 w-full min-w-0 items-center px-3 sm:px-4">
         {showUtilities ? (
-          <div className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 z-[1] hidden items-center justify-center sm:flex">
             <div className="pointer-events-auto">
               <PhilippineTimeClock className="shrink-0" />
             </div>
@@ -291,12 +293,21 @@ export function Nav() {
           <button
             type="button"
             onClick={openStaffMobileNav}
-            className="relative z-[2] mr-2 inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:bg-zinc-100 lg:hidden dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            className="relative z-[2] mr-2 inline-flex size-9 max-sm:size-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:bg-zinc-100 lg:hidden dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             aria-label="Open navigation menu"
             title="Menu"
           >
             <Menu size={16} aria-hidden />
           </button>
+        ) : null}
+
+        {data?.user ? (
+          <div className="relative z-[2] flex min-w-0 flex-1 flex-col pr-2 leading-tight sm:hidden">
+            <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {staffPageTitle(pathname ?? "/")}
+            </span>
+            {showUtilities ? <MobileHeaderClock /> : null}
+          </div>
         ) : null}
 
         <div
@@ -314,7 +325,7 @@ export function Nav() {
               <button
                 type="button"
                 onClick={() => openPalette()}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:bg-zinc-100 sm:hidden dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="inline-flex size-9 max-sm:size-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:bg-zinc-100 sm:hidden dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 aria-label="Open search"
                 title="Search (Ctrl+K)"
               >
@@ -330,7 +341,7 @@ export function Nav() {
                       return next;
                     });
                   }}
-                  className="relative inline-flex size-9 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-800 shadow-sm transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                  className="relative inline-flex size-9 max-sm:size-11 items-center justify-center rounded-xl border border-zinc-300 bg-white text-zinc-800 shadow-sm transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
                   aria-label="Open notifications panel"
                   title="Open notifications panel"
                 >

@@ -76,7 +76,7 @@ export function WorkPlanTeamFolder({
         </span>
       </button>
       {open ? (
-        <div className="space-y-3 border-t border-zinc-200 p-3 dark:border-zinc-700">
+        <div className="space-y-2 border-t border-zinc-200 p-2 sm:space-y-3 sm:p-3 dark:border-zinc-700">
           {children}
         </div>
       ) : null}

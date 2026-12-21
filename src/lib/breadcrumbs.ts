@@ -178,6 +178,32 @@ export function buildStaffBreadcrumbs(
   return crumbs;
 }
 
+/** Short page name for the compact mobile header. */
+export function staffPageTitle(pathname: string): string {
+  const parts = pathname.split("/").filter(Boolean);
+  const [first, second, third] = parts;
+  if (!first) return "Dashboard";
+  if (first === "agent") {
+    if (second === "reports") return "Request Reports";
+    if (second === "notifications") return "Notifications";
+    return "Requests";
+  }
+  if (first === "tickets") return second === "new" ? "Create Request" : "Request";
+  if (first === "work") {
+    if (second === "tasks") return "Tasks";
+    if (second === "projects") return third ? "Project" : "Projects";
+    if (second === "work-plans") return third === "new" ? "New Work Plan" : "Work Plans";
+    if (second === "reports") return "Work Reports";
+    return "Work";
+  }
+  if (first === "admin") {
+    if (second === "account") return "My account";
+    return second ? (ROUTE_LABELS[second] ?? titleCaseSegment(second)) : "Administration";
+  }
+  if (first === "cases") return second ? "Case" : "Cases";
+  return ROUTE_LABELS[first] ?? titleCaseSegment(first);
+}
+
 export function mergeBreadcrumbTail(
   base: BreadcrumbSegment[],
   tail: BreadcrumbSegment[],

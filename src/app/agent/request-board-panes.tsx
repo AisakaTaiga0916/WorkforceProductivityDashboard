@@ -131,11 +131,11 @@ export function RequestBoardPanes({
         }}
         className="w-full"
       >
-        <CarouselContent className="-ml-0">
-          <CarouselItem className="pl-0">
+        <CarouselContent className="-ml-0 max-sm:items-start">
+          <CarouselItem className={cn("pl-0", pane !== "board" && "max-sm:max-h-0 max-sm:overflow-hidden")}>
             <div className="min-w-0">{children}</div>
           </CarouselItem>
-          <CarouselItem className="pl-0">
+          <CarouselItem className={cn("pl-0", pane !== "mine" && "max-sm:max-h-0 max-sm:overflow-hidden")}>
             <div className="min-w-0">{myRequests}</div>
           </CarouselItem>
         </CarouselContent>

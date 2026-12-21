@@ -280,16 +280,19 @@ export function DashboardRecentActivity({
 export function DashboardFilterPills({
   pills,
 }: {
-  pills: Array<{ id: string; label: string; href: string }>;
+  pills: Array<{ id: string; label: string; href: string; only?: "mobile" | "desktop" }>;
 }) {
   return (
-    <div className="-mx-3 overflow-x-auto overscroll-x-contain px-3 sm:mx-0 sm:overflow-visible sm:px-0">
-      <div className="flex w-max gap-2 sm:w-auto sm:flex-wrap">
+    <div>
+      <div className="flex flex-wrap gap-2">
         {pills.map((pill) => (
           <Link
             key={pill.id}
             href={pill.href}
-            className="inline-flex shrink-0 items-center rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-orange-400 hover:text-orange-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-orange-500/50 dark:hover:text-orange-200"
+            className={cn(
+              pill.only === "mobile" ? "inline-flex sm:hidden" : pill.only === "desktop" ? "hidden sm:inline-flex" : "inline-flex",
+              "min-h-10 shrink-0 items-center rounded-full border border-zinc-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-orange-400 hover:text-orange-800 sm:min-h-0 sm:px-3 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-orange-500/50 dark:hover:text-orange-200",
+            )}
           >
             {pill.label}
           </Link>

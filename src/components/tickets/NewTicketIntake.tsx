@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input, Select, Textarea } from "@/components/ui/field";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronLeft } from "lucide-react";
 import { RequestTypeSelection } from "@/components/tickets/RequestTypeSelection";
 import { BRAND_TITLE } from "@/lib/brand";
 import { issueConcernIntakeLockMessage } from "@/modules/requests/issue-concern-intake-lock";
@@ -1257,7 +1257,37 @@ function NewTicketPageInner({
   const intakeBody = (
     <>
       {mode === "page" ? (
-        <div className="mb-4 rounded-md border border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)]">
+        <div className="sticky top-0 z-20 -mx-3 -mt-4 mb-3 flex items-center gap-2 border-b border-zinc-200 bg-zinc-50/95 px-2 py-1.5 backdrop-blur sm:hidden dark:border-zinc-800 dark:bg-[#0e0e0d]/95">
+          <button
+            type="button"
+            onClick={() => {
+              if (!showTypeSelection) {
+                goToTypeSelection();
+              } else if (window.history.length > 1) {
+                router.back();
+              } else {
+                router.push("/");
+              }
+            }}
+            aria-label={showTypeSelection ? "Go back" : "Change request type"}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-zinc-700 transition active:bg-zinc-200 dark:text-zinc-200 dark:active:bg-zinc-800"
+          >
+            <ChevronLeft className="size-5" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-orange-600 dark:text-orange-400">
+              Step {showTypeSelection ? "1" : "2"} of 2
+            </p>
+            <p className="truncate text-base font-semibold text-zinc-950 dark:text-zinc-100">
+              {showTypeSelection || !activeRequestType
+                ? "New request"
+                : requestTypeLabel(activeRequestType)}
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {mode === "page" ? (
+        <div className="mb-4 hidden rounded-md border sm:block border-zinc-200 bg-white p-4 shadow-[0_14px_28px_rgba(0,0,0,0.06)] dark:border-zinc-700/80 dark:bg-[#10100f] dark:shadow-[0_14px_28px_rgba(0,0,0,0.24)]">
           <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-orange-400">
             {BRAND_TITLE} · Request intake
           </p>
@@ -2390,11 +2420,17 @@ function NewTicketPageInner({
               </p>
             ) : null}
 
+            <div
+              className={cn(
+                mode === "page" &&
+                  "max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:border-t max-sm:border-zinc-200 max-sm:bg-white/95 max-sm:px-4 max-sm:pt-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:backdrop-blur dark:max-sm:border-zinc-800 dark:max-sm:bg-[#10100f]/95",
+              )}
+            >
             <Button
               type="submit"
               variant="accent"
               disabled={loading || issueConcernSubmitLocked}
-              className="w-full rounded-full sm:w-auto sm:px-8"
+              className="w-full rounded-full max-sm:min-h-12 sm:w-auto sm:px-8"
             >
               {loading
                 ? screenshots.length > 0
@@ -2406,6 +2442,7 @@ function NewTicketPageInner({
                     : "Finish existing Issue/Concern first"
                   : "Create request"}
             </Button>
+            </div>
           </form>
         ) : null}
       </Card>

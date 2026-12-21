@@ -11,6 +11,7 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   CircleDot,
   ClipboardList,
   Kanban,
@@ -164,6 +165,8 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
   const isSuperAdmin = role === "SuperAdmin";
   const { data, failed } = useSidebarSummary();
   const [editing, setEditing] = useState(false);
+  /** Phone drawer keeps the widget folded so the nav links fit on screen. */
+  const [phoneExpanded, setPhoneExpanded] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => defaultIds(isAdmin));
 
   const available = useMemo(
@@ -225,7 +228,34 @@ export function SidebarOpsWidget({ className, compact = false }: Props) {
         className,
       )}
     >
-      <div className="rounded-xl border border-zinc-200 bg-white/80 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+      {compact ? (
+        <button
+          type="button"
+          onClick={() => setPhoneExpanded((prev) => !prev)}
+          aria-expanded={phoneExpanded}
+          className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white/80 px-3 text-left sm:hidden dark:border-zinc-800 dark:bg-zinc-900/60"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+              Workspace &amp; shortcuts
+            </span>
+            <span className="block truncate text-xs text-zinc-700 dark:text-zinc-300">
+              {summary.open} open · {summary.inProgress} active · {summary.tasksCurrent} tasks
+            </span>
+          </span>
+          <ChevronDown
+            size={16}
+            className={cn("shrink-0 text-zinc-500 transition-transform", phoneExpanded && "rotate-180")}
+            aria-hidden
+          />
+        </button>
+      ) : null}
+      <div
+        className={cn(
+          "rounded-xl border border-zinc-200 bg-white/80 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/60",
+          compact && (phoneExpanded ? "max-sm:mt-2" : "max-sm:hidden"),
+        )}
+      >
         <div className="space-y-1.5 pb-2.5">
           <div className="flex min-w-0 items-start gap-2">
             <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-orange-500/10 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300">
