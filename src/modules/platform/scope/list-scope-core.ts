@@ -27,18 +27,21 @@ export function clampListScope(
     : (allowed[0] ?? "team");
 }
 /**
- * System defaults: Involved is disabled for SuperAdmin, Admin, and Employee
- * so boards use team (send-to inbox) / company instead of personal-only seats.
- * Employee Guard keeps Involved for kiosk-style personal work.
+ * System defaults: SuperAdmin and HighAdmin see every item in the company.
+ * Involved is disabled for Admin and Employee so boards use team (send-to
+ * inbox) or company instead of personal-only seats. Employee Guard keeps
+ * Involved for kiosk-style personal work.
  */
 export function seedListScopes(roleKey: string): ListScope[] {
-  return ["admin", "super_admin", "high_admin"].includes(roleKey)
-    ? ["team", "company"]
-    : roleKey === "employee"
-      ? ["team"]
-      : roleKey === "employee_guard"
-        ? ["involved", "team"]
-        : ["team"];
+  return roleKey === "super_admin" || roleKey === "high_admin"
+    ? ["company"]
+    : roleKey === "admin"
+      ? ["team", "company"]
+      : roleKey === "employee"
+        ? ["team"]
+        : roleKey === "employee_guard"
+          ? ["involved", "team"]
+          : ["team"];
 }
 /** Tenant boundary encloses involvement as well as optional wider scope. */
 export function composeListWhere<T>(

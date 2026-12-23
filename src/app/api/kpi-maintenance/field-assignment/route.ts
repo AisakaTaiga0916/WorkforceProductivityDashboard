@@ -224,7 +224,10 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (!resolvedPath.recommendedConfirmation.agentId) {
+  if (
+    !resolvedPath.recommendedConfirmation.agentId &&
+    !draft.confirmationByAgentId.trim()
+  ) {
     return NextResponse.json(
       {
         error: resolvedPath.sharedParentIndividualPath

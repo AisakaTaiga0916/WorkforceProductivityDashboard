@@ -30,7 +30,13 @@ export async function resolveListScopeSettings(
         select: { allowedListScopes: true },
       })
     : null;
-  const allowedListScopes = normalizeAllowedListScopes(role?.allowedListScopes);
+  const roleKey = access.role?.key ?? "";
+  // SuperAdmin / HighAdmin always see every item in the current company,
+  // even if a stored preference or role row still says "team".
+  const allowedListScopes =
+    roleKey === "super_admin" || roleKey === "high_admin"
+      ? (["company"] as const)
+      : normalizeAllowedListScopes(role?.allowedListScopes);
   const preferredListScope = clampListScope(
     account?.preferredListScope,
     allowedListScopes,

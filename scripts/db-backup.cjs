@@ -3,7 +3,8 @@
  *
  * Dumps the primary database (DATABASE_URL_PRIMARY / DATABASE_URL) using
  * pg_dump custom format (-Fc). Does not stop the app. The legacy auth database
- * is not backed up. Output name: {domain}-{dbname}.dump (overwrites the prior dump).
+ * is not backed up. Output name: {domain}-{dbname}-YYYY-MM-DD-HHmm.dump
+ * (local time, so the 12:00 and 18:00 runs each keep their own file).
  *
  * Usage:
  *   node scripts/db-backup.cjs
@@ -211,9 +212,14 @@ async function maybeNotify({ ok, message, backupPaths, mirrorPaths, mirrorErrors
   });
 }
 
+function localBackupStamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
 function dumpOneDatabase({ databaseUrl, backupDir, pgDump, dryRun }) {
   const db = parseDatabaseUrl(databaseUrl);
-  const fileName = `${siteLabel()}-${db.database}.dump`;
+  const fileName = `${siteLabel()}-${db.database}-${localBackupStamp()}.dump`;
   const outputPath = path.join(backupDir, fileName);
 
   if (dryRun) {

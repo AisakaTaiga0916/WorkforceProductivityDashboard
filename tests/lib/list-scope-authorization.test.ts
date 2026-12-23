@@ -342,7 +342,8 @@ describe("list scope tenant and RBAC boundaries", () => {
     );
   });
   it("seeds Admin/SuperAdmin/Employee without Involved", () => {
-    expect(seedListScopes("super_admin")).toEqual(["team", "company"]);
+    expect(seedListScopes("super_admin")).toEqual(["company"]);
+    expect(seedListScopes("high_admin")).toEqual(["company"]);
     expect(seedListScopes("admin")).toEqual(["team", "company"]);
     expect(seedListScopes("employee")).toEqual(["team"]);
     expect(seedListScopes("employee_guard")).toEqual(["involved", "team"]);
