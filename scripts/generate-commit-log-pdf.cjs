@@ -308,7 +308,7 @@ function buildHtml(commits) {
   <body>
     <h1>Ticket System v3 — Commit History</h1>
     <p class="meta">
-      Repository: <strong>laur-sketch/ticketing_system_v3</strong><br>
+      Repository: <strong>AisakaTaiga0916/WorkforceProductivityDashboard</strong><br>
       Generated: <strong>${escapeHtml(generatedAt)}</strong><br>
       Total commits: <strong>${commits.length}</strong> (all branches, newest first)<br>
       Summaries are written in plain language for non-technical readers.
