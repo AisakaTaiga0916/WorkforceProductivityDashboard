@@ -24,6 +24,8 @@ import { cn } from "@/lib/cn";
 import {
   deriveWorkPlanOrderRequest,
   isWorkPlanOrder,
+  workPlanMatchesSearch,
+  workPlanReferenceId,
   workPlanUsesGatePass,
 } from "@/modules/work-plans/work-plan";
 import { groupWorkPlansByRequestingTeam } from "@/modules/work-plans/work-plan-team-folders";
@@ -94,6 +96,8 @@ type TravelOrderSummaryPanelProps = {
   interactionMode?: "full" | "gatePassOnly";
   /** When set, only this travel order is shown (e.g. notification deep link). */
   focusTravelOrderId?: string | null;
+  /** Work Plans tab search (ID, title, party, people, places, status). */
+  searchQuery?: string;
   /** Current operator agent id (for designated approver checks). */
   operatorAgentId?: string | null;
   /** Admins / assigners can also approve. */
@@ -226,6 +230,7 @@ export function TravelOrderSummaryPanel({
   source = "task",
   interactionMode = "full",
   focusTravelOrderId = null,
+  searchQuery = "",
   operatorAgentId = null,
   canAssignWork = false,
   canCheckIn = true,
@@ -1468,20 +1473,24 @@ export function TravelOrderSummaryPanel({
   const focusId = focusTravelOrderId?.trim() || null;
   // Employee Guard sees pending (SUBMITTED) and APPROVED Work Plans in the list.
   // Gate Pass Start/End remains limited to running / gate-pass-eligible rows below.
+  const searching = !focusId && searchQuery.trim().length > 0;
   const visibleOrders = (
     focusId ? orders.filter((o) => o.id === focusId) : orders
   ).filter(
     (o) =>
-      !personnelGuard ||
-      o.status === TRAVEL_ORDER_STATUS.SUBMITTED ||
-      o.status === TRAVEL_ORDER_STATUS.APPROVED,
+      (!personnelGuard ||
+        o.status === TRAVEL_ORDER_STATUS.SUBMITTED ||
+        o.status === TRAVEL_ORDER_STATUS.APPROVED) &&
+      (!searching || workPlanMatchesSearch(o, searchQuery)),
   );
   if (visibleOrders.length === 0) {
     return (
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        {personnelGuard
-          ? "No pending or approved Work Plans to show right now."
-          : "This work plan is no longer available."}
+        {searching
+          ? `No work plans match “${searchQuery.trim()}”.`
+          : personnelGuard
+            ? "No pending or approved Work Plans to show right now."
+            : "This work plan is no longer available."}
       </p>
     );
   }
@@ -2682,6 +2691,10 @@ export function TravelOrderSummaryPanel({
                           : "text-zinc-500 dark:text-zinc-400",
                       )}
                     >
+                      <span className="font-mono font-semibold">
+                        {workPlanReferenceId(order)}
+                      </span>
+                      {" · "}
                       {statusLabel}
                       {order.workPlanMeta?.datePrepared
                         ? ` · ${order.workPlanMeta.datePrepared}`
@@ -2708,11 +2721,13 @@ export function TravelOrderSummaryPanel({
               <div className="space-y-3">
                 {teamFolders.map((folder, folderIndex) => (
                   <WorkPlanTeamFolder
-                    key={folder.id}
+                    key={searching ? `${folder.id}:search` : folder.id}
                     name={folder.name}
                     count={folder.orders.length}
                     defaultOpen={
-                      teamFolders.length === 1 || folderIndex === 0
+                      searching ||
+                      teamFolders.length === 1 ||
+                      folderIndex === 0
                     }
                   >
                     {folder.orders.map(renderCompactOrder)}

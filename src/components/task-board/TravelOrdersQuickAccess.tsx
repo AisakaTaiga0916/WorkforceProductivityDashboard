@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, Search, X } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { TravelOrderSummaryPanel } from "@/components/task-board/TravelOrderSummaryPanel";
 import { TravelOrdersHub } from "@/components/task-board/TravelOrdersHub";
@@ -29,6 +29,7 @@ export function WorkPlansWorkspace({
 }) {
   const [listVersion, setListVersion] = useState(0);
   const refreshList = useCallback(() => setListVersion((v) => v + 1), []);
+  const [search, setSearch] = useState("");
 
   return (
     <section className="min-w-0 space-y-3">
@@ -45,12 +46,38 @@ export function WorkPlansWorkspace({
         >
           Show all work plans
         </Link>
-      ) : null}
+      ) : (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400"
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by Trip Ticket / Work Plan ID, purpose, team, person, or place"
+            aria-label="Search work plans"
+            className="h-10 w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-9 text-sm text-zinc-900 shadow-sm outline-none transition placeholder:text-zinc-400 focus:border-orange-400 focus:ring-2 focus:ring-orange-500/20 max-sm:h-11 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+          />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+              className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 max-sm:size-10 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+      )}
       <TravelOrderSummaryPanel
         key={listVersion}
         source="visible"
         interactionMode="full"
         focusTravelOrderId={focusTravelOrderId}
+        searchQuery={search}
         operatorAgentId={operatorAgentId}
         canAssignWork={canAssignWork}
         canCheckIn

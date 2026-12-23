@@ -30,6 +30,7 @@ import {
   deriveWorkPlanOrderRequest,
   isWorkPlanOrder,
   isWorkPlanTripTicketLayout,
+  workPlanReferenceId,
   parseWorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
 import type { DashboardTabRow } from "@/modules/dashboard/dashboard-tabs";
@@ -303,6 +304,11 @@ export function NeedsActionApprovalModal({
             {item.kind === "travel_order" && order ? (
               <span className="rounded-full border border-orange-300/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700 dark:border-orange-500/40 dark:text-orange-300">
                 {tripTicket ? "Trip ticket" : "Work plan"}
+              </span>
+            ) : null}
+            {item.kind === "travel_order" && order ? (
+              <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                {workPlanReferenceId(order)}
               </span>
             ) : null}
           </div>

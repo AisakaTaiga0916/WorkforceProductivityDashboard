@@ -730,6 +730,72 @@ export function isWorkPlanTripTicketLayout(
   return meta?.layoutMode === "simple";
 }
 
+const REFERENCE_DATE_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Manila",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/**
+ * Human-facing Trip Ticket / Work Plan ID, e.g. `TT-20261223-7F3K9`.
+ * Derived from the plan type, creation day (PH time) and the stored id, so it is
+ * stable for existing plans without a numbering column.
+ */
+export function workPlanReferenceId(order: {
+  id: string;
+  createdAt?: string | Date | null;
+  workPlanMeta?: unknown;
+}): string {
+  const meta = order.workPlanMeta as { layoutMode?: unknown } | null | undefined;
+  const prefix = meta?.layoutMode === "simple" ? "TT" : "WP";
+  const suffix = order.id.replace(/[^a-z0-9]/gi, "").slice(-5).toUpperCase();
+  const created = order.createdAt ? new Date(order.createdAt) : null;
+  const day =
+    created && Number.isFinite(created.getTime())
+      ? REFERENCE_DATE_FORMAT.format(created).replace(/-/g, "")
+      : null;
+  return day ? `${prefix}-${day}-${suffix}` : `${prefix}-${suffix}`;
+}
+
+/** Case-insensitive match on ID, title, party, people, places, and status. */
+export function workPlanMatchesSearch(
+  order: {
+    id: string;
+    createdAt?: string | Date | null;
+    orderRequest?: string | null;
+    status?: string | null;
+    kpiTitle?: string | null;
+    workPlanMeta?: WorkPlanMeta | null;
+    createdByAgent?: { name?: string | null } | null;
+  },
+  query: string,
+): boolean {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+  const meta = order.workPlanMeta;
+  const haystack = [
+    workPlanReferenceId(order),
+    order.id,
+    order.orderRequest,
+    order.status?.replace(/_/g, " "),
+    order.kpiTitle,
+    order.createdByAgent?.name,
+    meta ? deriveWorkPlanOrderRequest(meta) : "",
+    meta?.layoutMode === "simple" ? "trip ticket" : "work plan",
+    meta?.requestingParty,
+    meta?.departmentBusinessUnit,
+    meta?.personInChargeName,
+    meta?.datePrepared,
+    ...(meta?.personnel ?? []).map((p) => p.name),
+    ...(meta ? workPlanVenueLabels(meta) : []),
+  ]
+    .filter(Boolean)
+    .join(" \n ")
+    .toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
 export function emptyWorkPlanDraft(
   partial?: Partial<WorkPlanDraft> & {
     /** @deprecated migrated from fixed COO/CEO draft shape */
@@ -822,6 +888,9 @@ export function applyWorkPlanSimpleSubmitDefaults(
         implementationDay,
       ),
       budgetNotRequired: true,
+      // Trip Tickets always leave through the gate.
+      gatePassIncluded: true,
+      includesTravel: true,
       layoutMode: "simple",
     }),
   };
@@ -1275,7 +1344,9 @@ export function normalizeWorkPlanMetaForStore(
     .filter((v) => v.label.trim());
   const total = budgetNotRequired ? 0 : sumWorkPlanBudgetLines(budgetLines);
   // Gate Pass is authoritative; keep the legacy `includesTravel` alias in sync.
+  // Trip Tickets always include one; Work Plans include it only when leaving from HQ.
   const gatePassIncluded =
+    isWorkPlanTripTicketLayout(meta) ||
     (meta.gatePassIncluded ?? meta.includesTravel) === true;
   const includesTravel = gatePassIncluded;
   const primaryDriver = personnel.find((p) => p.isDriver) ?? null;

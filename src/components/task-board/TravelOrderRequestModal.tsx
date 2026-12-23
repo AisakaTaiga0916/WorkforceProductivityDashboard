@@ -923,6 +923,7 @@ export function TravelOrderRequestModal({
       if (prev.layoutMode === mode) return prev;
       return { ...prev, layoutMode: mode };
     });
+    if (mode === "simple") setGatePassIncluded(true);
     if (mode === "full") {
       const incomplete = firstIncompleteStepId();
       setWizardStepId(incomplete ?? "general");
@@ -1377,29 +1378,18 @@ export function TravelOrderRequestModal({
               />
               {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-                <label className="inline-flex items-center gap-2 font-semibold max-sm:min-h-11 max-sm:gap-3">
-                  <input
-                    type="checkbox"
-                    className="max-sm:size-5"
-                    checked={gatePassIncluded}
-                    disabled={busy}
-                    onChange={(e) => setGatePassIncluded(e.target.checked)}
-                  />
-                  Include Gate Pass
-                </label>
+                <p className="font-semibold">Gate Pass</p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Optional. When on, estimated departure and arrival are
-                  collected for the trip.
+                  Trip Tickets always include a Gate Pass. Enter the estimated
+                  departure and arrival for the trip.
                 </p>
-                {gatePassIncluded ? (
-                  <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
-                    <TravelOrderGatePassFields
-                      value={gatePassDraft}
-                      onChange={setGatePassTimes}
-                      disabled={busy}
-                    />
-                  </div>
-                ) : null}
+                <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
+                  <TravelOrderGatePassFields
+                    value={{ ...gatePassDraft, included: true }}
+                    onChange={setGatePassTimes}
+                    disabled={busy}
+                  />
+                </div>
               </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Approvals run in the order listed. Only the people saved on this
@@ -1467,19 +1457,44 @@ export function TravelOrderRequestModal({
               />
               {requestorAbsentFirstControls}
               <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-                <label className="inline-flex items-center gap-2 font-semibold max-sm:min-h-11 max-sm:gap-3">
-                  <input
-                    type="checkbox"
-                    className="max-sm:size-5"
-                    checked={!gatePassIncluded}
-                    disabled={busy}
-                    onChange={(e) => setGatePassIncluded(!e.target.checked)}
-                  />
-                  From outside HQ
-                </label>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  When checked, a gate pass is not required.
-                </p>
+                <fieldset className="space-y-2" disabled={busy}>
+                  <legend className="font-semibold">Departing from</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { fromHq: true, label: "From HQ", hint: "Gate Pass is present" },
+                        { fromHq: false, label: "Not From HQ", hint: "No Gate Pass" },
+                      ] as const
+                    ).map((option) => {
+                      const selected = gatePassIncluded === option.fromHq;
+                      return (
+                        <label
+                          key={option.label}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 transition max-sm:min-h-11",
+                            selected
+                              ? "border-orange-500/60 bg-orange-500/10 ring-1 ring-orange-500/30"
+                              : "border-zinc-200 bg-white hover:border-orange-300/60 dark:border-zinc-700 dark:bg-zinc-950/40",
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="work-plan-departure"
+                            className="mt-0.5 accent-orange-600 max-sm:size-5"
+                            checked={selected}
+                            onChange={() => setGatePassIncluded(option.fromHq)}
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-semibold">{option.label}</span>
+                            <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                              {option.hint}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
                 {gatePassIncluded ? (
                   <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950/40">
                     <TravelOrderGatePassFields

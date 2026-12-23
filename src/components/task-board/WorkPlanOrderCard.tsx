@@ -27,6 +27,7 @@ import {
   formatWorkPlanAmount,
   isWorkPlanOrder,
   isWorkPlanTripTicketLayout,
+  workPlanReferenceId,
   workPlanVenueLabels,
   type WorkPlanMeta,
 } from "@/modules/work-plans/work-plan";
@@ -151,10 +152,18 @@ export function WorkPlanOrderCard({
     <article className="space-y-3 rounded-xl border border-orange-400/40 bg-white/90 p-3 dark:border-orange-500/30 dark:bg-zinc-950/60">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-orange-800 dark:text-orange-200">
-            {tripTicketLayout
-              ? "Trip Ticket"
-              : "Travel Order for Management Approval"}
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-bold uppercase tracking-[0.14em] text-orange-800 dark:text-orange-200">
+            <span>
+              {tripTicketLayout
+                ? "Trip Ticket"
+                : "Travel Order for Management Approval"}
+            </span>
+            <span
+              className="rounded-md bg-orange-500/10 px-1.5 py-0.5 font-mono tracking-normal text-orange-900 normal-case select-all dark:bg-orange-500/15 dark:text-orange-100"
+              title={tripTicketLayout ? "Trip Ticket ID" : "Work Plan ID"}
+            >
+              {workPlanReferenceId(order)}
+            </span>
           </p>
           <p className="mt-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {order.orderRequest ||
