@@ -288,7 +288,7 @@ export const authOptions: NextAuthOptions = {
 
       // NextAuth can hand the callback a stale expired JWT during a fresh
       // sign-in. The new user object is authoritative: clear the old expiry
-      // marker below and issue a new 15-minute idle window.
+      // marker below and issue a fresh idle window for the user's role.
       if (token.error === "SessionExpired" && !isNewLogin) {
         return token;
       }
@@ -302,25 +302,28 @@ export const authOptions: NextAuthOptions = {
         return { ...token, error: "SessionExpired", exp: now - 1 };
       }
 
+      // Fresh clocks get their idle window once the role below is final.
+      let startsClock = false;
       if (isNewLogin) {
         delete token.error;
         delete token.sessionEndReason;
         delete token.sessionExpiresAt;
         delete token.exp;
         token.loginAt = now;
-        token.idleExpiresAt = nextSlidingExpiresAt(now, now);
+        startsClock = true;
       } else {
         if (typeof token.loginAt !== "number") {
           // Cookie issued before the sliding policy: start its clock now (one fresh idle window).
           token.loginAt = now;
-          token.idleExpiresAt = nextSlidingExpiresAt(now, now);
-        }
-        const ended = sessionEndReason(token, now);
-        if (ended) {
-          return { ...token, error: "SessionExpired", sessionEndReason: ended, exp: now - 1 };
-        }
-        if (trigger === "update" && isActivityUpdate(updateData)) {
-          token.idleExpiresAt = nextSlidingExpiresAt(now, token.loginAt);
+          startsClock = true;
+        } else {
+          const ended = sessionEndReason(token, now);
+          if (ended) {
+            return { ...token, error: "SessionExpired", sessionEndReason: ended, exp: now - 1 };
+          }
+          if (trigger === "update" && isActivityUpdate(updateData)) {
+            token.idleExpiresAt = nextSlidingExpiresAt(now, token.loginAt, token.role);
+          }
         }
       }
 
@@ -393,9 +396,13 @@ export const authOptions: NextAuthOptions = {
         else delete token.picture;
       }
 
+      if (startsClock) {
+        token.idleExpiresAt = nextSlidingExpiresAt(now, token.loginAt ?? now, token.role);
+      }
       const expiresAt = sessionExpiresAt({
         loginAt: token.loginAt ?? now,
         idleExpiresAt: token.idleExpiresAt,
+        role: token.role,
       });
       token.sessionExpiresAt = expiresAt;
       token.exp = expiresAt;
@@ -415,7 +422,7 @@ export const authOptions: NextAuthOptions = {
       }
       if (typeof token.idleExpiresAt === "number") session.idleExpiresAt = token.idleExpiresAt;
       if (typeof token.loginAt === "number") {
-        session.maxAgeExpiresAt = maxAgeExpiresAt(token.loginAt);
+        session.maxAgeExpiresAt = maxAgeExpiresAt(token.loginAt, token.role);
       }
 
       const role = roleFromJwt(token) ?? roleFromEmail(typeof token.email === "string" ? token.email : null);

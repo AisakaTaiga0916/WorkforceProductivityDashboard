@@ -21,9 +21,51 @@ const {
   nextSlidingExpiresAt,
   sessionEndReason,
   sessionExpiresAt,
+  sessionPolicyForRole,
+  SESSION_ROLE_POLICIES,
 } = policy;
 
 const T0 = Math.floor(new Date("2026-10-27T01:00:00.000Z").getTime() / 1000);
+const PERSONNEL_IDLE = sessionPolicyForRole("Personnel").idleSeconds ?? 0;
+
+describe("role-based session policy", () => {
+  it("signs employees out after 30 idle minutes", () => {
+    expect(PERSONNEL_IDLE).toBe(30 * 60);
+  });
+
+  it("never idles out admin roles; only the 12-hour cap ends their session", () => {
+    for (const role of ["SuperAdmin", "HighAdmin", "Admin"]) {
+      expect(sessionPolicyForRole(role).idleSeconds).toBeNull();
+      expect(nextSlidingExpiresAt(T0 + 60, T0, role)).toBe(T0 + SESSION_MAX_AGE_SECONDS);
+      expect(sessionEndReason({ loginAt: T0, idleExpiresAt: T0 + SESSION_MAX_AGE_SECONDS, role }, T0 + 6 * 60 * 60)).toBeNull();
+    }
+  });
+
+  it("keeps the gate-pass kiosk signed in longer between gate events", () => {
+    expect(sessionPolicyForRole("Personnel-Guard").idleSeconds).toBeGreaterThan(PERSONNEL_IDLE);
+  });
+
+  it("falls back to the default window for unknown roles", () => {
+    expect(sessionPolicyForRole("Nope")).toEqual({
+      idleSeconds: SESSION_SLIDING_SECONDS,
+      maxAgeSeconds: SESSION_MAX_AGE_SECONDS,
+    });
+    expect(sessionPolicyForRole(undefined).idleSeconds).toBe(SESSION_SLIDING_SECONDS);
+  });
+
+  it("never lets a role outlive the cookie ceiling", () => {
+    for (const p of Object.values(SESSION_ROLE_POLICIES)) {
+      expect(p.maxAgeSeconds).toBeLessThanOrEqual(SESSION_MAX_AGE_SECONDS);
+      if (p.idleSeconds != null) expect(p.idleSeconds).toBeLessThanOrEqual(p.maxAgeSeconds);
+    }
+  });
+
+  it("still ends an admin session at the max age", () => {
+    const cap = sessionPolicyForRole("Admin").maxAgeSeconds;
+    const clock = { loginAt: T0, idleExpiresAt: T0 + cap, role: "Admin" };
+    expect(sessionEndReason(clock, T0 + cap)).toBe("max_age");
+  });
+});
 
 describe("session policy", () => {
   it("slides the idle deadline 15 minutes past activity", () => {
@@ -70,11 +112,11 @@ describe("JWT callback", () => {
     } as never);
   }
 
-  it("stamps loginAt once and starts a 15-minute idle window at sign-in", async () => {
+  it("stamps loginAt once and starts a role idle window at sign-in", async () => {
     const token = await signIn();
     expect(token.loginAt).toBe(T0);
-    expect(token.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
-    expect(token.sessionExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(token.idleExpiresAt).toBe(T0 + PERSONNEL_IDLE);
+    expect(token.sessionExpiresAt).toBe(T0 + PERSONNEL_IDLE);
     expect(token.error).toBeUndefined();
   });
 
@@ -93,14 +135,14 @@ describe("JWT callback", () => {
     expect(token.error).toBeUndefined();
     expect(token.sessionEndReason).toBeUndefined();
     expect(token.loginAt).toBe(T0);
-    expect(token.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
-    expect(token.exp).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(token.idleExpiresAt).toBe(T0 + PERSONNEL_IDLE);
+    expect(token.exp).toBe(T0 + PERSONNEL_IDLE);
   });
 
   it("does not extend on a plain session read (background polling)", async () => {
     const token = await signIn();
     const read = await at(T0 + 600, { token } as never);
-    expect(read.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(read.idleExpiresAt).toBe(T0 + PERSONNEL_IDLE);
     expect(read.loginAt).toBe(T0);
   });
 
@@ -111,19 +153,19 @@ describe("JWT callback", () => {
       trigger: "update",
       session: { activity: true },
     } as never);
-    expect(pinged.idleExpiresAt).toBe(T0 + 600 + SESSION_SLIDING_SECONDS);
+    expect(pinged.idleExpiresAt).toBe(T0 + 600 + PERSONNEL_IDLE);
     expect(pinged.loginAt).toBe(T0);
   });
 
   it("ignores updates that are not activity pings", async () => {
     const token = await signIn();
     const updated = await at(T0 + 600, { token, trigger: "update", session: {} } as never);
-    expect(updated.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(updated.idleExpiresAt).toBe(T0 + PERSONNEL_IDLE);
   });
 
-  it("ends the session after 15 idle minutes", async () => {
+  it("ends the session after the idle window", async () => {
     const token = await signIn();
-    const later = await at(T0 + SESSION_SLIDING_SECONDS + 1, { token } as never);
+    const later = await at(T0 + PERSONNEL_IDLE + 1, { token } as never);
     expect(later.error).toBe("SessionExpired");
     expect(later.sessionEndReason).toBe("idle");
   });
@@ -145,7 +187,21 @@ describe("JWT callback", () => {
     } as never);
     expect(legacy.error).toBeUndefined();
     expect(legacy.loginAt).toBe(T0);
-    expect(legacy.idleExpiresAt).toBe(T0 + SESSION_SLIDING_SECONDS);
+    expect(legacy.idleExpiresAt).toBe(T0 + PERSONNEL_IDLE);
+  });
+
+  it("keeps an idle admin signed in until the 12-hour cap", async () => {
+    const token = await at(T0, {
+      token: { email: "root@example.com", name: "Root" } as JWT,
+      user: { id: "u2", email: "root@example.com", role: "SuperAdmin" } as never,
+      account: { provider: "credentials", type: "credentials", providerAccountId: "u2" } as never,
+      trigger: "signIn",
+    } as never);
+    expect(token.idleExpiresAt).toBe(T0 + SESSION_MAX_AGE_SECONDS);
+    const hoursLater = await at(T0 + 6 * 60 * 60, { token } as never);
+    expect(hoursLater.error).toBeUndefined();
+    const capped = await at(T0 + SESSION_MAX_AGE_SECONDS, { token: hoursLater } as never);
+    expect(capped.sessionEndReason).toBe("max_age");
   });
 });
 

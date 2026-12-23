@@ -23,10 +23,10 @@ import { isSessionEndReason } from "@/modules/platform/auth/session-policy";
 /** Banner after an automatic sign-out (`?reason=` set by the proxy / client). */
 function sessionEndedMessage(reason: string | null): string | null {
   if (reason === "idle") {
-    return "You were signed out after 15 minutes without activity. Please sign in again.";
+    return "You were signed out after a period without activity. Please sign in again.";
   }
   if (reason === "max_age") {
-    return "Your session reached its 12-hour limit. Please sign in again.";
+    return "Your session reached its time limit. Please sign in again.";
   }
   if (reason === "session-expired" || reason === "session-expired-midnight") {
     return "Your session expired. Please sign in again.";
