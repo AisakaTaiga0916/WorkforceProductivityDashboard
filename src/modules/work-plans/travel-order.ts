@@ -517,6 +517,80 @@ export function isTravelOrderRunning(status: string): boolean {
   return status === TRAVEL_ORDER_STATUS.APPROVED;
 }
 
+/** Upper bound for stops on one travel order, work plan, or trip ticket. */
+export const MAX_TRAVEL_ORDER_LOCATIONS = 30;
+
+export type TravelOrderAddLocationDecision =
+  | { ok: true }
+  | { ok: false; error: string };
+
+/**
+ * Who may append a stop while a trip is running.
+ * Work plans and trip tickets: personnel listed on the trip.
+ * Legacy travel orders: those travelers, or someone who can assign work.
+ */
+export function travelOrderAddLocationDecision(input: {
+  status: string;
+  kpiSubmittedAt?: string | Date | null;
+  operatorAgentId: string | null | undefined;
+  travelerAgentIds?: string[] | null;
+  createdByAgentId?: string | null;
+  canAssignWork?: boolean;
+  workPlan?: boolean;
+  locationCount: number;
+}): TravelOrderAddLocationDecision {
+  if (
+    input.status === TRAVEL_ORDER_STATUS.REJECTED ||
+    input.status === TRAVEL_ORDER_STATUS.CANCELLED ||
+    input.status === TRAVEL_ORDER_STATUS.SUBMITTED
+  ) {
+    return {
+      ok: false,
+      error:
+        "Locations can only be added while the travel order is running (after approval).",
+    };
+  }
+  if (input.status === TRAVEL_ORDER_STATUS.CONFIRMED) {
+    return {
+      ok: false,
+      error: "Locations cannot be added after this trip is confirmed.",
+    };
+  }
+  if (!isTravelOrderRunning(input.status)) {
+    return {
+      ok: false,
+      error: "Locations can only be added after the travel order is approved.",
+    };
+  }
+  if (input.kpiSubmittedAt) {
+    return {
+      ok: false,
+      error: "Cannot add locations after the travel order KPI has been submitted.",
+    };
+  }
+  const traveler = isTravelOrderTraveler(input.operatorAgentId, input);
+  if (input.workPlan) {
+    if (!traveler) {
+      return {
+        ok: false,
+        error: "Only personnel involved in this trip can add a location.",
+      };
+    }
+  } else if (!traveler && !input.canAssignWork) {
+    return {
+      ok: false,
+      error: "Only travelers on this travel order can add a location.",
+    };
+  }
+  if (input.locationCount >= MAX_TRAVEL_ORDER_LOCATIONS) {
+    return {
+      ok: false,
+      error: `This travel order already has the maximum of ${MAX_TRAVEL_ORDER_LOCATIONS} locations.`,
+    };
+  }
+  return { ok: true };
+}
+
 export function emptyTravelLocation(
   partial?: Partial<TravelOrderLocationDraft>,
 ): TravelOrderLocationDraft {

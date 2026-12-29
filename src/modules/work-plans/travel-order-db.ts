@@ -22,6 +22,7 @@ import {
 } from "@/modules/work-plans/travel-order";
 import {
   deriveWorkPlanOrderRequest,
+  appendWorkPlanRunningVenue,
   normalizeWorkPlanMetaForStore,
   parseWorkPlanMeta,
   workPlanVenueLabels,
@@ -2198,28 +2199,43 @@ export async function addTravelOrderLocation(input: {
   );
   const locId = newId();
   const now = new Date();
-  await prisma.$executeRaw`
-    INSERT INTO travel_order_locations (
-      id, travel_order_id, label, latitude, longitude,
-      remarks, attachments, sort_order, created_at, updated_at
-    ) VALUES (
-      ${locId},
-      ${input.travelOrderId},
-      ${label.slice(0, 300)},
-      ${null},
-      ${null},
-      ${null},
-      ${JSON.stringify([])}::jsonb,
-      ${maxSort + 1},
-      ${now},
-      ${now}
-    )
-  `;
-  await prisma.$executeRaw`
-    UPDATE travel_orders
-    SET updated_at = ${now}
-    WHERE id = ${input.travelOrderId}
-  `;
+  const storedLabel = label.slice(0, 300);
+  const nextMeta = order.workPlanMeta
+    ? appendWorkPlanRunningVenue(order.workPlanMeta, storedLabel)
+    : null;
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO travel_order_locations (
+        id, travel_order_id, label, latitude, longitude,
+        remarks, attachments, sort_order, created_at, updated_at
+      ) VALUES (
+        ${locId},
+        ${input.travelOrderId},
+        ${storedLabel},
+        ${null},
+        ${null},
+        ${null},
+        ${JSON.stringify([])}::jsonb,
+        ${maxSort + 1},
+        ${now},
+        ${now}
+      )
+    `;
+    if (nextMeta) {
+      await tx.$executeRaw`
+        UPDATE travel_orders
+        SET work_plan_meta = ${JSON.stringify(nextMeta)}::jsonb,
+            updated_at = ${now}
+        WHERE id = ${input.travelOrderId}
+      `;
+    } else {
+      await tx.$executeRaw`
+        UPDATE travel_orders
+        SET updated_at = ${now}
+        WHERE id = ${input.travelOrderId}
+      `;
+    }
+  });
   const fresh = await findTravelOrderById(input.travelOrderId);
   if (!fresh) {
     throw new Error(

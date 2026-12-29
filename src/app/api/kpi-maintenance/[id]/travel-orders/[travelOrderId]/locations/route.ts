@@ -4,9 +4,8 @@ import { moduleDisabledResponse } from "@/modules/platform/settings/system-modul
 import { resolveOpsPermissions } from "@/lib/ops-permissions";
 import { prisma } from "@/modules/platform/db/prisma";
 import {
-  isTravelOrderApproved,
   isTravelOrderTraveler,
-  TRAVEL_ORDER_STATUS,
+  travelOrderAddLocationDecision,
 } from "@/modules/work-plans/travel-order";
 import {
   addTravelOrderLocation,
@@ -14,12 +13,15 @@ import {
   serializeTravelOrder,
 } from "@/modules/work-plans/travel-order-db";
 import { isWorkPlanOrder } from "@/modules/work-plans/work-plan";
-
-const MAX_LOCATIONS_PER_ORDER = 30;
+import { logWorkPlanActivity } from "@/modules/work-plans/work-plan-activity";
+import {
+  hasPermission,
+  permissionSubjectFromSession,
+} from "@/modules/platform/rbac/permissions";
 
 /**
  * POST /api/kpi-maintenance/:id/travel-orders/:travelOrderId/locations
- * Travelers may append a location while the order is approved/running (before KPI submit).
+ * Personnel on a running trip may append a location before the trip is confirmed.
  */
 export async function POST(
   req: Request,
@@ -31,6 +33,16 @@ export async function POST(
   if (unauthorized || !session) return unauthorized;
   const moduleOff = await moduleDisabledResponse("work_plans");
   if (moduleOff) return moduleOff;
+  const permissionSubject = permissionSubjectFromSession(session);
+  if (
+    !(await hasPermission(permissionSubject, "work_plans.submit")) &&
+    !(await hasPermission(permissionSubject, "work_plans.update"))
+  ) {
+    return NextResponse.json(
+      { error: "Missing work_plans.submit or work_plans.update permission." },
+      { status: 403 },
+    );
+  }
   const perms = await resolveOpsPermissions(session);
   const { id, travelOrderId } = await ctx.params;
 
@@ -47,16 +59,8 @@ export async function POST(
     return NextResponse.json({ error: "Travel order not found." }, { status: 404 });
   }
 
-  if (isWorkPlanOrder(order)) {
-    return NextResponse.json(
-      {
-        error: "Locations are not used on Travel Orders for Management Approval.",
-      },
-      { status: 400 },
-    );
-  }
-
   const operatorId = perms.operator?.id ?? null;
+  const workPlan = isWorkPlanOrder(order);
   const canAccess =
     perms.canAssignWork ||
     kpi.assignedAgentId === operatorId ||
@@ -65,43 +69,19 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  if (!isTravelOrderTraveler(operatorId, order) && !perms.canAssignWork) {
-    return NextResponse.json(
-      { error: "Only travelers on this travel order can add a location." },
-      { status: 403 },
-    );
-  }
-
-  if (
-    order.status === TRAVEL_ORDER_STATUS.REJECTED ||
-    order.status === TRAVEL_ORDER_STATUS.CANCELLED ||
-    order.status === TRAVEL_ORDER_STATUS.SUBMITTED
-  ) {
-    return NextResponse.json(
-      { error: "Locations can only be added while the travel order is running (after approval)." },
-      { status: 400 },
-    );
-  }
-
-  if (!isTravelOrderApproved(order.status)) {
-    return NextResponse.json(
-      { error: "Locations can only be added after the travel order is approved." },
-      { status: 400 },
-    );
-  }
-
-  if (order.kpiSubmittedAt) {
-    return NextResponse.json(
-      { error: "Cannot add locations after the travel order KPI has been submitted." },
-      { status: 400 },
-    );
-  }
-
-  if (order.locations.length >= MAX_LOCATIONS_PER_ORDER) {
-    return NextResponse.json(
-      { error: `This travel order already has the maximum of ${MAX_LOCATIONS_PER_ORDER} locations.` },
-      { status: 400 },
-    );
+  const decision = travelOrderAddLocationDecision({
+    status: order.status,
+    kpiSubmittedAt: order.kpiSubmittedAt,
+    operatorAgentId: operatorId,
+    travelerAgentIds: order.travelerAgentIds,
+    createdByAgentId: order.createdByAgentId,
+    canAssignWork: perms.canAssignWork,
+    workPlan,
+    locationCount: order.locations.length,
+  });
+  if (!decision.ok) {
+    const status = decision.error.startsWith("Only ") ? 403 : 400;
+    return NextResponse.json({ error: decision.error }, { status });
   }
 
   const body = (await req.json().catch(() => ({}))) as { label?: unknown };
@@ -112,7 +92,20 @@ export async function POST(
 
   try {
     const updated = await addTravelOrderLocation({ travelOrderId, label });
-    return NextResponse.json({ travelOrder: serializeTravelOrder(updated) });
+    if (workPlan) {
+      await logWorkPlanActivity({
+        orderId: travelOrderId,
+        kind: "location_added",
+        summary: `Added location ${label.slice(0, 300)}`,
+        actorAgentId: operatorId,
+        actorLabel: session.user.name,
+        detail: { label: label.slice(0, 300) },
+      });
+    }
+    const fresh = workPlan ? await findTravelOrderById(travelOrderId) : updated;
+    return NextResponse.json({
+      travelOrder: serializeTravelOrder(fresh ?? updated),
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Could not add location.";
     return NextResponse.json({ error: message }, { status: 400 });

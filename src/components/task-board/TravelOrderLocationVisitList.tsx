@@ -413,7 +413,9 @@ export function TravelOrderLocationVisitList({
             Add another location
           </p>
           <p className="mt-0.5 text-[11px] text-zinc-500">
-            Travelers can add a stop while this travel order is running.
+            {order.workPlanMeta
+              ? "Personnel on this trip can add a stop while it is running. Start and end the new stop before confirmation."
+              : "Travelers can add a stop while this travel order is running."}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
@@ -428,13 +430,13 @@ export function TravelOrderLocationVisitList({
                   onAddLocation?.();
                 }
               }}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              className="min-h-11 min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 disabled:opacity-60 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
             <button
               type="button"
               disabled={addLocationBusy || !newLocationDraft.trim()}
               onClick={() => onAddLocation?.()}
-              className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
             >
               {addLocationBusy ? (
                 <Loader2 className="size-3 animate-spin" aria-hidden />

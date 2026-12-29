@@ -404,6 +404,38 @@ export function filledWorkPlanVenues(
   return workPlanVenueLabels(meta).map((label) => emptyVenue({ label }));
 }
 
+/**
+ * Record a stop added while the work plan or trip ticket is running.
+ * Keeps the document venue list, the joined location text, and any travel block aligned.
+ */
+export function appendWorkPlanRunningVenue(
+  meta: WorkPlanMeta,
+  label: string,
+): WorkPlanMeta {
+  const trimmed = label.trim().slice(0, 300);
+  const existing = (meta.venues ?? [])
+    .map((venue) => emptyVenue(venue))
+    .filter((venue) => venue.label.trim());
+  const venues =
+    existing.length > 0
+      ? existing
+      : workPlanVenueLabels(meta).map((venueLabel) =>
+          emptyVenue({ label: venueLabel }),
+        );
+  venues.push(emptyVenue({ label: trimmed }));
+  return {
+    ...meta,
+    venues,
+    venueLocation: joinWorkPlanVenues(venues),
+    travel: meta.travel
+      ? {
+          ...meta.travel,
+          locations: [...(meta.travel.locations ?? []), { label: trimmed }],
+        }
+      : meta.travel,
+  };
+}
+
 export function workPlanVenueLabels(
   meta: Pick<WorkPlanMeta, "venues" | "venueLocation">,
 ): string[] {

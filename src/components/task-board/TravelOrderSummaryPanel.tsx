@@ -22,6 +22,7 @@ import { TravelOrderLocationVisitList } from "@/components/task-board/TravelOrde
 import { ApprovalDecisionControls } from "@/components/ui/approval-stepper";
 import { cn } from "@/lib/cn";
 import {
+  appendWorkPlanRunningVenue,
   deriveWorkPlanOrderRequest,
   isWorkPlanOrder,
   workPlanMatchesSearch,
@@ -54,6 +55,7 @@ import {
   travelOrderHasGatePass,
   travelOrderLocationsUnlocked,
   travelOrderVehicleLabel,
+  MAX_TRAVEL_ORDER_LOCATIONS,
   type TravelOrderDto,
   type TravelOrderGatePassDraft,
   type TravelOrderLocationDto,
@@ -1132,9 +1134,13 @@ export function TravelOrderSummaryPanel({
       sortOrder: order.locations.length,
     };
     const locations = [...order.locations, nextLoc];
-    const merged = { ...order, locations };
+    const workPlanMeta = order.workPlanMeta
+      ? appendWorkPlanRunningVenue(order.workPlanMeta, label)
+      : order.workPlanMeta;
+    const merged = { ...order, locations, workPlanMeta };
     const next =
-      (await applyLocalTravelOrderOverlay(order.id, { locations })) ?? merged;
+      (await applyLocalTravelOrderOverlay(order.id, { locations, workPlanMeta })) ??
+      merged;
     await upsertCachedTravelOrder(next);
     replaceOrder(next);
     await queueAddLocation({
@@ -1152,7 +1158,7 @@ export function TravelOrderSummaryPanel({
       setActionError("Enter a location name.");
       return;
     }
-    if (order.locations.length >= 30) {
+    if (order.locations.length >= MAX_TRAVEL_ORDER_LOCATIONS) {
       setActionError(
         "This travel order already has the maximum number of locations.",
       );
@@ -1545,6 +1551,13 @@ export function TravelOrderSummaryPanel({
               operatorAgentId,
               order,
             );
+            const canAddLocationWhileRunning =
+              !gatePassOnly &&
+              running &&
+              isAssignedTraveler &&
+              !rejected &&
+              !cancelled &&
+              order.kpiSubmittedAt == null;
             const showLocationsTab = true;
             const gatePassPage: TravelOrderFormPage = showLocationsTab ? 4 : 3;
             const approvalsPage: TravelOrderFormPage = showLocationsTab ? 3 : 2;
@@ -1600,7 +1613,7 @@ export function TravelOrderSummaryPanel({
                     onOpenGps={(kind) => openGatePassGpsPin(order, kind)}
                   />
                 ) : formPage === locationsPage ? (
-                  (order.locations?.length ?? 0) > 0 ? (
+                  (order.locations?.length ?? 0) > 0 || canAddLocationWhileRunning ? (
                     <TravelOrderLocationVisitList
                       order={order}
                       title="Venues / Locations"
@@ -1628,6 +1641,16 @@ export function TravelOrderSummaryPanel({
                       onRemoveImage={(loc, storedFileName) =>
                         void removeLocationImage(order, loc, storedFileName)
                       }
+                      canAddLocation={canAddLocationWhileRunning}
+                      newLocationDraft={newLocationDrafts[order.id] ?? ""}
+                      addLocationBusy={busyKey === `add-loc-${order.id}`}
+                      onNewLocationDraftChange={(value) =>
+                        setNewLocationDrafts((prev) => ({
+                          ...prev,
+                          [order.id]: value,
+                        }))
+                      }
+                      onAddLocation={() => void addLocationWhileRunning(order)}
                     />
                   ) : (
                     <p className="rounded-lg border border-dashed border-zinc-300 px-2.5 py-3 text-sm text-zinc-500 dark:border-zinc-700">
@@ -1715,7 +1738,7 @@ export function TravelOrderSummaryPanel({
             !gatePassOnly && running && allowCheckIn && !kpiAlreadySubmitted;
           const canAddLocationWhileRunning =
             !gatePassOnly &&
-            approved &&
+            running &&
             isAssignedTraveler &&
             !kpiAlreadySubmitted &&
             !rejected &&
